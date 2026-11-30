@@ -7,7 +7,7 @@ import { Hosts, LastJsonLine, ParseOutput, RunPowerShell } from '../PowerShell';
 import { RunCommand } from '../AudioMonitor/shared';
 
 // Battery and mains, per platform. Each reader answers the same three questions
-// — is there a battery, how full is it, is it charging — plus "are we on
+// - is there a battery, how full is it, is it charging - plus "are we on
 // battery", which Electron's powerMonitor normally answers for every platform
 // and these readings only back up.
 //
@@ -261,7 +261,7 @@ function NumberAttribute(Reader: SysfsReader, Directory: string, Name: string): 
  * machine's); mains is any "Mains" supply, plus "USB" ones, since a USB-C
  * charger is how most current laptops take power.
  *
- * A missing power_supply class — containers, minimal kernels — reads as "no
+ * A missing power_supply class - containers, minimal kernels - reads as "no
  * supplies", the same as a desktop with no battery.
  */
 export function ReadLinuxPowerSupply(
@@ -358,7 +358,7 @@ export async function CollectLinuxPower(): Promise<Result<PowerReading>> {
  * A machine that reported no battery is not asked again for this long. Most show
  * machines are desktops: polling WMI (or pmset) every 30 seconds to learn, again,
  * that there is no battery was the whole of this monitor's cost there. A UPS can
- * appear as a battery, so the answer is re-checked now and then — and at once
+ * appear as a battery, so the answer is re-checked now and then - and at once
  * whenever Electron reports the power source changing (see Force).
  */
 const NO_BATTERY_RECHECK_MS = 30 * 60 * 1000;

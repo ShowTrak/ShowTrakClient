@@ -1,12 +1,12 @@
 // Default gateways (routers), per interface, read from the OS routing table.
 //
 // `os.networkInterfaces()` says nothing about routes, so this is its own read:
-// `/proc/net/route` on Linux (a file — no process), `netstat -rn` on macOS and
+// `/proc/net/route` on Linux (a file - no process), `netstat -rn` on macOS and
 // `route print` on Windows. IPv4 only: a router on a show network is an IPv4
 // thing, and IPv6 default routes are link-local addresses no operator types.
 //
 // The parsers are pure and exported for tests; ReadGateways picks one by
-// platform. A failed read is an error, never an empty map — "I could not read
+// platform. A failed read is an error, never an empty map - "I could not read
 // the routing table" must not be reported as "no interface has a router".
 import { execFile } from 'node:child_process';
 import { LowerChildPriority } from '../Utils/process-priority';

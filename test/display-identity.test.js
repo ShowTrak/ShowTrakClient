@@ -17,7 +17,7 @@ const { loadWithMocks, createSilentLogger } = require('./test-helpers');
 
 // Loaded through the mock loader with the Logger stubbed. Requiring these directly
 // pulled in the REAL Logger, which resolves its log directory and creates it at
-// import time — so simply running this file created a ShowTrakClient directory in
+// import time - so simply running this file created a ShowTrakClient directory in
 // the developer's home.
 const LOGGER_MOCK = { '../Logger': { CreateLogger: () => createSilentLogger() } };
 

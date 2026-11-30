@@ -1,7 +1,7 @@
 // Globals available to the renderer windows.
 //
 // Each preload exposes exactly one bridge object, and the interfaces come from
-// @showtrak/protocol/client — the same contract the preloads implement — so a
+// @showtrak/protocol/client - the same contract the preloads implement - so a
 // channel added on one side and not the other fails to compile.
 
 import type {

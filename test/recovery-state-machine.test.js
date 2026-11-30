@@ -14,7 +14,7 @@ test.afterEach(() => {
 
 // Utils is pure and side-effect free, so the real module is spread in and only
 // Wait is overridden (to avoid real delays). Stubbing Utils wholesale meant that
-// adding a helper to it — ReadIdentityToken, ErrorMessage — silently handed the
+// adding a helper to it - ReadIdentityToken, ErrorMessage - silently handed the
 // module under test an `undefined` function.
 const REAL_UTILS = require(path.join(__dirname, '..', 'dist', 'Modules', 'Utils', 'index.js'));
 
@@ -75,7 +75,7 @@ async function waitFor(predicate, description, timeoutMs = 5000) {
  * primary has failed and the browser is live, so by then a candidate record has
  * been offered and "did we wrongly connect to it / persist it" is decidable.
  *
- * Deliberately NOT `ConnectingPrimary` — that is pushed BEFORE the primary is
+ * Deliberately NOT `ConnectingPrimary` - that is pushed BEFORE the primary is
  * known to have failed, so waiting on it proves nothing about discovery.
  */
 function reachedDiscovery(H) {
@@ -87,7 +87,7 @@ function reachedDiscovery(H) {
  *
  * @param profile         the stored client profile (may carry ManualServer)
  * @param discover        records handed to the Bonjour OnFind callback
- * @param onCandidate     (broadcast, IP, Port) => void — what happens after
+ * @param onCandidate     (broadcast, IP, Port) => void - what happens after
  *                        MainClient.Init for a NON-primary endpoint. Default:
  *                        the endpoint connects successfully.
  * @param primaryFailures how many times the primary refuses to connect before
@@ -159,7 +159,7 @@ function createHarness({ profile, discover = [], onCandidate, primaryFailures = 
         //
         // This was previously implicit and only worked by accident: the
         // nativeImage stub below returned a resized image with no isEmpty(), so
-        // tray creation threw on macOS and took the fallback path — while on
+        // tray creation threw on macOS and took the fallback path - while on
         // Linux the tray succeeded and every test in this file saw nothing at
         // all. Failing it explicitly makes the harness behave the same
         // everywhere.
@@ -472,7 +472,7 @@ test('a non-connected status for the right endpoint does not validate either', a
 
 test('a manually configured server is used directly, bypassing mDNS', async () => {
   // mDNS cannot cross VLANs, so an operator-set endpoint has to win over
-  // discovery — otherwise a routed deployment can never self-recover.
+  // discovery - otherwise a routed deployment can never self-recover.
   const H = createHarness({
     profile: { ...ADOPTED_PROFILE, ManualServer: { Host: '192.168.9.5', Port: 4000 } },
     discover: [record()],
@@ -480,7 +480,7 @@ test('a manually configured server is used directly, bypassing mDNS', async () =
 
   await H.waitForState('Reconnected');
 
-  // The configured endpoint is consulted during RECOVERY, not at boot — the
+  // The configured endpoint is consulted during RECOVERY, not at boot - the
   // first ConnectingPrimary is still the saved server, which has to fail before
   // the manual endpoint is reached. So the property is that some attempt named
   // it, not which position that attempt was in.

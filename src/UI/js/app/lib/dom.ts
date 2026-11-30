@@ -1,5 +1,5 @@
 /**
- * The handful of DOM operations the config window needs — what it used jQuery
+ * The handful of DOM operations the config window needs - what it used jQuery
  * for. jQuery (and Bootstrap's JavaScript, which nothing called) are no longer
  * loaded at all: ~240 KB of script parsed on every open for some forty calls.
  *
@@ -49,7 +49,7 @@ export function isFocused(Element: Element | null): boolean {
 
 /**
  * Bind `Handler` as THE handler for `Event` on the element, replacing whatever
- * this function bound there before — jQuery's `.off(event).on(event, fn)`.
+ * this function bound there before - jQuery's `.off(event).on(event, fn)`.
  */
 const Bound = new WeakMap<Element, Map<string, EventListener>>();
 

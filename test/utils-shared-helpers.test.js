@@ -1,4 +1,4 @@
-// src/Modules/Utils — ReadIdentityToken and ErrorMessage.
+// src/Modules/Utils - ReadIdentityToken and ErrorMessage.
 //
 // They replaced a hand-written ladder that appeared in six modules.
 // ReadIdentityToken in particular now backs the server-identity check, which is

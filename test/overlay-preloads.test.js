@@ -9,7 +9,7 @@ const { loadWithMocks } = require('./test-helpers');
 // Both are tiny, but they are security boundaries: each runs with
 // contextIsolation in an always-on-top window and decides exactly what the
 // overlay renderer may reach. The properties worth pinning are that each
-// exposes ONE method on ONE global and forwards to ONE channel — because the
+// exposes ONE method on ONE global and forwards to ONE channel - because the
 // failure mode of a preload is not a crash, it is quietly handing the renderer
 // more surface than intended.
 //
@@ -57,7 +57,7 @@ test('IdentifyAPI.Close invokes the Identify:Close channel and returns its resul
 });
 
 test('the identify preload ignores renderer-supplied arguments', () => {
-  // The renderer must not be able to steer the call — the channel is fixed and
+  // The renderer must not be able to steer the call - the channel is fixed and
   // nothing it passes is forwarded to the main process.
   const { api, invoked } = loadPreload('identify-preload', 'IdentifyAPI');
   api.Close('extra', { evil: true });

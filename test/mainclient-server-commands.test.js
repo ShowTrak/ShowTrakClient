@@ -6,7 +6,7 @@ const { loadWithMocks, createSilentLogger } = require('./test-helpers');
 
 // Utils is pure and side-effect free, so the real module is spread in and only
 // Wait is overridden (to avoid real delays). Stubbing Utils wholesale meant that
-// adding a helper to it — ReadIdentityToken, ErrorMessage — silently handed the
+// adding a helper to it - ReadIdentityToken, ErrorMessage - silently handed the
 // module under test an `undefined` function.
 const REAL_UTILS = require(path.join(__dirname, '..', 'dist', 'Modules', 'Utils', 'index.js'));
 
@@ -250,7 +250,7 @@ test('Unadopt reports the endpoint that rejected us', async () => {
 });
 
 test('an Unadopt with no details still rejects cleanly', async () => {
-  // A bare unadopt is normal — the operator pressed a button, and there is
+  // A bare unadopt is normal - the operator pressed a button, and there is
   // nothing more to say.
   const { socket, broadcasts } = await boot();
 

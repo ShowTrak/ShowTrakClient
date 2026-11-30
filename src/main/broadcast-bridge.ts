@@ -38,12 +38,12 @@ const IdentityMismatchBackoff = new RejectionBackoff();
 // A server rejecting our adoption is ambiguous, and the three branches below are
 // the disambiguation:
 //
-//  1. A DIFFERENT server identity rejected us — ignore it and restart. On a
+//  1. A DIFFERENT server identity rejected us - ignore it and restart. On a
 //     shared LAN, honouring this would let any other ShowTrak server unadopt our
 //     clients.
-//  2. The candidate we are mid-recovery against rejected us — let the recovery
+//  2. The candidate we are mid-recovery against rejected us - let the recovery
 //     state machine handle it (it is waiting on exactly this).
-//  3. Our own server rejected us — genuinely unadopted; reset to pending.
+//  3. Our own server rejected us - genuinely unadopted; reset to pending.
 async function onServerAdoptionRejected(Info: ServerAdoptionRejectedInfo): Promise<void> {
   const Profile = await ProfileManager.GetProfile();
   const ExpectedServerIdentity = ReadIdentityToken(Profile && Profile.Server);

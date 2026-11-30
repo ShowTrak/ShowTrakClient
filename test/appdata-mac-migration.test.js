@@ -3,7 +3,7 @@
 // This is the highest-risk change in the refactor: Profile.json IS the client's
 // identity, and losing it means the machine silently unadopts itself and reappears
 // on the server as a new pending client mid-show. So the cases that matter are the
-// ones where migration goes WRONG — a half-finished earlier attempt, a destination
+// ones where migration goes WRONG - a half-finished earlier attempt, a destination
 // that already has data, a cross-volume home directory, an unreadable folder.
 //
 // Uses a REAL temporary filesystem rather than a mocked fs: the whole point is
@@ -81,7 +81,7 @@ test('a legacy install has its profile, scripts and logs moved', () => {
   assert.ok(fs.existsSync(path.join(home, ...CURRENT, 'Logs')));
 });
 
-test('migration is idempotent — a second load changes nothing', () => {
+test('migration is idempotent - a second load changes nothing', () => {
   const home = makeHome();
   writeFile(home, [...LEGACY, 'Profile', 'Profile.json'], '{"UUID":"stable"}');
 
@@ -96,7 +96,7 @@ test('migration is idempotent — a second load changes nothing', () => {
 });
 
 test('an existing destination folder is never overwritten', () => {
-  // If both locations somehow hold a profile, the NEW one is authoritative —
+  // If both locations somehow hold a profile, the NEW one is authoritative -
   // clobbering it would revert the client to a stale identity.
   const home = makeHome();
   writeFile(home, [...LEGACY, 'Profile', 'Profile.json'], '{"UUID":"old"}');
@@ -236,7 +236,7 @@ test('a cross-volume home directory falls back to copy, and only then removes', 
 });
 
 test('a migration failure never throws out of module load', () => {
-  // A client that cannot migrate must still start — throwing here would take down
+  // A client that cannot migrate must still start - throwing here would take down
   // every module that imports Logger, which is all of them.
   const home = makeHome();
   writeFile(home, [...LEGACY, 'Profile', 'Profile.json'], '{"UUID":"x"}');

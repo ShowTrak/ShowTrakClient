@@ -14,7 +14,7 @@ const { createFakeChild } = require('./helpers/fake-powershell');
 // correctness of the replacements is what makes the faster cadence safe.
 //
 // Every test drives the samplers through mocked child_process, so the suite
-// asserts the same behaviour on every platform — in particular the Windows
+// asserts the same behaviour on every platform - in particular the Windows
 // PowerShell host, whose framing cannot otherwise be exercised on CI runners
 // that are not Windows.
 

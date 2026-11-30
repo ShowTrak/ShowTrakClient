@@ -8,14 +8,14 @@ const { createFakePowerShell } = require('./helpers/fake-powershell');
 // Exercises the per-platform resolvers in src/Modules/DisplayMonitor/identity.ts.
 //
 // display-identity.test.js already covers the EDID parser and the pure matcher.
-// What was untested is everything that talks to the OS — the three resolvers
+// What was untested is everything that talks to the OS - the three resolvers
 // that actually produce the identities the matcher consumes.
 //
 // Why it matters: Electron's `display.id` is a runtime handle that changes on
 // reboot. These resolvers are what give a monitor a durable identity, which is
 // what "critical display missing" alerts are keyed on. A resolver that returns
-// a fingerprint of the wrong stability — one that changes on reboot, or one
-// that is identical across two monitors of the same model — turns that alert
+// a fingerprint of the wrong stability - one that changes on reboot, or one
+// that is identical across two monitors of the same model - turns that alert
 // into either a false alarm every restart or a missed one when a screen dies.
 //
 // Every resolver is also FAIL-SOFT by design: missing tools, denied permissions
@@ -50,7 +50,7 @@ function load({
 
   // The Windows lookup runs in the shared WMI PowerShell host. `host` scripts its
   // answer; without one the host reports itself unavailable, which is the path
-  // that falls back to the one-shot spawn — recorded in `commands` like any
+  // that falls back to the one-shot spawn - recorded in `commands` like any
   // other command, and answered by `command('powershell.exe', args)`.
   const { PowerShell } = createFakePowerShell({
     host: host
@@ -366,7 +366,7 @@ test('Linux skips the card entries and the disconnected connectors', async () =>
   // that was plugged into it. Reading it would resurrect a monitor that is no
   // longer there, and a critical-display alert would never fire.
   const { Mod } = loadLinux({
-    card0: {}, // no '-' — the card itself, not a connector
+    card0: {}, // no '-' - the card itself, not a connector
     'card0-DP-1': { status: 'connected', edid: edid({ manufacturer: 'DEL' }) },
     'card0-HDMI-A-1': { status: 'disconnected', edid: edid({ manufacturer: 'ACR' }) },
     'card0-DP-2': { status: 'unknown', edid: edid({ manufacturer: 'BNQ' }) },
@@ -467,7 +467,7 @@ test('Windows reads monitor identities out of WMI', async () => {
 
 test('Windows unwraps the single-object form ConvertTo-Json emits for one monitor', async () => {
   // PowerShell's ConvertTo-Json serialises a one-element collection as a bare
-  // object, not an array — so a laptop with one screen takes a different code
+  // object, not an array - so a laptop with one screen takes a different code
   // path from a desk with two.
   const { Mod } = loadWindows(JSON.stringify(winRow()));
 
@@ -490,7 +490,7 @@ test('Windows trims the padding WMI leaves on decoded strings', async () => {
 test('a Windows monitor with no serial is still fingerprinted from make and model', async () => {
   // Plenty of panels report an empty SerialNumberID. Make+model is weaker (two
   // identical monitors collide) but still survives a reboot, which is the whole
-  // point — so it is deliberately kept rather than discarded.
+  // point - so it is deliberately kept rather than discarded.
   const { Mod } = loadWindows(JSON.stringify([winRow({ Serial: '' })]));
 
   const [Identity] = await Mod.GetDisplayIdentities();
@@ -600,7 +600,7 @@ test('an unrecognised platform reports no identities and runs nothing', async ()
 });
 
 test('GetDisplayIdentities never throws, whatever the OS does', async () => {
-  // The caller has no useful recovery — it just falls back to session ids — so
+  // The caller has no useful recovery - it just falls back to session ids - so
   // the contract is a resolved empty array, never a rejection.
   const { Mod } = load({
     platform: 'darwin',

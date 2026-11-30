@@ -175,7 +175,7 @@ async function Main(): Promise<void> {
     RenderServerRecoveryStatus();
     ApplyProfile(Profile);
   });
-  // Pushed by the main process on every ProfileUpdated broadcast — adoption,
+  // Pushed by the main process on every ProfileUpdated broadcast - adoption,
   // unadoption, a recovered endpoint, a manual server change. Registered here with
   // the other subscriptions rather than at module top level, so all renderer wiring
   // happens in one place.

@@ -1,8 +1,8 @@
 // Show variables reaching a spawned script.
 //
 // This is the seam the whole feature rests on: ScriptManager.Execute is the one
-// place every execution path converges — server dispatch, the tray menu and the
-// run-on-launch action — so whatever this hands to spawn() is what a batch file
+// place every execution path converges - server dispatch, the tray menu and the
+// run-on-launch action - so whatever this hands to spawn() is what a batch file
 // reads as %SHOWTRAK_VAR_…%.
 //
 // Two properties matter most, and both fail in ways that look like something
@@ -134,7 +134,7 @@ test('an empty value is still present in the spawned environment', async () => {
 
   // On POSIX this is what makes `if [ -z "$SHOWTRAK_VAR_EMPTY" ]` work rather
   // than the name expanding to nothing at all. (Windows may still drop a
-  // defined-but-empty variable at CreateProcess — which is exactly why the
+  // defined-but-empty variable at CreateProcess - which is exactly why the
   // Variable Manager recommends setting a default.)
   assert.equal(Object.hasOwn(options.env, 'SHOWTRAK_VAR_EMPTY'), true);
   assert.equal(options.env.SHOWTRAK_VAR_EMPTY, '');

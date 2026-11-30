@@ -46,7 +46,7 @@ export const COREAUDIO_CAPABILITIES: AudioCapabilities = {
 
 /**
  * Windows Core Audio (MMDevice + IAudioEndpointVolume): per-endpoint everything,
- * except how the device is attached — the endpoint property store does not say,
+ * except how the device is attached - the endpoint property store does not say,
  * and guessing from the adapter name would be wrong often enough to mislead.
  */
 export const WASAPI_CAPABILITIES: AudioCapabilities = {
@@ -74,7 +74,7 @@ export const PULSEAUDIO_CAPABILITIES: AudioCapabilities = {
 
 /**
  * Bare ALSA (`aplay -l` / `arecord -l`): which cards and PCM devices exist, and
- * nothing else. Used when no sound server is running — a kiosk machine with no
+ * nothing else. Used when no sound server is running - a kiosk machine with no
  * desktop session, or the client running as a system service.
  */
 export const ALSA_CAPABILITIES: AudioCapabilities = {
@@ -146,8 +146,8 @@ export function Slugify(Value: unknown): string {
 /**
  * Give every endpoint a unique id. A backend whose ids are derived from names can
  * produce the same id for two identical devices; the second and later get an
- * ordinal suffix in enumeration order. That is the best a name can do — two
- * identical interfaces may swap ids if the first is unplugged — and it is why
+ * ordinal suffix in enumeration order. That is the best a name can do - two
+ * identical interfaces may swap ids if the first is unplugged - and it is why
  * real hardware ids are used wherever the platform offers one.
  */
 export function DisambiguateEndpointIDs(Endpoints: AudioEndpoint[]): AudioEndpoint[] {

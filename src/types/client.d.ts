@@ -19,7 +19,7 @@ export type Result<T> = [error: unknown, value: T | null];
 
 /**
  * A resolved hardware identity. Discriminated on `Source` so the MAC branch can
- * rely on `Witness` being present — only the random fallback has no evidence.
+ * rely on `Witness` being present - only the random fallback has no evidence.
  *
  * `Witness` is the evidence the UUID was derived from (a lower-cased firmware
  * id, or physical MACs joined by `|`), re-checked against live hardware on

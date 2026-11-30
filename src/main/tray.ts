@@ -1,8 +1,8 @@
 // System tray / menu-bar item.
 //
 // Owns the Tray instance and its context menu. The tray is the client's ONLY
-// affordance on a normal install — the app runs as a background agent with no
-// Dock icon and no visible window — so tray creation failing has to degrade to
+// affordance on a normal install - the app runs as a background agent with no
+// Dock icon and no visible window - so tray creation failing has to degrade to
 // something reachable rather than leaving the app running invisibly. main.ts
 // still owns that fallback decision (it needs to create a window); this module
 // reports whether the tray exists.
@@ -166,7 +166,7 @@ function refreshTrayContextMenu(): void {
 
 // Create the tray icon and its menu.
 //
-// Returns false when no tray could be created — reliable on Windows and macOS,
+// Returns false when no tray could be created - reliable on Windows and macOS,
 // but varies across Linux desktops. main.ts uses that to fall back to a
 // minimized window so the app stays reachable.
 function createTray(): boolean {

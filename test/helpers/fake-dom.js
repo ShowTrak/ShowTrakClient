@@ -5,7 +5,7 @@
 // test them is to install a DOM, require the module, and inspect what it did.
 //
 // This records what a renderer WROTE (textContent, style.display, classList,
-// appended children) rather than being a no-op like the Server's stub — the
+// appended children) rather than being a no-op like the Server's stub - the
 // assertions here are about the output, not just about not throwing. jsdom was
 // declined for this project, and this is ~80 lines against its ~3MB.
 
@@ -48,7 +48,7 @@ function createElement(tagName = 'div') {
     fire(Type, Event = {}) {
       for (const Handler of (Listeners.get(Type) || []).slice()) Handler(Event);
     },
-    /** How many handlers are attached — used to prove `{ once: true }` semantics. */
+    /** How many handlers are attached - used to prove `{ once: true }` semantics. */
     listenerCount: (Type) => (Listeners.get(Type) || []).length,
     /** The class names currently applied. */
     classes: () => [...Classes],

@@ -15,7 +15,7 @@ import {
 // Linux reads audio through `pactl`, which speaks to PulseAudio and to PipeWire
 // (via pipewire-pulse) alike, so one parser covers every current desktop. Its
 // plain-text output is parsed rather than `--format=json`, which only exists from
-// pactl 16 — Ubuntu 22.04 ships 15.99. The text is localised, so every call runs
+// pactl 16 - Ubuntu 22.04 ships 15.99. The text is localised, so every call runs
 // under the C locale; without that a German desktop reports "Stummschalten: nein".
 //
 // With no sound server running (a kiosk with no desktop session, or the client
@@ -96,7 +96,7 @@ export function ParseSampleSpec(Spec: string | null): {
   };
 }
 
-/** The mean of every channel's percentage — what the desktop's own slider shows. */
+/** The mean of every channel's percentage - what the desktop's own slider shows. */
 export function ParsePactlVolume(Volume: string | null): number | null {
   const Percentages = [...String(Volume || '').matchAll(/(\d+)%/g)].map((Match) =>
     Number(Match[1])
@@ -167,7 +167,7 @@ export function BuildPulseEndpoints(
   };
   // PulseAudio and PipeWire create a "Monitor of <output>" source for EVERY sink:
   // a loopback that records whatever is played to that output. It is not a
-  // device, cannot be unplugged, and exists exactly when its sink does — so it
+  // device, cannot be unplugged, and exists exactly when its sink does - so it
   // can never tell an operator anything the sink has not, and listing it would
   // double every output. Real inputs, including virtual ones such as a Dante or
   // AES67 receiver, are kept.

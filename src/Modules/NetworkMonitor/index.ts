@@ -8,7 +8,7 @@ import { ReadGateways, type GatewayMap } from './gateways';
 
 const Logger = CreateLogger('NetworkMonitor');
 
-// `os.networkInterfaces()` is a pure syscall — measured at 0.03ms median /
+// `os.networkInterfaces()` is a pure syscall - measured at 0.03ms median /
 // 0.05ms p95 on a warm process, i.e. about 0.003% of one core at this rate.
 // That is what makes a one-second poll the cheapest real-time signal the client
 // has; the previous ten-second poll was conservative for no measured reason.
@@ -28,14 +28,14 @@ let _lastEmitAt = 0;
 let _lastInterfaces: NetworkInterface[] = [];
 
 // Routers come from the routing table, which costs a process on macOS and
-// Windows (`netstat -rn`, `route print -4`) — too much for the one-second poll.
+// Windows (`netstat -rn`, `route print -4`) - too much for the one-second poll.
 // A default route almost only changes WITH the interface list (a cable, a DHCP
 // lease, a VPN coming up), so the table is re-read at once when that list
 // changes, and otherwise only as a once-a-minute resync for the rare router that
 // changes behind an unchanged address. It used to be re-read every five seconds:
 // twelve spawns a minute on every connected client, for an answer that almost
 // never moves. Reads happen in the background: after the first, the poll never
-// waits for one — it merges the latest it has.
+// waits for one - it merges the latest it has.
 const GATEWAY_REFRESH_INTERVAL_MS = 60000;
 // Null until the routing table has been read once. Until then interfaces carry
 // no `gateway` at all, which the server reads as "unknown" rather than "none";

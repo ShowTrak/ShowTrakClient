@@ -13,14 +13,14 @@ const Logger = CreateLogger('Variables');
 
 // Show variables (client side).
 //
-// The server resolves each client's variables — defaults, per-client overrides,
-// prefixing — and pushes a finished environment block here. This module's only
+// The server resolves each client's variables - defaults, per-client overrides,
+// prefixing - and pushes a finished environment block here. This module's only
 // jobs are to hold that block, survive a restart, hand it to ScriptManager at
 // spawn time, and (on Windows) mirror the exported subset into the user
 // environment.
 //
 // Why it is persisted: the tray menu and the run-on-launch action can both fire
-// before — or entirely without — a server connection. A script that runs at boot
+// before - or entirely without - a server connection. A script that runs at boot
 // with an empty environment would silently behave as though every variable were
 // unset, which is worse than acting on values that are one edit stale. The cache
 // is refreshed on every connect, so the stale window is the time between launch
@@ -38,7 +38,7 @@ const VARIABLES_FILE = 'Variables.json';
  * The server already applies the prefix, so this is a second, independent gate:
  * it means a compromised or spoofed server cannot use this channel to set PATH,
  * COMSPEC or any other variable the script's tooling trusts. Adoption pins the
- * server identity, so it is not reachable by an unauthenticated peer — but the
+ * server identity, so it is not reachable by an unauthenticated peer - but the
  * blast radius of a bad server should stop short of rewriting the environment.
  */
 const VARIABLE_NAME_PATTERN = /^SHOWTRAK_VAR_[A-Z0-9_]+$/;
@@ -172,7 +172,7 @@ export const Manager = {
 
   /**
    * Forget everything and clear anything exported to the Windows environment.
-   * Called on unadoption — a client that no longer belongs to a show must not
+   * Called on unadoption - a client that no longer belongs to a show must not
    * keep that show's values in its registry.
    */
   async Clear(): Promise<void> {

@@ -53,7 +53,7 @@ jobs:
         run: npm test
 
       # Reported, never enforced. There is deliberately no coverage threshold
-      # here — the number is published so a drop is visible in the PR, not used
+      # here - the number is published so a drop is visible in the PR, not used
       # as a gate, so `continue-on-error` keeps a c8 hiccup from failing a run
       # whose tests already passed above.
       #

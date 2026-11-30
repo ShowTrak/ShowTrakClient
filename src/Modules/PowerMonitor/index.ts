@@ -107,7 +107,7 @@ export function BuildSnapshot(
     };
   } else if (Collection.Unsupported) {
     // No battery reader for this platform, but Electron still knows whether the
-    // machine is on mains — which is something, so not "unsupported".
+    // machine is on mains - which is something, so not "unsupported".
     Status = {
       State: 'ok',
       Message: 'Battery details are not available on this platform',

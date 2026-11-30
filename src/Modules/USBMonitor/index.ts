@@ -16,13 +16,13 @@ const Logger = CreateLogger('USBMonitor');
 // Windows Plug and Play state is a WMI query, so it is not re-read on every
 // device-list send (the list is resent every minute as a reconciliation channel).
 // It is read when anything was plugged or unplugged since the last read, and at
-// least this often otherwise — which is how a driver that fails without a plug
+// least this often otherwise - which is how a driver that fails without a plug
 // event (code 43 after a crash) still reaches the server.
 const PNP_REFRESH_MS = 5 * 60 * 1000;
 
 // Created on Start(), not at import. Constructing WebUSB is cheap, but listening
-// to it starts usb's native hotplug watcher, and the module used to do both — and
-// run the Windows PnP query — the moment anything imported it, on a client that
+// to it starts usb's native hotplug watcher, and the module used to do both - and
+// run the Windows PnP query - the moment anything imported it, on a client that
 // was not even adopted yet.
 let WebUSBInstance: WebUSB | null = null;
 
@@ -32,20 +32,20 @@ function Instance(): WebUSB {
 }
 
 /**
- * The subset of a usb 3.x `UsbDevice` this module reads — from `getDevices()` and
+ * The subset of a usb 3.x `UsbDevice` this module reads - from `getDevices()` and
  * the connect/disconnect events alike. Structural, so the tests can hand in plain
  * objects and so it states exactly what this module depends on.
  *
  * usb 3.x reads all of this from the OS (IOKit, sysfs, cfgmgr32) WITHOUT opening
- * the device, so devices libusb could not open — Windows class-driver devices, ones
- * without udev permissions — are now listed and named.
+ * the device, so devices libusb could not open - Windows class-driver devices, ones
+ * without udev permissions - are now listed and named.
  *
  * ---
  * usb 3.x must be 3.1.0 or later. 3.0.1 emitted 'connect' TWICE for one physical
  * plug-in (two hotplug watchers raced into existence; node-usb/node-usb-rs#36), and
  * MainClient forwards every connect to the server as 'USBDeviceConnected', which
  * reaches AlertsManager.HandleUSBDeviceConnected with no idempotency key, cooldown
- * or throttle — so one plug-in raised two alerts. `node --test` cannot plug in a
+ * or throttle - so one plug-in raised two alerts. `node --test` cannot plug in a
  * device, so a regression there would only show on a real replug.
  */
 interface ReadableUSBDevice {
@@ -90,8 +90,8 @@ export function FormatWindowsBus(Path: string): string | null {
 
 /**
  * The bus part of a Location. On macOS and Linux this is the number libusb (usb
- * 2.x) reported — macOS bus = locationID >> 24, which nusb prints as two hex
- * digits; Linux bus = sysfs busnum, which nusb zero-pads to three — so a port
+ * 2.x) reported - macOS bus = locationID >> 24, which nusb prints as two hex
+ * digits; Linux bus = sysfs busnum, which nusb zero-pads to three - so a port
  * guarded before the switch to 3.x still matches. On Windows libusb's number was
  * only the order it found the controllers in and cannot be recovered; see
  * FormatWindowsBus. Null when unknown.

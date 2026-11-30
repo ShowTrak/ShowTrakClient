@@ -18,8 +18,8 @@ const KEEPALIVE_INTERVAL_MS = 60000;
 // After a USB hotplug the OS takes a moment to mount what was plugged in;
 // sampling the instant the USB event fires would usually miss it.
 const HOTPLUG_SETTLE_MS = 3000;
-// Free space is compared in steps of this size — a hundredth of the volume,
-// between 64 MB and 1 GB — so a disk being written to is reported as it fills
+// Free space is compared in steps of this size - a hundredth of the volume,
+// between 64 MB and 1 GB - so a disk being written to is reported as it fills
 // rather than on every sample. The value sent is still exact.
 const MIN_FREE_STEP_BYTES = 64 * 1024 * 1024;
 const MAX_FREE_STEP_BYTES = 1024 * 1024 * 1024;

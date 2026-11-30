@@ -1,4 +1,4 @@
-// src/Modules/AppData — where client state lives.
+// src/Modules/AppData - where client state lives.
 //
 // This resolves the root for Profile.json, the log files and deployed scripts. If
 // it resolves somewhere unexpected the client silently forgets its identity and
@@ -6,7 +6,7 @@
 //
 // The bug that motivated these: the base path was built by string-concatenating
 // `process.env.HOME`, which is unset under some service accounts and bare systemd
-// units — producing the literal directory "undefined/.local/share".
+// units - producing the literal directory "undefined/.local/share".
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -162,7 +162,7 @@ test('the three directories are siblings under one root', () => {
 test('AppData loads without electron, so Logger stays usable outside Electron', () => {
   // Logger imports AppData and everything imports Logger. If AppData ever
   // acquires a top-level `electron` dependency, Logger can no longer be loaded in
-  // a plain Node process — which would break this entire test suite. Asserting it
+  // a plain Node process - which would break this entire test suite. Asserting it
   // here makes that a caught regression rather than a cascade of confusing
   // failures.
   let requestedElectron = false;

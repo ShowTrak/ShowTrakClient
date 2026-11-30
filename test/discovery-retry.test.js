@@ -1,8 +1,8 @@
 // Unadopted discovery retry (src/main/service-lifecycle.ts).
 //
 // An unadopted client searches mDNS for 12s. It used to search exactly once and
-// then report failure forever, so a client powered on before its server — the
-// normal order on a show rig — never appeared for adoption until somebody
+// then report failure forever, so a client powered on before its server - the
+// normal order on a show rig - never appeared for adoption until somebody
 // restarted it by hand. It now searches again on a backoff.
 //
 // The retry has to stop cleanly too, or it becomes the bug: a restart (adoption,

@@ -23,13 +23,13 @@ const Logger = CreateLogger('LaunchActions');
 
 // Guards against re-running the launch action within a single process. MainClient
 // has its own `launchSequenceStarted` guard for the same invariant on its side of
-// the boundary — the pair is deliberate belt-and-braces, so do not remove one on
+// the boundary - the pair is deliberate belt-and-braces, so do not remove one on
 // the assumption the other covers it.
 let LaunchActionsHandled = false;
 
 // Presence-of-file sentinel: dropping a file named `SafeMode` into the profile
 // directory disables ALL launch actions. This is the boot-loop escape hatch for
-// the headless case where the countdown overlay isn't reliably seen — a tech can
+// the headless case where the countdown overlay isn't reliably seen - a tech can
 // create the file over the network (or from a recovery shell) and stop a
 // misbehaving run-on-launch script without uninstalling the client.
 function IsSafeModeEnabled(): boolean {
@@ -49,7 +49,7 @@ async function RunLaunchActions(Config: LaunchConfigPayload): Promise<void> {
 
   try {
     if (IsSafeModeEnabled()) {
-      Logger.warn('Safe mode enabled (SafeMode sentinel present) — skipping launch actions');
+      Logger.warn('Safe mode enabled (SafeMode sentinel present) - skipping launch actions');
       return;
     }
 
@@ -58,12 +58,12 @@ async function RunLaunchActions(Config: LaunchConfigPayload): Promise<void> {
 
     const LaunchState = ScriptManager.GetLaunchState(ScriptID);
     if (!LaunchState.Found) {
-      Logger.warn(`Run-on-launch script ${ScriptID} not found in catalog — skipping`);
+      Logger.warn(`Run-on-launch script ${ScriptID} not found in catalog - skipping`);
       return;
     }
     if (!LaunchState.Enabled) {
       Logger.warn(
-        `Run-on-launch script ${ScriptID} is not runnable: ${LaunchState.DisabledReason} — skipping`
+        `Run-on-launch script ${ScriptID} is not runnable: ${LaunchState.DisabledReason} - skipping`
       );
       return;
     }
@@ -88,7 +88,7 @@ async function RunLaunchActions(Config: LaunchConfigPayload): Promise<void> {
     } else {
       // Server disabled the visible countdown: honor the delay silently so the
       // script still fires on schedule, but with no overlay and no abort window.
-      Logger.log('Run-on-launch: countdown overlay disabled by server — waiting silently');
+      Logger.log('Run-on-launch: countdown overlay disabled by server - waiting silently');
       await Wait(Delay * 1000);
     }
 

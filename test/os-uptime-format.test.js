@@ -3,7 +3,7 @@
 // The old implementation formatted a DURATION with a TIME-OF-DAY formatter
 // (`new Date(s * 1000).toISOString().substr(11, 8)`), so it wrapped at 24h: a
 // machine up 25h reported "01:00:00". The >24h cases below are the whole point
-// of this suite — everything under a day passed before the fix too.
+// of this suite - everything under a day passed before the fix too.
 //
 // The OS module starts a 1s CPU sampler at import time, so `global.setInterval`
 // is stubbed before loading it (the same approach module-networking.test.js

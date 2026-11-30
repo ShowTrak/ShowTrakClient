@@ -192,7 +192,7 @@ export async function CollectLinuxStorage(
   const Selected = SelectLinuxMounts(ParseProcMounts(MountsText));
   if (!Selected.length) return [null, []];
   // Only the chosen mounts are sized, so a hung share elsewhere cannot stall
-  // the sample — and one of these that hangs is cut off by the command timeout.
+  // the sample - and one of these that hangs is cut off by the command timeout.
   const Df = await RunDf(['-kP', '--', ...Selected.map((Mount) => Mount.MountPoint)]);
   const Rows = ParseDfOutput(Df.Output);
   if (!Rows.length) return [Df.Error || new Error('df printed nothing'), null];

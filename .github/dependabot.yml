@@ -14,7 +14,7 @@ updates:
           - patch
 
     # Majors held back for a specific, recorded reason. Minor and patch updates
-    # to each of these still open as normal — only the major is suppressed, so
+    # to each of these still open as normal - only the major is suppressed, so
     # security fixes on the current line are unaffected.
     #
     # Every entry here names the condition that lifts it. Delete the entry when
@@ -23,7 +23,7 @@ updates:
       # 3.0.1 emits the 'connect' event TWICE for one physical plug-in (measured
       # against 2.18.0 on the same replug). AlertsManager has no idempotency key
       # or cooldown, so one plug-in would raise two alerts. Note the test suite
-      # CANNOT catch this — `node --test` cannot plug in a device.
+      # CANNOT catch this - `node --test` cannot plug in a device.
       # Lift when the duplicate is fixed upstream, or once USBMonitor dedupes.
       # Full rationale in src/Modules/USBMonitor/index.ts.
       - dependency-name: usb
@@ -31,7 +31,7 @@ updates:
           - version-update:semver-major
 
       # typescript-eslint@8.65.0 caps TypeScript at `<6.1.0`, so 7.x fails
-      # `npm ci`. Beyond the peer range, TS 7 is the native port — a new compiler
+      # `npm ci`. Beyond the peer range, TS 7 is the native port - a new compiler
       # implementation that wants adopting deliberately, with the diagnostics
       # diff reviewed, and in step with the Server since both share the
       # @showtrak/protocol submodule and would otherwise drift on the wire types.
@@ -42,7 +42,7 @@ updates:
 
       # uuid is ESM-only from 12 onwards (11.1.0 still ships a CJS build). The
       # main process compiles to CommonJS, so `require('uuid')` no longer emits
-      # — TS1479. `module: nodenext` does not help on TS 5.7.
+      # - TS1479. `module: nodenext` does not help on TS 5.7.
       # The real fix is to DROP this dependency rather than bump it: v4() is
       # crypto.randomUUID(), and v5() is ~15 lines of SHA-1 namespace UUID. That
       # needs a fixed-vector equivalence test first, because v5 derives the

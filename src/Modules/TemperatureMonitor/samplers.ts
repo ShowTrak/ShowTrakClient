@@ -37,7 +37,7 @@ export function ReadThermalState(Platform: string = process.platform): ThermalSt
 /**
  * Append nvidia-smi's GPUs to a reading, unless the reading already has a GPU
  * (LibreHardwareMonitor reports the same card, and listing it twice under two
- * names would only confuse — so the resident nvidia-smi is stopped then). A
+ * names would only confuse - so the resident nvidia-smi is stopped then). A
  * failing nvidia-smi costs the GPUs, not the reading.
  */
 async function WithNvidia(Reading: TemperatureReading): Promise<TemperatureReading> {

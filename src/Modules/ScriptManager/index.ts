@@ -53,7 +53,7 @@ const SCRIPT_ERROR_TAIL_LENGTH = 500;
  *
  * Tracked so the app can stop its own scripts on quit rather than leaving them
  * orphaned. `Abort` kills the DIRECT child only and fails the run with the
- * given message — see KillDirectChild for why it never kills the tree.
+ * given message - see KillDirectChild for why it never kills the tree.
  */
 interface RunningScript {
   Child: import('child_process').ChildProcess;
@@ -194,8 +194,8 @@ const Internal = {
   //
   // Both `Script.ID` and a file entry's `Path` arrive from the server over the wire
   // and are joined onto the scripts directory. Unchecked, a segment containing
-  // `..` — or an absolute path, which `path.join`/`path.resolve` let win
-  // outright — escapes the sandbox, and DownloadScripts will then write to it,
+  // `..` - or an absolute path, which `path.join`/`path.resolve` let win
+  // outright - escapes the sandbox, and DownloadScripts will then write to it,
   // chmod 0755 it and ultimately execute it. Adoption pins ServerIdentity, so
   // this is not reachable by an unauthenticated peer, but the blast radius of a
   // spoofed or compromised server should stop at the scripts directory.
@@ -379,7 +379,7 @@ const Internal = {
       : DEFAULT_SCRIPT_TIMEOUT_MS;
   },
 
-  // "15s", "1.5s" — the timeout as an operator would write it.
+  // "15s", "1.5s" - the timeout as an operator would write it.
   FormatTimeout(TimeoutMs: number): string {
     return `${Number((TimeoutMs / 1000).toFixed(1))}s`;
   },
@@ -393,7 +393,7 @@ const Internal = {
     return `…${Trimmed.slice(-MaxLength).trimStart()}`;
   },
 
-  // Stop a script process — the DIRECT child only, never its process tree.
+  // Stop a script process - the DIRECT child only, never its process tree.
   //
   // This is deliberate. Show scripts routinely exist to launch the show itself
   // (QLab, a media server, a kiosk browser), and those applications are
@@ -450,7 +450,7 @@ const Internal = {
       }
 
       // Show variables are injected here and ONLY here, which is what makes them
-      // reach every execution path — server dispatch, the tray menu and the
+      // reach every execution path - server dispatch, the tray menu and the
       // run-on-launch action all arrive at this one spawn.
       //
       // process.env must be spread in: passing `env` at all means we own the
@@ -496,7 +496,7 @@ const Internal = {
       };
       RunningScripts.add(Tracked);
 
-      // The process is now live — the server treats the Running stage (progress
+      // The process is now live - the server treats the Running stage (progress
       // >= 50) as the spinner state; StatusText from here on is live console tail.
       Child.on('spawn', () => Report(65, 'Running'));
 
@@ -551,7 +551,7 @@ const Internal = {
       // Output keeps being READ after the run has settled, but is discarded. A
       // process the script launched can inherit these pipes and outlive it; if
       // we stopped draining them it would block the moment it wrote, and
-      // destroying them would hand it EPIPE — either of which can take down the
+      // destroying them would hand it EPIPE - either of which can take down the
       // very show application the script started.
       //
       // No encoding is set on these pipes, so each chunk arrives as a Buffer.
@@ -680,7 +680,7 @@ export const Manager = {
     ScriptID: string,
     OnProgress?: ProgressReporter,
     // Resolved by the server at dispatch time and therefore fresher than the
-    // pushed cache — a script that waited its turn in the queue runs with the
+    // pushed cache - a script that waited its turn in the queue runs with the
     // values current when it actually started. Absent for tray and launch runs
     // (and from a server too old to send them), which fall back to the cache.
     Variables: VariableEnvironment | null = null,
@@ -726,7 +726,7 @@ export const Manager = {
     }
   },
 
-  // Stop every script this client is still running — direct child processes
+  // Stop every script this client is still running - direct child processes
   // only, so anything a script launched keeps running (see KillDirectChild).
   // Called on app quit. Returns how many were stopped.
   StopRunningScripts(Reason = 'Script was stopped because ShowTrak Client is quitting.'): number {

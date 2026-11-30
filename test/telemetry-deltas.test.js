@@ -6,7 +6,7 @@ const { loadWithMocks, createSilentLogger } = require('./test-helpers');
 
 // Incremental telemetry on the client side.
 //
-// The full-list events remain the authority — sent on connect and on a 60s
+// The full-list events remain the authority - sent on connect and on a 60s
 // resync, and applied by the server as a REPLACE. A delta only describes the
 // step between two samples, so the rules that matter are:
 //
@@ -94,7 +94,7 @@ test('deltas stay off until a server actually answers the probe', () => {
   assert.equal(Manager.SupportsDeltas(), false, 'the safe default is full lists');
 
   // An older server has no handler for this event, so the acknowledgement is
-  // simply never invoked. The absence of a reply IS the answer — which is why
+  // simply never invoked. The absence of a reply IS the answer - which is why
   // there is no timeout that would eventually assume support.
   Manager.Probe({ emit: () => {} });
   assert.equal(Manager.SupportsDeltas(), false);

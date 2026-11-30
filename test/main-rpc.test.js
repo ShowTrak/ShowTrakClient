@@ -2,7 +2,7 @@
 //
 // The IPC handler wrapper. Its whole job is that a rejected or failing request
 // comes back as a Go-style [error, value] tuple instead of throwing across the
-// contextBridge — a throw there surfaces in the renderer as an opaque
+// contextBridge - a throw there surfaces in the renderer as an opaque
 // "Error invoking remote method", which is how a validation message stops
 // reaching the operator.
 
@@ -66,7 +66,7 @@ test('a resolving handler passes its value through untouched', async () => {
 
 test('a bare non-tuple return is preserved (GetVersion depends on this)', async () => {
   // GetVersion answers with a plain string, not a tuple. The wrapper must not
-  // helpfully wrap it — the preload reads it as `string`.
+  // helpfully wrap it - the preload reads it as `string`.
   const { Handle, invoke } = loadRpc();
   Handle('GetVersion', () => '3.14.0');
   assert.equal(await invoke('GetVersion'), '3.14.0');

@@ -6,7 +6,7 @@
 // on a client PC reads as "the client is not working" with no error anywhere.
 //
 // This became a live risk when the profile panel moved from being assembled with
-// .html() to being painted by ID against static markup — the IDs are now a
+// .html() to being painted by ID against static markup - the IDs are now a
 // contract between two files that nothing else checks.
 //
 // Static analysis, so it holds without a browser: extract $('#ID') selectors from

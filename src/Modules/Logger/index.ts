@@ -3,13 +3,13 @@
 // Level ranking, default-level derivation and the formatting helpers come from
 // @showtrak/protocol/runtime, shared with ShowTrakServer. The SINK below does
 // not: this app writes SYNCHRONOUSLY, because an unattended agent that crashes
-// must not lose the lines that explain why — the Server queues asynchronous
+// must not lose the lines that explain why - the Server queues asynchronous
 // appends instead. That difference is deliberate, which is why only the pure
 // half is shared.
 //
 // The sink holds ONE open file descriptor and writes each line with writeSync.
-// It used to existsSync the directory and appendFileSync every line — an open,
-// a write and a close per line — and named the file once, at module load, so a
+// It used to existsSync the directory and appendFileSync every line - an open,
+// a write and a close per line - and named the file once, at module load, so a
 // client up for a month wrote a month into the file named after its first day,
 // and nothing was ever deleted. Files are now one per calendar day, rotated as
 // the day changes, and those older than RETENTION_DAYS are removed.
@@ -118,7 +118,7 @@ function Tag(Text: string, Type: LogType): string {
 // --- Log level gating -------------------------------------------------------
 //
 // The rule itself lives in ResolveDefaultLevel (shared with the Server, so the
-// two cannot drift apart again — they had). `process.defaultApp` is passed in
+// two cannot drift apart again - they had). `process.defaultApp` is passed in
 // rather than read there because Logger is the lowest module in the tree:
 // everything imports it, and an `electron` dependency would stop it loading
 // outside an Electron main process, including in the test suite.
@@ -150,14 +150,14 @@ export function configure(options: Pick<LoggerConfigureOptions, 'level'> = {}): 
 
 // Console and file writes are both fail-safe. A ShowTrak Client launched with a
 // pipe that later closes (or a log volume that fills / goes read-only) would
-// otherwise throw EPIPE/ENOSPC out of an ordinary log call — and because the
+// otherwise throw EPIPE/ENOSPC out of an ordinary log call - and because the
 // process guards log through this same module, that would recurse. Logging must
 // never be the thing that takes the agent down.
 let ConsoleAvailable = true;
 
 // A ShowTrak Client started with a pipe (a launcher, a CI shell, `| head`) can
 // outlive the reader. Node reports that asynchronously as an 'error' on the
-// stream — NOT as a throw from console.log — so without a listener it escalates
+// stream - NOT as a throw from console.log - so without a listener it escalates
 // to an uncaughtException, and with only a process-level guard it would emit one
 // warning per log line forever. Attaching a listener both stops the escalation
 // and lets us latch the sink off after the first failure.
@@ -186,7 +186,7 @@ function WriteToFile(Line: unknown): void {
   try {
     fs.writeSync(Fd, `${GetDateTimeStamp(Now)} > ${Line}` + '\n', null, 'utf8');
   } catch {
-    // Disk full, permissions changed, the file deleted from under us — never
+    // Disk full, permissions changed, the file deleted from under us - never
     // fatal. Reopen at the next line (after a back-off, if that fails too).
     CloseSink();
     Sink.FailedAt = Now.getTime();
@@ -226,7 +226,7 @@ class Logger {
     args.forEach(WriteToFile);
   }
   // Suppressed in a shipped build unless LOG_LEVEL says otherwise. Debug output
-  // now also reaches the log FILE when enabled — without that, LOG_LEVEL=debug
+  // now also reaches the log FILE when enabled - without that, LOG_LEVEL=debug
   // on a client in the field would only reach a console nobody is watching,
   // which is the case the override exists for.
   debug(...args: unknown[]): void {

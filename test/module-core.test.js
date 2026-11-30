@@ -472,7 +472,7 @@ test('DisplayMonitor coalesces a burst of screen events into one callback', asyn
   // metrics-changed also fires for changes that do not affect the reported
   // payload at all (the dock auto-hiding moves every display's workArea).
   // Each event invalidates the identity cache, and refilling it costs ~250ms on
-  // macOS (system_profiler) and more on Windows (a PowerShell WMI query) — so
+  // macOS (system_profiler) and more on Windows (a PowerShell WMI query) - so
   // an undebounced burst is the most expensive thing this module can do.
   const handlers = {};
   const fakeScreen = {
@@ -614,7 +614,7 @@ test('Logger writes file lines and supports all log levels', async () => {
 
   // The level is read at module load. Under `node --test` there is no Electron,
   // so `process.defaultApp` is undefined and the module correctly reads that as
-  // a shipped build (level 'info') — which would suppress debug/database here.
+  // a shipped build (level 'info') - which would suppress debug/database here.
   // This test is about every method reaching its sinks, so it asks for them all;
   // the gating itself is covered in logger-levels.test.js.
   const previousLogLevel = process.env.LOG_LEVEL;

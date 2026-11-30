@@ -14,8 +14,8 @@ import {
 // macOS reads devices through `system_profiler SPAudioDataType -json` and the
 // default devices' levels through AppleScript's `get volume settings`. Measured
 // on an M-series MacBook: ~230ms wall / ~70ms CPU and ~170ms wall / ~60ms CPU
-// respectively — which is why the device list is cached (DEVICE_LIST_TTL_MS)
-// and only the level is read on every sample. Neither needs a privacy permission — `volume settings` is a
+// respectively - which is why the device list is cached (DEVICE_LIST_TTL_MS)
+// and only the level is read on every sample. Neither needs a privacy permission - `volume settings` is a
 // Standard Additions command, not an Apple Event to another application, so
 // unlike the old System Events process query it never prompts for Automation.
 

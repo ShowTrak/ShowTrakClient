@@ -1,4 +1,4 @@
-// Windows Plug and Play state for USB devices — Device Manager's yellow bang.
+// Windows Plug and Play state for USB devices - Device Manager's yellow bang.
 //
 // libusb (and so WebUSB) only lists devices it can open, and a device whose
 // driver failed is exactly one it cannot: on its own the USB monitor would see a
@@ -64,7 +64,7 @@ export function DescribeProblem(Code: number): USBDeviceState {
 
 /**
  * Read a PnP device ID: "USB\VID_046D&PID_C52B\5&2A0B&0&2". Null for anything
- * that is not a whole USB device — an interface of a composite device
+ * that is not a whole USB device - an interface of a composite device
  * ("…&MI_00") is a child of one, not a device of its own.
  */
 export function ParsePnPDeviceID(

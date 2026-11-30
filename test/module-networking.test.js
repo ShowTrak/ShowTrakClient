@@ -78,7 +78,7 @@ test('OS manager returns vitals, mac addresses, and interfaces', async () => {
     assert.equal(vitals.Uptime.Formatted, '01:01:01');
 
     // The Server derives its Wake-on-LAN target set from this map, reading
-    // `.ipv4` and `.mac` per interface — so the shape matters as much as the
+    // `.ipv4` and `.mac` per interface - so the shape matters as much as the
     // values. (Note @showtrak/protocol's MacAddressMap still declares a bare
     // string per interface, which is not what is sent.)
     const [macErr, macs] = await Manager.GetMacAddresses();
@@ -241,7 +241,7 @@ test('NetworkMonitor resends the full list periodically even when nothing change
 // The platform samplers live in ./samplers.js and are stubbed here on purpose:
 // what this test is about is WHEN the monitor emits, and that must not depend on
 // which OS the suite happens to run on. Driving it through the real samplers
-// would make the assertions mean something different on each CI platform — the
+// would make the assertions mean something different on each CI platform - the
 // macOS path shells out to lsappinfo, Windows to a PowerShell host, Linux to ps.
 // Sampler behaviour is covered separately in process-monitor-samplers.test.js.
 test('ProcessMonitor emits on change, stays quiet otherwise, and reports errors', async () => {
@@ -312,7 +312,7 @@ test('ProcessMonitor emits on change, stays quiet otherwise, and reports errors'
     assert.equal(socketEmits[0][1].Items.length > 0, true);
 
     // Unchanged, and no deadline due: the monitor says nothing. This is the
-    // whole point of sampling every 3 seconds instead of every 20 — the sample
+    // whole point of sampling every 3 seconds instead of every 20 - the sample
     // is cheap, but the traffic would not be.
     now += 3000;
     await tick();

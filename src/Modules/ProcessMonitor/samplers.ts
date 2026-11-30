@@ -16,7 +16,7 @@ const COMMAND_TIMEOUT_MS = 8000;
 // request gets a startup allowance on top (see PowerShell/host.ts), and the one
 // that carries the window shim's compile gets SHIM_COMPILE_ALLOWANCE_MS more:
 // holding that call to the warm deadline would time it out, kill the host, and
-// recompile in the next one — forever.
+// recompile in the next one - forever.
 const HOST_TIMEOUT_MS = 5000;
 const SHIM_COMPILE_ALLOWANCE_MS = 15000;
 
@@ -91,8 +91,8 @@ const WINDOWS_QUERY =
  * snapshot, with the JSON built in the shim.
  *
  * It replaced `Get-Process | Where-Object { $_.MainWindowHandle -ne 0 }`, whose
- * cost grows with processes x windows — .NET finds each process's main window
- * with its own full EnumWindows pass — and then ConvertTo-Json on top: tens to
+ * cost grows with processes x windows - .NET finds each process's main window
+ * with its own full EnumWindows pass - and then ConvertTo-Json on top: tens to
  * hundreds of milliseconds of CPU every three seconds. This walks the windows
  * once and indexes them by process.
  *
@@ -270,8 +270,8 @@ export const WINDOWS_WINDOW_PRELUDE: PowerShellPrelude = {
 };
 
 /**
- * The persistent host's query: the shim's one-pass answer, or — when the shim
- * could not be compiled — the old Get-Process pipeline, names only, with `Shim`
+ * The persistent host's query: the shim's one-pass answer, or - when the shim
+ * could not be compiled - the old Get-Process pipeline, names only, with `Shim`
  * false. Everything runs inside `& { }`, so its variables die with the call
  * instead of accumulating in the long-lived session.
  */
@@ -342,9 +342,9 @@ export async function collectWindowsApplications(): Promise<Result<ApplicationSa
   // The host is unavailable, wedged or answered nonsense. Unlike the other
   // samplers this one falls back even after a timeout: a failed sample is
   // reported as an empty application list, which would read as every critical
-  // application having quit. The fallback lists names only — compiling the
+  // application having quit. The fallback lists names only - compiling the
   // window shim into a cold powershell.exe every three seconds would cost more
-  // than the host it is standing in for — so hung and foreground detection
+  // than the host it is standing in for - so hung and foreground detection
   // report themselves unavailable until the host recovers.
   Logger.debug('PowerShell host sample failed; falling back to a one-shot spawn');
   const [error, oneShot] = await RunOneShot(WINDOWS_QUERY, COMMAND_TIMEOUT_MS);
@@ -387,7 +387,7 @@ async function resolveDisplayName(asn: string, fallback: string): Promise<string
   return resolved;
 }
 
-// `lsappinfo front` answers "ASN:0x0-0x491c918:" — the ASN of the frontmost
+// `lsappinfo front` answers "ASN:0x0-0x491c918:" - the ASN of the frontmost
 // application, in the same form visibleProcessList uses.
 const FRONT_ASN_PATTERN = /(ASN:0x[0-9a-f]+-0x[0-9a-f]+)/i;
 
@@ -398,8 +398,8 @@ const FRONT_ASN_PATTERN = /(ASN:0x[0-9a-f]+-0x[0-9a-f]+)/i;
  * ~1.2 SECONDS of wall time per sample (measured; almost all of it Apple Events
  * round-trip rather than our own CPU) and required Automation permission, which
  * is what produced the monitor's `permission_denied` state. `lsappinfo` answers
- * the same question — applications with a visible presence, i.e. System Events'
- * "background only is false" — in ~4ms and needs no permission grant at all.
+ * the same question - applications with a visible presence, i.e. System Events'
+ * "background only is false" - in ~4ms and needs no permission grant at all.
  *
  * The per-ASN name lookup is paid once per application launch, not once per
  * sample, so the steady-state cost of a poll is two ~4ms calls: the listing and
@@ -454,7 +454,7 @@ export async function collectMacApplications(): Promise<Result<ApplicationSample
 
   // Either lsappinfo is missing/failed, or it reported nothing at all. A live
   // desktop always has at least Finder, so an empty list means we are not seeing
-  // the GUI session properly — in both cases fall back to the System Events
+  // the GUI session properly - in both cases fall back to the System Events
   // query, which is slow but authoritative (and reports its own permission
   // errors, which the caller classifies).
   Logger.debug('lsappinfo gave no usable result; falling back to System Events');
@@ -511,7 +511,7 @@ async function collectMacApplicationsViaSystemEvents(): Promise<Result<string[]>
  * session do not change under a running client.
  *
  * Wayland deliberately has no "which window is focused" API for ordinary
- * clients, and xdotool under XWayland sees only X11 windows — it would report
+ * clients, and xdotool under XWayland sees only X11 windows - it would report
  * nothing focused whenever a native Wayland window has focus, which reads as an
  * answer when it is not one. So a Wayland session reports the capability as
  * unavailable rather than half-working.
@@ -527,7 +527,7 @@ function linuxForegroundTool(env: NodeJS.ProcessEnv = process.env): string | nul
 }
 
 /**
- * The focused window's process name, read as `comm` — exactly what `ps -o comm=`
+ * The focused window's process name, read as `comm` - exactly what `ps -o comm=`
  * lists, so it matches the application's entry. Undefined when the session
  * cannot say at all; null when it can but nothing (readable) has focus.
  */

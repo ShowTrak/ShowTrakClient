@@ -3,7 +3,7 @@
 // Everything written under the scripts directory is later handed to spawn(), so
 // the bytes that arrive over the wire are the bytes that get executed. The
 // manifest checksum used to be consulted only to decide whether a file ALREADY
-// on disk was stale — the downloaded response itself was never compared to
+// on disk was stale - the downloaded response itself was never compared to
 // anything, so a truncated transfer or a response from the wrong server was
 // written and run as-is.
 //
@@ -55,7 +55,7 @@ function loadScriptManager({ scriptsDir, profileDir, bufferChecksum }) {
 }
 
 // `Buffer.from(str).buffer` hands back Node's shared 64KB allocation pool, not
-// the string's bytes — a real fetch() returns an exactly-sized ArrayBuffer, so
+// the string's bytes - a real fetch() returns an exactly-sized ArrayBuffer, so
 // the slice below is what keeps this stub faithful to what the code under test
 // actually receives (and what lets the content assertion below mean anything).
 function exactArrayBuffer(text) {

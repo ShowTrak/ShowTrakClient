@@ -9,7 +9,7 @@
 //      from a script that exited 1.
 //   3. THE SCRIPT'S TIMEOUT IS ENFORCED, by killing the DIRECT child only. A
 //      process tree kill would take down the show application a script launched
-//      (QLab etc.), so anything the script started must survive — that is
+//      (QLab etc.), so anything the script started must survive - that is
 //      asserted below with a real background process.
 //
 // The real-process tests run /bin/sh scripts and so are POSIX-only; the

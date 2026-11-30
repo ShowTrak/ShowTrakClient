@@ -1,8 +1,8 @@
 // Containment of server-supplied script paths.
 //
 // `Script.ID` and `ScriptFile.Path` both arrive from the server over the wire and
-// are joined onto the scripts directory. A segment containing `..` — or an
-// absolute path, which path.resolve lets win outright — would escape the
+// are joined onto the scripts directory. A segment containing `..` - or an
+// absolute path, which path.resolve lets win outright - would escape the
 // sandbox, and DownloadScripts writes, chmod 0755s and ultimately executes
 // whatever lands there.
 //
@@ -29,7 +29,7 @@ function tempDir(prefix) {
 const MODULE_PATH = path.join(__dirname, '..', 'dist', 'Modules', 'ScriptManager', 'index.js');
 
 // `bufferChecksum` is what the mocked checksum helper reports for downloaded
-// bytes. It defaults to 'x' — the value every manifest in this file declares —
+// bytes. It defaults to 'x' - the value every manifest in this file declares -
 // so post-download verification passes and these tests keep exercising path
 // containment rather than tripping over integrity. The verification behaviour
 // itself is covered in script-download-integrity.test.js.
@@ -164,7 +164,7 @@ test('DownloadScripts refuses a traversing file path and writes nothing outside'
   const outsideMarker = path.join(sandbox, 'pwned.sh');
   // NOTE the depth: the file path is joined onto <scriptsDir>/<ID>/, so a single
   // `../` only reaches <scriptsDir> and would still be "inside". Two levels are
-  // required for this assertion to actually witness an escape — verified against
+  // required for this assertion to actually witness an escape - verified against
   // the pre-fix code, which wrote an executable payload to exactly this path.
 
   const originalFetch = global.fetch;

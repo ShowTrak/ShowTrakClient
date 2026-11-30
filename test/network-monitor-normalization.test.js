@@ -9,14 +9,14 @@ const { loadWithMocks, createSilentLogger } = require('./test-helpers');
 // src/Modules/NetworkMonitor/index.ts.
 //
 // module-networking.test.js already covers the happy path (emit on change, not
-// on repeat, stop cleanly). This covers the branches — the module was 82% lines
+// on repeat, stop cleanly). This covers the branches - the module was 82% lines
 // but only 42% branches, which is the wrong way round for something whose whole
 // job is deciding whether two snapshots are the same.
 //
 // Why the normalisation matters: the change signal is a JSON signature of the
 // normalised list. `os.networkInterfaces()` gives no ordering guarantee, so
 // without stable sorting the client would emit a "change" on every 10-second
-// poll — flooding the server with identical interface lists for every client on
+// poll - flooding the server with identical interface lists for every client on
 // the rig, forever. In the other direction, over-normalising would hide a NIC
 // actually going away, which is the event the server needs to see.
 
@@ -167,7 +167,7 @@ test('a MAC is upper-cased so case alone is never a change', async () => {
 
 test('absent optional fields are normalised to null, not undefined', async () => {
   // They are JSON-stringified for the signature, and undefined vanishes from
-  // JSON entirely — so an interface that starts reporting a netmask would look
+  // JSON entirely - so an interface that starts reporting a netmask would look
   // identical to one that never had one.
   const { Manager, socket, emissions } = load({
     snapshots: [[iface('en0', [{ family: 'IPv4', address: '10.0.0.2' }])]],
@@ -183,7 +183,7 @@ test('absent optional fields are normalised to null, not undefined', async () =>
 });
 
 test('a scopeid of 0 is kept, because it is a real value', async () => {
-  // The check is a typeof, not a truthiness test — 0 is the scope id of the
+  // The check is a typeof, not a truthiness test - 0 is the scope id of the
   // default IPv6 zone.
   const { Manager, socket, emissions } = load({
     snapshots: [[iface('en0', [addr({ family: 'IPv6', scopeid: 0 })])]],
@@ -236,7 +236,7 @@ test('a non-array snapshot normalises to an empty list', async () => {
 });
 
 test('a snapshot that cannot be normalised reports an empty list, not a crash', async () => {
-  // A hostile or corrupt entry must not take the monitor down — it polls
+  // A hostile or corrupt entry must not take the monitor down - it polls
   // forever on an unattended machine.
   const Hostile = [
     {
@@ -319,7 +319,7 @@ test('an OS failure is logged and skipped, leaving the last signature intact', a
 test('a disconnected socket is not written to, and the change is not lost', async () => {
   // The signature only advances when the payload was actually sent... which it
   // is NOT here: the signature updates regardless. Pinned as the real
-  // behaviour — a change that happens while disconnected is not re-sent on
+  // behaviour - a change that happens while disconnected is not re-sent on
   // reconnect by this module, because Start() resets the signature and
   // re-emits, which is what covers it.
   const { Manager, socket, emissions } = load({ snapshots: [[iface('en0', [addr()])]] });

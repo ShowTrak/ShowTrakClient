@@ -243,7 +243,7 @@ function displaySignature(Display: ClientDisplay): string {
  * Report the display topology.
  *
  * `Force` sends the full list unconditionally and is what the periodic resync
- * and the on-connect report use — the full list is the authority the server
+ * and the on-connect report use - the full list is the authority the server
  * replaces its state from. Otherwise this reports the change only:
  *
  *  - against a server that supports deltas, as a `DisplayDelta`;
@@ -251,7 +251,7 @@ function displaySignature(Display: ClientDisplay): string {
  *
  * Either way nothing is sent when nothing we report has changed.
  * `display-metrics-changed` fires for changes that do not affect this payload at
- * all — the dock auto-hiding moves every display's workArea, for one — so an
+ * all - the dock auto-hiding moves every display's workArea, for one - so an
  * unconditional emit turned routine desktop activity into traffic from every
  * client on the rig.
  */
@@ -262,7 +262,7 @@ async function UpdateDisplayList(Force = false): Promise<void> {
   }
   const [Err, DisplayList] = await DisplayMonitorManager.GetDisplays();
   // As with USB: a failed read is not "no displays". Reporting [] would tell the
-  // server every display was unplugged, so skip the send entirely — and leave
+  // server every display was unplugged, so skip the send entirely - and leave
   // the change-check baseline alone, so the next good read is still compared
   // against what the server last heard.
   if (Err || !Array.isArray(DisplayList)) {
@@ -329,7 +329,7 @@ async function RunLaunchSequence(
 ): Promise<void> {
   try {
     // 1. Fetch the auto-start settings fresh from the server (single source of
-    // truth — the client keeps no local copy). If nothing is configured, stop
+    // truth - the client keeps no local copy). If nothing is configured, stop
     // here so we don't needlessly re-sync scripts on every launch.
     const LaunchConfig = await new Promise<unknown>((resolve) => {
       ActiveSocket.emit('GetLaunchConfig', (Result) => resolve(Result));
@@ -378,7 +378,7 @@ async function RunLaunchSequence(
     });
 
     // 4. Hand off to the main process: countdown + execution. The config is
-    // passed in the event payload — nothing is written to disk.
+    // passed in the event payload - nothing is written to disk.
     Logger.log(
       'Run-on-launch: scripts + variables + settings synced, handing off to launch action'
     );
@@ -465,7 +465,7 @@ export const Manager = {
         await ScriptManager.SetScripts(CatalogOrEmpty(Scripts));
       });
       // Show variables. A server that predates them never acks, which leaves the
-      // cached set in place rather than clearing it — the absence of a reply is
+      // cached set in place rather than clearing it - the absence of a reply is
       // not the same as "this show has no variables", and wiping a working
       // environment because the server was downgraded would be the worse guess.
       ActiveSocket.emit('GetVariables', async (Payload) => {
@@ -538,7 +538,7 @@ export const Manager = {
       Quietly(() => NetworkMonitor.Stop(), 'Failed to stop network monitor on disconnect');
       Quietly(() => AudioMonitor.Stop(), 'Failed to stop audio monitor on disconnect');
       // Stop, not Dispose: the power monitor keeps listening for sleep and wake
-      // while disconnected — a suspend is usually what dropped the link — so the
+      // while disconnected - a suspend is usually what dropped the link - so the
       // first report after reconnecting carries the timestamps.
       Quietly(() => PowerMonitor.Stop(), 'Failed to stop power monitor on disconnect');
       Quietly(() => TemperatureMonitor.Stop(), 'Failed to stop temperature monitor on disconnect');
@@ -592,7 +592,7 @@ export const Manager = {
     ActiveSocket.on('DeleteScripts', async (RequestID) => {
       await ScriptManager.DeleteScripts();
       // The server only sends this when tearing the client's deployment down, so
-      // the show's variables go too — otherwise an unadopted machine keeps them
+      // the show's variables go too - otherwise an unadopted machine keeps them
       // in its Windows environment forever.
       await VariableStore.Clear();
       ActiveSocket.emit('ScriptExecutionResponse', RequestID, null);
@@ -676,7 +676,7 @@ export const Manager = {
     HandleIdentifyRequests(ActiveSocket);
 
     // Remote level/mute control from the server. The ack is the server's only
-    // answer, so it is sent on every path — including a malformed request.
+    // answer, so it is sent on every path - including a malformed request.
     ActiveSocket.on('SetAudioLevel', async (Request, Callback) => {
       let Result: { Success: boolean; Error: string | null };
       try {

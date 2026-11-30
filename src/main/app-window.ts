@@ -20,7 +20,7 @@ const Logger = CreateLogger('AppWindow');
 
 // Shared by the config window AND both overlay windows (IdentifyOverlay,
 // LaunchCountdownOverlay are Configure()d with it), so it lives here rather than
-// in main.ts — every window this app opens must be sandboxed and
+// in main.ts - every window this app opens must be sandboxed and
 // context-isolated, and that should be stated in one place.
 const BASE_WEB_PREFERENCES = Object.freeze({
   contextIsolation: true,
@@ -28,7 +28,7 @@ const BASE_WEB_PREFERENCES = Object.freeze({
   nodeIntegration: false,
   webSecurity: true,
   // Nothing these windows show needs a spellchecker, and enabling it makes
-  // Chromium fetch Hunspell dictionaries — a request that can only fail, slowly,
+  // Chromium fetch Hunspell dictionaries - a request that can only fail, slowly,
   // on the air-gapped show networks this client usually lives on.
   spellcheck: false,
 });
@@ -43,7 +43,7 @@ let appQuitRequested = false;
 
 // Whether dismissing the window destroys it (tray mode: the tray reopens a fresh
 // one) or only hides it (the no-tray fallback, where a hidden window is the only
-// way back). A hidden window used to be kept for the life of the process — a
+// way back). A hidden window used to be kept for the life of the process - a
 // renderer of ~40-80 MB, idle, from the first time anyone opened the settings.
 // Reopening is cheap: the renderer asks for its whole first frame ('Loaded'),
 // so nothing pushed while it was closed is lost.

@@ -1,4 +1,4 @@
-// ShowTrak Client — Electron main process entry point.
+// ShowTrak Client - Electron main process entry point.
 //
 // This file is deliberately thin. It owns only process-level concerns: the
 // Squirrel install hand-off, process guards, the single-instance lock, the
@@ -143,7 +143,7 @@ app.whenReady().then(async () => {
         if (process.platform === 'darwin' && app.dock) {
           app.dock.show();
         }
-        // Start minimized and never focused — reachable (taskbar/Dock) but not
+        // Start minimized and never focused - reachable (taskbar/Dock) but not
         // visible on boot.
         StartupWindow?.minimize();
       } catch (Err) {
@@ -158,7 +158,7 @@ app.whenReady().then(async () => {
 
   // Everything the client loads at startup is loaded by now. Node only writes
   // the compile cache at a clean exit otherwise, which a power cut or a hard
-  // stop — routine on show hardware — skips.
+  // stop - routine on show hardware - skips.
   try {
     nodeModule.flushCompileCache?.();
   } catch {

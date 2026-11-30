@@ -15,8 +15,8 @@ import { defineConfig } from 'eslint/config';
 // constructor for the whole block, so a `throw new Error(...)` inside the
 // handler fails in a way that reads as impossible. The tree had seven of these
 // (all named `Error`); none constructed an error, so none had actually broken
-// yet. `no-shadow-restricted-names` does not cover this — it only guards
-// undefined/NaN/Infinity/eval/arguments — and `no-shadow` with
+// yet. `no-shadow-restricted-names` does not cover this - it only guards
+// undefined/NaN/Infinity/eval/arguments - and `no-shadow` with
 // builtinGlobals:true is far too broad here, so this is targeted at the exact
 // shape. `Err` is the convention used everywhere else in the codebase.
 const NoShadowedErrorCatch: Linter.RulesRecord = {
@@ -26,7 +26,7 @@ const NoShadowedErrorCatch: Linter.RulesRecord = {
       selector:
         'CatchClause > Identifier[name=/^(Error|TypeError|RangeError|SyntaxError|EvalError|ReferenceError|URIError|AggregateError)$/]',
       message:
-        'Do not name a catch binding after a built-in error constructor — it shadows the global for the whole block. Use `Err`.',
+        'Do not name a catch binding after a built-in error constructor - it shadows the global for the whole block. Use `Err`.',
     },
   ],
 };
@@ -113,7 +113,7 @@ export default defineConfig([
       '@typescript-eslint/no-unsafe-member-access': 'error',
       '@typescript-eslint/no-unsafe-return': 'error',
       '@typescript-eslint/no-unsafe-unary-minus': 'error',
-      // `require()` stays the idiom at a few CommonJS interop points — notably
+      // `require()` stays the idiom at a few CommonJS interop points - notably
       // the package.json version read in src/Modules/Config, which sits outside
       // rootDir and cannot be a plain import.
       '@typescript-eslint/no-require-imports': 'off',

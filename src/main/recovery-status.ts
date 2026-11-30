@@ -8,7 +8,7 @@
 // other.
 //
 // This is what the operator actually sees on a client PC, and often the only
-// thing they see — so "what is the client doing about the server being gone" has
+// thing they see - so "what is the client doing about the server being gone" has
 // to be answerable from here alone.
 
 import type { ServerRecoveryMetrics, ServerRecoveryStatus } from '@showtrak/protocol/client';

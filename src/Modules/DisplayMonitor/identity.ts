@@ -241,9 +241,9 @@ const WINDOWS_PS_SCRIPT = [
   '}',
 ].join(' ');
 
-// The lookup used to spawn a fresh powershell.exe on every identity-cache miss —
+// The lookup used to spawn a fresh powershell.exe on every identity-cache miss -
 // on connect, on every display hotplug burst and on the minute's resync once the
-// 30-second cache had lapsed — paying PowerShell's ~0.5s cold start each time.
+// 30-second cache had lapsed - paying PowerShell's ~0.5s cold start each time.
 // It now runs in the shared WMI PowerShell host (see ../PowerShell), so a repeat
 // lookup is a stdin write, and DisplayMonitor caches the answer until a screen
 // change invalidates it.

@@ -176,7 +176,7 @@ export function ComputeUsedMemory(
 // which is a time-of-day formatter, not a duration formatter: it wraps at 24h,
 // so a machine up 25h01m30s reported "01:01:30". For an app whose whole job is
 // monitoring long-lived show and arcade machines, that made the headline number
-// silently wrong — and wrong in a way that looks entirely plausible, so nobody
+// silently wrong - and wrong in a way that looks entirely plausible, so nobody
 // would ever report it as a bug.
 //
 // The server stores this as an opaque display string capped at 32 characters
@@ -203,14 +203,14 @@ export const Manager = {
   //
   // Previously the `macaddress` package (last published 2020). Node's own
   // os.networkInterfaces() has reported `mac` reliably for years, and the loop
-  // below is a faithful port of that package's networkinterfaces.js — the rules
+  // below is a faithful port of that package's networkinterfaces.js - the rules
   // are subtler than they look, and each one was verified against it:
   //
   //   - the filter is PER ADDRESS, not per interface. An interface is emitted
   //     if it has at least one non-internal address; its internal addresses are
   //     simply skipped. (Loopback has only internal ones, so it never appears.)
   //   - LAST WRITE WINS per family. An interface with both a link-local and a
-  //     global IPv6 reports the last one listed, not the first — picking the
+  //     global IPv6 reports the last one listed, not the first - picking the
   //     first here produced fe80:: where the package reported the global
   //     address.
   //   - a MAC of all zeroes is omitted rather than reported, so tunnel adapters
@@ -267,7 +267,7 @@ export const Manager = {
       Ram: {
         Total: TotalMemory,
         Used: UsedMemory,
-        // Transmitted as a string by design — see RamVitals in @showtrak/protocol.
+        // Transmitted as a string by design - see RamVitals in @showtrak/protocol.
         UsagePercentage: ((UsedMemory / TotalMemory) * 100).toFixed(2),
       },
       Uptime: {

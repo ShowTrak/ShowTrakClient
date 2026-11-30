@@ -1,8 +1,8 @@
 // The client's PowerShell, in one place.
 //
 // Every Windows sampler reads through PowerShell, and each used to own a
-// persistent powershell.exe of its own — seven of them, ~40-80MB each plus a
-// conhost, on every connected client — and its own copy of the "host, else a
+// persistent powershell.exe of its own - seven of them, ~40-80MB each plus a
+// conhost, on every connected client - and its own copy of the "host, else a
 // one-shot spawn" wrapper, with subtly different fallback rules. They now share
 // two hosts and one policy:
 //
@@ -16,8 +16,8 @@
 //            the Desktop host.
 //
 // Both shut down after five idle minutes, so a client that lost its server
-// stops holding them, while one that reconnects inside that window — the common
-// case — keeps its warm session and compiled shims.
+// stops holding them, while one that reconnects inside that window - the common
+// case - keeps its warm session and compiled shims.
 import { execFile } from 'child_process';
 
 import type { Result } from '../../types/client';
@@ -102,7 +102,7 @@ export interface PowerShellRequest {
  * Run `Script` in `Host`, falling back to a one-shot powershell.exe only when the
  * host itself could not run it (unavailable, crashed, died mid-request). A script
  * that raised or ran past its deadline would do the same again in a fresh
- * process — and pay a cold start to do it — so those are returned as they are.
+ * process - and pay a cold start to do it - so those are returned as they are.
  */
 export async function RunPowerShell(
   Host: PowerShellHost,
@@ -144,7 +144,7 @@ export function DisposeAll(): void {
  * The rows of a list-valued property in PowerShell's JSON. Three shapes reach us:
  * an array; one bare object, where a single-element list was unrolled; and, from
  * Windows PowerShell 5.1, `{"value":[...],"Count":n}` when the array was wrapped
- * in a PSObject on its way into the property — a long-standing ConvertTo-Json
+ * in a PSObject on its way into the property - a long-standing ConvertTo-Json
  * quirk that would otherwise read as one malformed row.
  */
 export function JsonRows(Value: unknown): unknown[] {

@@ -3,7 +3,7 @@ const Module = require('node:module');
 // Strip the relative prefix from a require request so a mock matches the module
 // it names regardless of where in the tree the requiring file sits.
 //
-// Mocks are registered with the string main.ts itself used — './Modules/Logger'.
+// Mocks are registered with the string main.ts itself used - './Modules/Logger'.
 // Once main.ts was decomposed into src/main/*.ts, those files reach the same
 // module as '../Modules/Logger', and an exact-string match silently stopped
 // intercepting: the real Logger loaded, wrote to the real log directory, and the
@@ -24,7 +24,7 @@ function normalizeRequest(request) {
 // reached depends on where the requiring file sits: main.ts says './Modules/Logger'
 // while ProfileManager says '../Logger' for the very same file. Those normalise to
 // 'Modules/Logger' and 'Logger', so an equality check silently stopped intercepting
-// — four test files believed they had stubbed the Logger while the real one loaded
+// - four test files believed they had stubbed the Logger while the real one loaded
 // and wrote to the developer's home directory.
 //
 // One is treated as matching the other when it is a segment-boundary suffix, so
@@ -71,8 +71,8 @@ function withMocks(mocks = {}, run) {
   // An ASYNC body has to keep the mocks installed until it settles, not until it
   // returns its promise. Restoring in a plain `finally` unpatched Module._load the
   // moment the async function hit its first await, so any LAZY `require()` later
-  // in the body — e.g. app-updater's deliberate `require('electron-updater')`
-  // inside ensureAutoUpdater — resolved to the real module and threw.
+  // in the body - e.g. app-updater's deliberate `require('electron-updater')`
+  // inside ensureAutoUpdater - resolved to the real module and threw.
   let result;
   try {
     result = run();
@@ -101,7 +101,7 @@ function withMocks(mocks = {}, run) {
 //
 // Only the entry module is evicted from the cache. That was fine while main.js
 // was one file, but a decomposed main.js pulls in src/main/*.js, and those would
-// be served from cache on a second load — still holding the PREVIOUS test's
+// be served from cache on a second load - still holding the PREVIOUS test's
 // mocked Logger, window and updater state. `clearCache` evicts the whole
 // first-party subtree so each load genuinely re-runs it.
 function loadWithMocks(modulePath, mocks = {}, { clearCache = true } = {}) {
@@ -162,7 +162,7 @@ function findBuildRoot(entry) {
   return match ? match[1] : null;
 }
 
-// A Logger stub covering the whole logger surface — and anything added to it later.
+// A Logger stub covering the whole logger surface - and anything added to it later.
 //
 // Stubs were previously written inline as partial object literals, so a module
 // that started calling a method the stub omitted failed with

@@ -23,7 +23,7 @@ import { LowerChildPriority } from '../Utils/process-priority';
  * request that needs it, rather than with every request.
  *
  * An idle host shuts itself down after `IdleMs` without a request, so a client
- * that lost its server stops holding the process — but one that reconnects
+ * that lost its server stops holding the process - but one that reconnects
  * within that window (the common case: a switch reboot, a server restart) keeps
  * its warm session and compiled shims.
  *
@@ -56,7 +56,7 @@ const DEFAULT_IDLE_MS = 5 * 60 * 1000;
 
 /**
  * Set as `code` on the error a Run() resolves with when the script itself was the
- * problem — it ran past its deadline, or raised — rather than the host. A fresh
+ * problem - it ran past its deadline, or raised - rather than the host. A fresh
  * powershell.exe would only do the same again, so callers skip their one-shot
  * fallback for these.
  */
@@ -148,7 +148,7 @@ export function CreatePowerShellHost(
   let idleTimer: NodeJS.Timeout | null = null;
   /**
    * Set when a spawn attempt fails outright (no powershell.exe on PATH, blocked by
-   * policy). Once unavailable we stop retrying the spawn on every request — the
+   * policy). Once unavailable we stop retrying the spawn on every request - the
    * caller's one-shot fallback would fail for the same reason anyway, and retrying
    * a failing spawn every few seconds is its own performance problem.
    */
@@ -365,7 +365,7 @@ export function CreatePowerShellHost(
     /**
      * Evaluate `Script` in the host and resolve with everything it wrote to stdout.
      *
-     * Resolves `[error, null]` — never rejects — when the host is unavailable, the
+     * Resolves `[error, null]` - never rejects - when the host is unavailable, the
      * script raised, the queue is full, or the deadline elapsed. A timeout also
      * tears the host down, on the assumption that a host which missed one deadline
      * is wedged; anything queued behind it runs in a fresh one.

@@ -4,13 +4,13 @@ const path = require('node:path');
 
 const { loadWithMocks, createSilentLogger } = require('./test-helpers');
 
-// Default gateways (routers) per interface — src/Modules/NetworkMonitor/gateways.ts
-// — and how NetworkMonitor merges them into its reports.
+// Default gateways (routers) per interface - src/Modules/NetworkMonitor/gateways.ts
+// - and how NetworkMonitor merges them into its reports.
 //
 // The parsers are fed real-shaped routing-table output for each platform. The
 // one rule that matters most: a routing table that could not be read must leave
 // `gateway` ABSENT, because the server reads absent as "unknown" and null as
-// "this interface has no router" — and only the second can raise a fault.
+// "this interface has no router" - and only the second can raise a fault.
 
 const Gateways = require('../dist/Modules/NetworkMonitor/gateways.js');
 

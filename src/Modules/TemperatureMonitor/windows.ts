@@ -19,9 +19,9 @@
 // physical sensor twice under different names. Each query is wrapped on its own
 // so a missing namespace or a refused class only moves on to the next.
 //
-// The winner is REMEMBERED. Every sample used to walk the whole ladder — two
+// The winner is REMEMBERED. Every sample used to walk the whole ladder - two
 // missing namespaces, the thermal-zone performance class and the ACPI class on a
-// machine with none of them — every 30 seconds. Now a sample asks only the source
+// machine with none of them - every 30 seconds. Now a sample asks only the source
 // that answered last time; the full ladder runs when that source stops answering,
 // and every REPROBE_MS when the source is not already the best one (so starting
 // LibreHardwareMonitor is noticed) or when nothing answered at all.

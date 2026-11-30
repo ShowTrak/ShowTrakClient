@@ -8,8 +8,8 @@ const { loadWithMocks, createSilentLogger } = require('./test-helpers');
 // reports, and the handler behind the server's `SetAudioLevel` requests.
 //
 // The samplers are replaced by a scripted fake, so every test here is about the
-// reporting contract — when a snapshot goes out, which requests are refused and
-// why — rather than about any one operating system.
+// reporting contract - when a snapshot goes out, which requests are refused and
+// why - rather than about any one operating system.
 
 const DIST = path.join(__dirname, '..', 'dist', 'Modules', 'AudioMonitor');
 
@@ -429,7 +429,7 @@ test('SetLevel waits for an in-flight sample, then samples again after the chang
 });
 
 // ---------------------------------------------------------------------------
-// samplers.ts — the per-platform dispatch
+// samplers.ts - the per-platform dispatch
 // ---------------------------------------------------------------------------
 
 function loadSamplers(outcomes = {}) {

@@ -1,4 +1,4 @@
-// Electron API smoke probe — run this after every Electron major upgrade.
+// Electron API smoke probe - run this after every Electron major upgrade.
 //
 //   npm run probe:electron
 //
@@ -7,9 +7,9 @@
 // gate. Exits non-zero if any check fails.
 //
 // Why this exists: the client sat six Electron majors behind (37 -> 43), and
-// none of the surfaces an Electron major actually breaks — tray construction,
+// none of the surfaces an Electron major actually breaks - tray construction,
 // nativeImage template handling, app.dock, sandboxed preloads, contextBridge,
-// the two overlay windows, both updater paths — are reachable from `node --test`,
+// the two overlay windows, both updater paths - are reachable from `node --test`,
 // which runs outside Electron entirely. This closes that gap cheaply.
 //
 // It deliberately does NOT boot dist/main.js. That would touch the real profile

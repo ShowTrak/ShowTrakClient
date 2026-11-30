@@ -24,7 +24,7 @@ test.afterEach(() => {
 //   - a shipped client must not fill its log with debug chatter, because that
 //     is the file the operator sends back when something goes wrong;
 //   - that same client has to be able to PRODUCE that detail on demand, from
-//     site, without a rebuild — which is what LOG_LEVEL is for, and why debug
+//     site, without a rebuild - which is what LOG_LEVEL is for, and why debug
 //     output reaches the file and not only a console nobody is watching.
 //
 // The level is read at module load, so every case reloads the module.
@@ -49,7 +49,7 @@ const IDENTITY_COLORS = new Proxy(
  * Load Logger with a scripted environment and capture both sinks.
  *
  * `packaged` models Electron's `process.defaultApp`, which is set only when the
- * app was launched from a checkout — its absence is what the module reads as
+ * app was launched from a checkout - its absence is what the module reads as
  * "this is a shipped build".
  */
 function loadLogger({ level, nodeEnv, packaged = false } = {}) {
@@ -126,14 +126,14 @@ const LOUD = ['warn', 'error', 'databaseError'];
 
 test('a development run keeps debug output', () => {
   // Running from a checkout is exactly when the detail is wanted, and it is the
-  // behaviour that existed before the gate — so nothing regresses locally.
+  // behaviour that existed before the gate - so nothing regresses locally.
   const { emit } = loadLogger({ packaged: false });
   assert.deepEqual(emit('debug'), { console: true, file: true });
 });
 
 test('a shipped build suppresses debug output by default', () => {
   // A packaged Electron app has no NODE_ENV, so this only works because the
-  // module also checks process.defaultApp — the same test app.isPackaged makes.
+  // module also checks process.defaultApp - the same test app.isPackaged makes.
   // Without it every client in the field would still log at debug, which is the
   // bug this replaced.
   const { emit } = loadLogger({ packaged: true });
@@ -243,7 +243,7 @@ test('configure() ignores an empty call rather than resetting the level', () => 
 });
 
 test('a logger created before configure() still honours the new level', () => {
-  // The level lives on the module, not the instance — every module in the app
+  // The level lives on the module, not the instance - every module in the app
   // holds a logger it created at import time, so a per-instance level would
   // mean configure() only affected code that ran afterwards.
   const { Mod } = loadLogger({ packaged: true });

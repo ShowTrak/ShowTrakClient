@@ -13,9 +13,9 @@ const { loadWithMocks } = require('./test-helpers');
 // and can trap an auto-launching machine in a boot loop with no way in.
 //
 // So the property under test throughout is: **'expired' is only ever reached by
-// the timer actually running out.** Every failure mode — no window, a throwing
+// the timer actually running out.** Every failure mode - no window, a throwing
 // BrowserWindow constructor, a superseded countdown, a resolve handler that
-// throws — must fail CLOSED to 'cancelled'.
+// throws - must fail CLOSED to 'cancelled'.
 //
 // Follows the harness style of identify-overlay-window-bounds.test.js.
 
@@ -132,7 +132,7 @@ test('the countdown resolves expired only after the timer runs out', async () =>
 });
 
 test('a sub-second or malformed duration is clamped to at least one second', async () => {
-  // Math.max(1, ...) — a zero/NaN duration must not collapse the abort window
+  // Math.max(1, ...) - a zero/NaN duration must not collapse the abort window
   // to nothing, which would run the script instantly.
   for (const Seconds of [0, -5, 0.4, null, undefined, NaN, 'soon', {}]) {
     const H = createHarness();
@@ -228,7 +228,7 @@ test('HandleUserCancel with no countdown running is a no-op', () => {
 });
 
 test('cancelling stops the expiry timer so expired can never arrive late', async () => {
-  // If the timer survived the cancel, the script would run a second later —
+  // If the timer survived the cancel, the script would run a second later -
   // after the operator had already aborted it.
   const H = createHarness();
   const Outcomes = [];

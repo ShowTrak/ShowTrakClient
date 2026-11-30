@@ -6,8 +6,8 @@ const { loadWithMocks, createSilentLogger } = require('./test-helpers');
 
 // How MainClient reports USB and display telemetry.
 //
-// Both are event-driven at the source — libusb hotplug and Electron's screen
-// events — so the server hears about a change the moment it happens. The full
+// Both are event-driven at the source - libusb hotplug and Electron's screen
+// events - so the server hears about a change the moment it happens. The full
 // lists exist only to correct drift (a missed event, a server restart), which is
 // why they run on a slow resync rather than being resent alongside every event.
 //
@@ -210,7 +210,7 @@ test('the display list is only sent when the reported payload actually changed',
     const afterConnect = H.eventsNamed('DisplayList').length;
     assert.equal(afterConnect, 1, 'the list is sent once on connect');
 
-    // display-metrics-changed fires for things that do not affect this payload —
+    // display-metrics-changed fires for things that do not affect this payload -
     // the dock auto-hiding moves every display's workArea, for one.
     H.fireDisplayChange();
     await new Promise((resolve) => setImmediate(resolve));
@@ -244,7 +244,7 @@ test('the periodic resync resends both lists even when nothing changed', async (
     };
 
     // Both lists are a reconciliation channel, not the primary signal, so a
-    // minute is frequent enough — but they must still fire unconditionally, or a
+    // minute is frequent enough - but they must still fire unconditionally, or a
     // server that missed an event would never converge.
     const resyncs = H.intervals.filter((entry) => entry.ms === 60000);
     assert.equal(resyncs.length, 2, 'USB and display resyncs both run at 60s');

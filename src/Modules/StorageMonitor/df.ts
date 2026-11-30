@@ -10,7 +10,7 @@ import { LowerChildPriority } from '../Utils/process-priority';
 //
 // Both the device and the mount point may contain spaces, so a line is read
 // from its numeric columns outwards rather than split on whitespace. Free space
-// is the Available column — what the client's user can actually write, which
+// is the Available column - what the client's user can actually write, which
 // on Linux excludes the blocks reserved for root and on APFS is the whole
 // container's free space, as Finder shows it.
 

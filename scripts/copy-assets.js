@@ -5,7 +5,7 @@
 // TypeScript (tsconfig.json) compiles the Node-side code (src/Modules, src/main,
 // the preloads) into dist/. The renderer UI and image/icon assets are
 // intentionally excluded from compilation and must be copied verbatim so the
-// packaged app keeps working exactly as before — see the __dirname lookups in
+// packaged app keeps working exactly as before - see the __dirname lookups in
 // src/main.ts (window icon, tray image, UI/index.html) and the overlay modules.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -17,7 +17,7 @@ const DIST_ROOT = path.resolve(__dirname, '..', 'dist');
 // wholesale, which put 7.4 MB of vendored jQuery and Bootstrap (every build of
 // both, source maps and RTL variants included) into every install for a window
 // that used one stylesheet. A file missing from here is missing from the app, so
-// a new asset must be listed — and the build fails loudly if one listed is gone.
+// a new asset must be listed - and the build fails loudly if one listed is gone.
 const ASSET_FILES = [
   // The config window, and the stylesheet purged from Bootstrap for it.
   'UI/index.html',

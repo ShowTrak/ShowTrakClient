@@ -3,7 +3,7 @@
 // The power and temperature monitors both listen to it, and both are loaded by
 // unit tests that do not run inside Electron (where `require('electron')` is the
 // path to the Electron binary, not the API). The module object is captured at
-// import time — so a test's mocked 'electron' is the one used — but its
+// import time - so a test's mocked 'electron' is the one used - but its
 // `powerMonitor` property is only read when a monitor starts: Electron refuses
 // powerMonitor before the app is ready, and nothing starts before then.
 

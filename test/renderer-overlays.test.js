@@ -9,7 +9,7 @@ const { installDom, clearDom, loadRenderer } = require('./helpers/fake-dom');
 // previously 0%.
 //
 // These are the two windows that appear ON a client machine, full-screen and
-// always-on-top, and both are pure side-effect modules — everything runs at
+// always-on-top, and both are pure side-effect modules - everything runs at
 // import, nothing is exported. So they are tested by installing a recording
 // DOM, importing the module, and inspecting what it wrote.
 //
@@ -17,7 +17,7 @@ const { installDom, clearDom, loadRenderer } = require('./helpers/fake-dom');
 //
 //   - IDENTIFY is how an operator physically locates a machine in a rack. If it
 //     renders the wrong hostname, or renders nothing, they walk to the wrong
-//     PC — and the whole point of the feature is to avoid exactly that.
+//     PC - and the whole point of the feature is to avoid exactly that.
 //
 //   - LAUNCH COUNTDOWN is the abort window for a run-on-launch script. Its
 //     Cancel path is the only thing standing between an unattended boot and a
@@ -87,7 +87,7 @@ test('with no distinct nickname the hostname becomes the headline', () => {
 });
 
 test('a machine with no hostname still identifies itself as something', () => {
-  // A blank overlay is useless — the operator cannot tell whether they are
+  // A blank overlay is useless - the operator cannot tell whether they are
   // looking at the right machine or at a broken window.
   const D = bootIdentify({ data: { IPs: [] } });
   assert.equal(D.el('nickname').textContent, 'Unknown Host');
@@ -205,7 +205,7 @@ test('close is idempotent however many gestures arrive', () => {
 });
 
 test('a missing bridge does not leave an uncloseable window throwing', () => {
-  // If the preload failed, the overlay cannot notify main — but it must not
+  // If the preload failed, the overlay cannot notify main - but it must not
   // throw on every keypress either. Main tears the window down regardless.
   const Dom = installDom({ ids: IDENTIFY_IDS, search: '?data=%7B%7D', api: {} });
   loadRenderer(IDENTIFY);
@@ -248,7 +248,7 @@ test('an unnamed script still gets a label rather than a blank', () => {
 });
 
 test('an unusable countdown falls back to ten seconds, never to zero', () => {
-  // A zero-second window is no abort window at all — the script would run
+  // A zero-second window is no abort window at all - the script would run
   // before the operator could read the name.
   for (const Seconds of ['0', '-5', 'soon', '']) {
     const D = bootCountdown({ script: 's', seconds: Seconds });
@@ -332,7 +332,7 @@ test('cancel is sent exactly once however many gestures arrive', () => {
 });
 
 test('a missing bridge does not throw out of the abort path', () => {
-  // If the preload failed, the button is dead — but the main process also
+  // If the preload failed, the button is dead - but the main process also
   // watches for Esc/Shift at the window level, and that fallback only works if
   // the renderer has not thrown first.
   const Dom = installDom({ ids: COUNTDOWN_IDS, search: '?script=s&seconds=30', api: {} });

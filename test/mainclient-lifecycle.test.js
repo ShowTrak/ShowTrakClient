@@ -5,7 +5,7 @@ const path = require('node:path');
 
 // Utils is pure and side-effect free, so the real module is spread in and only
 // Wait is overridden (to avoid real delays). Stubbing Utils wholesale meant that
-// adding a helper to it — ReadIdentityToken, ErrorMessage — silently handed the
+// adding a helper to it - ReadIdentityToken, ErrorMessage - silently handed the
 // module under test an `undefined` function.
 const REAL_UTILS = require(path.join(__dirname, '..', 'dist', 'Modules', 'Utils', 'index.js'));
 const { createSilentLogger } = require('./test-helpers');

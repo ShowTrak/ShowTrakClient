@@ -1,7 +1,7 @@
 // IPC handler registrations for the config window.
 //
 // Every channel here must also be listed in the preload's INVOKE_CHANNELS
-// allowlist (src/preload.ts) — that allowlist is the security boundary, this is
+// allowlist (src/preload.ts) - that allowlist is the security boundary, this is
 // the implementation behind it.
 //
 // Registered once, from main.ts, after app.whenReady().
@@ -88,7 +88,7 @@ function registerIpcHandlers(): void {
       UpdateChannel.Reset();
       await ScriptManager.DeleteScripts();
       // Take the show's variables with it, including anything exported to the
-      // Windows user environment — a factory-reset machine must not keep the
+      // Windows user environment - a factory-reset machine must not keep the
       // previous show's values in its registry.
       await VariableStore.Clear();
       await restartService('factory-reset');

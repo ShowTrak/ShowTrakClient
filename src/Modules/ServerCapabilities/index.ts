@@ -6,8 +6,8 @@ const Logger = CreateLogger('ServerCapabilities');
 /**
  * What the currently connected server has told us it understands.
  *
- * The client and the server are versioned and updated independently — there is
- * no minimum-version gate on either side — so a new client routinely talks to an
+ * The client and the server are versioned and updated independently - there is
+ * no minimum-version gate on either side - so a new client routinely talks to an
  * older server. Incremental telemetry (the `*Delta` events) only exists on newer
  * servers, and an older one silently drops unknown events, which would turn a
  * change that used to be reported in seconds into one reported at the next
@@ -15,7 +15,7 @@ const Logger = CreateLogger('ServerCapabilities');
  *
  * So deltas are opt-in per connection: the client asks, and only uses them if
  * the server answers. Because an older server has no handler for the probe, its
- * acknowledgement is never invoked at all — the absence of a reply IS the
+ * acknowledgement is never invoked at all - the absence of a reply IS the
  * answer, which is why this defaults to false and is never given a timeout-based
  * default of true.
  */

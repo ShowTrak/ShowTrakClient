@@ -15,7 +15,7 @@ import {
   type AudioSample,
 } from './shared';
 
-// Windows reads audio through Core Audio — IMMDeviceEnumerator for the endpoints
+// Windows reads audio through Core Audio - IMMDeviceEnumerator for the endpoints
 // and defaults, IPropertyStore for names and the engine format, and
 // IAudioEndpointVolume for the level and mute. None of that is reachable from
 // PowerShell cmdlets (Win32_SoundDevice knows nothing about endpoints, defaults or
@@ -25,11 +25,11 @@ import {
 // Compiling costs a second or two, once per host process: the shim is a prelude
 // of the shared Desktop PowerShell host (see ../PowerShell), sent ahead of the
 // first request that needs it, and every later sample is a single method call.
-// It used to ride along with EVERY sample — 13.7 KB of base64 written to the
+// It used to ride along with EVERY sample - 13.7 KB of base64 written to the
 // host every five seconds, only for the host to find the type already there.
 //
 // UNVERIFIED ON REAL WINDOWS at the time of writing: covered by unit tests
-// against a mocked host. The shim is deliberately C# 5 — Windows PowerShell 5.1
+// against a mocked host. The shim is deliberately C# 5 - Windows PowerShell 5.1
 // compiles Add-Type sources with the .NET Framework compiler, which rejects
 // string interpolation, expression-bodied members and `out var`.
 

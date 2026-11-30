@@ -1,6 +1,6 @@
 // NVIDIA GPU temperatures from nvidia-smi (Windows and Linux).
 //
-// nvidia-smi used to be spawned once per temperature sample — every 30 seconds
+// nvidia-smi used to be spawned once per temperature sample - every 30 seconds
 // on every machine with an NVIDIA card and no LibreHardwareMonitor, which on a
 // show machine is most of them. Each run pays a process start plus NVML's own
 // initialisation, which is the expensive part (a few hundred milliseconds of

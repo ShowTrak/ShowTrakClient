@@ -14,12 +14,12 @@ const { loadWithMocks, createSilentLogger } = require('./test-helpers');
 //
 // Both were added on 2026-07-25 during the TypeScript migration and were, until
 // now, verified only by live reproduction (unplugging Ethernet, piping stdout to
-// `head`) — the classifier itself had 0% function coverage.
+// `head`) - the classifier itself had 0% function coverage.
 //
 // What they protect: the agent runs unattended on machines nobody is watching.
 // A NIC flap makes the mDNS browser throw `send EADDRNOTAVAIL 224.0.0.251:5353`
 // from inside libuv, where no try/catch of ours can reach it. The guard
-// downgrades that class of fault to a warning and deliberately does NOT exit —
+// downgrades that class of fault to a warning and deliberately does NOT exit -
 // a degraded agent can still be reached and re-adopted, a dead one needs a
 // physical visit.
 //
@@ -112,7 +112,7 @@ test('unrelated system errors are NOT classified as transient', () => {
 
 test('EADDRINUSE specifically stays fatal', () => {
   // Easy to lump in with the address-family codes, but it means "something else
-  // already holds this port" — a real misconfiguration the operator must see.
+  // already holds this port" - a real misconfiguration the operator must see.
   assert.equal(IsTransientNetworkError(sysError('EADDRINUSE')), false);
 });
 

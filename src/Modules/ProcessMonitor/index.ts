@@ -19,7 +19,7 @@ import {
 const Logger = CreateLogger('ProcessMonitor');
 
 // How often the application list is sampled. The samplers in ./samplers.ts cost
-// single-digit milliseconds per call, which is what makes this affordable — the
+// single-digit milliseconds per call, which is what makes this affordable - the
 // previous macOS sampler alone took ~1.2 seconds per sample and could not have
 // been run at this rate.
 const POLL_INTERVAL_MS = 3000;
@@ -52,8 +52,8 @@ let lastFullEmitAt = 0;
 // computed against.
 let lastItems: RunningApplicationItem[] = [];
 // Foreground and capabilities as last reported. Kept apart from the item
-// signature because they change without the application set changing — focus
-// moves far more often than anything starts or quits — and the delta path has
+// signature because they change without the application set changing - focus
+// moves far more often than anything starts or quits - and the delta path has
 // to tell "only the focus moved" from "the list changed".
 let lastExtrasSignature: string | null = null;
 let currentStatus: ProcessMonitorStatus = {

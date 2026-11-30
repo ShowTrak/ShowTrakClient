@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
-// Exercises src/UI/js/app/lib/status-models.ts — the status derivations for the
+// Exercises src/UI/js/app/lib/status-models.ts - the status derivations for the
 // client config window, extracted from main.ts (which was 0%).
 //
 // This window is frequently the only thing a venue tech looks at on a client
@@ -150,7 +150,7 @@ test('the banner shows the message the badge hides', () => {
 });
 
 test('the banner and the badge never disagree about being disconnected', () => {
-  // A green badge over a red banner is worse than either alone — it tells the
+  // A green badge over a red banner is worse than either alone - it tells the
   // operator the screen is lying and they cannot trust any of it.
   for (const State of ['primaryfailed', 'discovering', 'recoveryfailed', 'validatingidentity']) {
     const Recovery = recovery(State, 'Something is wrong');
@@ -269,7 +269,7 @@ test('an unusable payload leaves the panel alone rather than clearing it', () =>
   assert.equal(GetAppUpdateStatusText({ state: 'a-state-from-the-future' }), null);
 });
 
-test('an array payload reads as "no updates" — behaviour preserved from main.ts', () => {
+test('an array payload reads as "no updates" - behaviour preserved from main.ts', () => {
   // `typeof [] === 'object'`, so an array passes the guard and its absent
   // `state` falls through to 'none'. Carried over deliberately rather than
   // tightened during the extraction: the payload comes from a main-process IPC
@@ -282,7 +282,7 @@ test('an array payload reads as "no updates" — behaviour preserved from main.t
 
 test('a configured manual endpoint is shown as such', () => {
   // This is the only way a client on a routed or VLAN network reaches its
-  // server, since mDNS cannot cross the boundary — so it must be unambiguous.
+  // server, since mDNS cannot cross the boundary - so it must be unambiguous.
   const Model = GetManualServerModel({ ManualServer: { Host: '192.168.9.5', Port: 4000 } });
   assert.equal(Model.isManual, true);
   assert.equal(Model.host, '192.168.9.5');

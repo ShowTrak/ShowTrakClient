@@ -28,7 +28,7 @@ export interface BadgeModel {
  *
  * The painter has to clear the previous state class before adding the new one, and
  * hard-coding that list at the call site would silently rot the moment a new
- * severity is added here — leaving two colours stacked on one badge.
+ * severity is added here - leaving two colours stacked on one badge.
  */
 export const ADOPTION_BADGE_CLASSES = 'bg-primary bg-success bg-danger';
 
@@ -36,7 +36,7 @@ export const ADOPTION_BADGE_CLASSES = 'bg-primary bg-success bg-danger';
  * Read a recovery status into (normalised state, trimmed message).
  *
  * Shared by the badge and the banner so the two can never disagree about
- * whether the client is connected — which would put a green badge above a red
+ * whether the client is connected - which would put a green badge above a red
  * banner.
  */
 function readRecovery(Status: ServerRecoveryStatus | null | undefined): {
@@ -51,7 +51,7 @@ function readRecovery(Status: ServerRecoveryStatus | null | undefined): {
 /**
  * The adoption badge: the headline status of this client.
  *
- * Unadopted outranks everything — a client with no server cannot be connected
+ * Unadopted outranks everything - a client with no server cannot be connected
  * to one, whatever a stale recovery status says.
  */
 export function GetAdoptionBadgeModel(
@@ -143,7 +143,7 @@ export interface ProcessMonitorWarningModel {
  *
  * Only shown for the two states the operator can act on. macOS in particular
  * needs an explicit permission grant, and without this warning the client
- * reports an empty application list forever while looking perfectly healthy —
+ * reports an empty application list forever while looking perfectly healthy -
  * so every critical-application alert silently stops working.
  */
 export function GetProcessMonitorWarningModel(
@@ -166,7 +166,7 @@ export function GetProcessMonitorWarningModel(
 /**
  * The status line for the app updater, or null when the payload says nothing.
  *
- * Null means "leave the panel alone" rather than "clear it" — a malformed push
+ * Null means "leave the panel alone" rather than "clear it" - a malformed push
  * must not wipe a message the operator is mid-way through reading.
  */
 export function GetAppUpdateStatusText(Payload: AppUpdateStatus | null | undefined): string | null {
@@ -213,7 +213,7 @@ export interface ManualServerModel {
  * The manual-server panel.
  *
  * A manual endpoint is the only way a client on a routed or VLAN'd network can
- * reach its server, since mDNS cannot cross the boundary — so whether one is
+ * reach its server, since mDNS cannot cross the boundary - so whether one is
  * set has to be unambiguous on screen.
  */
 export function GetManualServerModel(Profile: ClientProfile | null | undefined): ManualServerModel {

@@ -4,9 +4,9 @@ import { CollectMacStorage } from './macos';
 import { CollectLinuxStorage } from './linux';
 import { CollectWindowsStorage, DisposeWindowsStorage } from './windows';
 
-// Mounted volumes, per platform. Each reader answers the same questions — what
+// Mounted volumes, per platform. Each reader answers the same questions - what
 // is mounted, how big, how full, whether it is read-only, whether the drive
-// says it is healthy — and answers null to the last two where it cannot tell.
+// says it is healthy - and answers null to the last two where it cannot tell.
 
 /** What one successful read of the platform produced. */
 export interface StorageReading {

@@ -13,14 +13,14 @@ import {
 import { ErrorText } from '../AudioMonitor/shared';
 
 // Windows: every drive letter from Win32_LogicalDisk (local, removable and
-// mapped network drives — not optical drives or RAM disks), with each volume's
+// mapped network drives - not optical drives or RAM disks), with each volume's
 // HealthStatus and read-only state from the Storage module's MSFT_Volume,
 // MSFT_Partition and MSFT_Disk (Windows 8 / Server 2012 and later). Where that
 // is missing, or a drive has no partition (a mapped share), the field is null
 // and reads as "cannot tell" on the server.
 //
-// The two are separate queries because the Storage module can be very slow —
-// tens of seconds on some machines — and asked every poll it made the whole
+// The two are separate queries because the Storage module can be very slow -
+// tens of seconds on some machines - and asked every poll it made the whole
 // reading time out. The drive list is read every poll; health and read-only
 // are cached (see DETAIL_TTL_MS) and a slow or failed lookup only leaves them
 // null, never the drives unreported.
@@ -30,7 +30,7 @@ import { ErrorText } from '../AudioMonitor/shared';
 //
 // The drive list itself is WMI, and free space is what moves between samples,
 // so the full listing runs every FULL_LISTING_MS (and on every hotplug and
-// connect); in between, free space on LOCAL drives is read with fs.statfs — a
+// connect); in between, free space on LOCAL drives is read with fs.statfs - a
 // volume-information call in this process, no PowerShell and no WMI. A machine
 // with a mapped network drive keeps the full listing every poll: statfs on an
 // unreachable share would block one of Node's few I/O threads for the length of
@@ -256,7 +256,7 @@ function WithTimeout<T>(Promise_: Promise<T>, TimeoutMs: number): Promise<T> {
 
 /**
  * Fresh free space for the last listing's drives, or null when any drive could
- * not be read that way (it was ejected, the size no longer matches) — the caller
+ * not be read that way (it was ejected, the size no longer matches) - the caller
  * then lists the drives again, which is what notices the change.
  */
 export async function RefreshFreeSpace(

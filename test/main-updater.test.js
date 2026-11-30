@@ -3,7 +3,7 @@
 // Before main.ts was decomposed this logic sat inside a 1,652-line file at ~51%
 // coverage and could not be loaded on its own. It decides whether a client in the
 // field successfully self-updates or bricks itself trying, and the LAN path in
-// particular reports success/failure back to the operator's execution panel — so
+// particular reports success/failure back to the operator's execution panel - so
 // "reported success but did not update" is the failure mode that matters.
 
 const test = require('node:test');
@@ -27,7 +27,7 @@ const silentLogger = {
 /**
  * Load app-updater with a controllable environment.
  *
- * @param isPackaged        app.isPackaged — gates the real updater paths
+ * @param isPackaged        app.isPackaged - gates the real updater paths
  * @param version           Config.Application.Version, for the LAN version check
  * @param pushes            collects PushToRenderer calls
  */
@@ -90,7 +90,7 @@ function buildMocks({
  * Load app-updater AND run the test body with the mocks still installed.
  *
  * This has to wrap the body, not just the load. ensureAutoUpdater() does a LAZY
- * `require('electron-updater')` inside a function — deliberately, because that
+ * `require('electron-updater')` inside a function - deliberately, because that
  * package dereferences app.getVersion() at construction and cannot be loaded
  * outside a running Electron main process. loadWithMocks restores Module._load
  * as soon as the initial require returns, so a lazy require executed later in

@@ -10,8 +10,8 @@ const { createFakePowerShell } = require('./helpers/fake-powershell');
 //
 // The parsers are tested against the text each platform really prints; the
 // monitor itself against a scripted sampler and a fake Electron powerMonitor,
-// so the lifecycle rules — listeners attached once, timestamps that outlive a
-// reconnect — are pinned down independently of the machine running the suite.
+// so the lifecycle rules - listeners attached once, timestamps that outlive a
+// reconnect - are pinned down independently of the machine running the suite.
 
 const DIST = path.join(__dirname, '..', 'dist', 'Modules', 'PowerMonitor');
 const loggerStub = { CreateLogger: () => createSilentLogger() };

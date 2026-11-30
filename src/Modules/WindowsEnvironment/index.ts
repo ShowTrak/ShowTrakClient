@@ -36,7 +36,7 @@ const Logger = CreateLogger('WindowsEnvironment');
  *
  * Every write and, more importantly, every DELETE is constrained to the show
  * variable namespace. The reconcile step below removes stale names by
- * enumerating what is in the registry — without this gate, a bug in that
+ * enumerating what is in the registry - without this gate, a bug in that
  * enumeration could delete a user's real environment variables.
  */
 const VARIABLE_NAME_PATTERN = /^SHOWTRAK_VAR_[A-Z0-9_]+$/;
@@ -46,7 +46,7 @@ let LastAppliedSignature: string | null = null;
 
 /**
  * Set when PowerShell cannot be started at all (missing, blocked by policy).
- * Once unavailable we stop retrying on every push — a failing spawn on every
+ * Once unavailable we stop retrying on every push - a failing spawn on every
  * variable edit is its own problem, and the scripts still get their variables
  * through the injected environment regardless.
  */
@@ -55,7 +55,7 @@ let Unavailable = false;
 /**
  * Whether the user environment this process inherited already holds exactly
  * `Environment`'s show variables. The client is started from the Run key by
- * Explorer, which hands it the user environment as it stood at login — so on the
+ * Explorer, which hands it the user environment as it stood at login - so on the
  * first connect after a reboot this answers "is the registry already right?"
  * without starting PowerShell. It used to start one on every first connect, even
  * for a show with no variables at all.
@@ -193,7 +193,7 @@ export const Manager = {
    * A no-op on macOS and Linux: `launchctl setenv` does not survive a logout and
    * `/etc/environment` needs root and a re-login, so neither delivers what this
    * promises on Windows. Scripts on those platforms still receive every variable
-   * through the environment ShowTrak injects at spawn — only visibility to OTHER
+   * through the environment ShowTrak injects at spawn - only visibility to OTHER
    * applications is Windows-only.
    *
    * Never throws: a failure here must not stop scripts from running, since they

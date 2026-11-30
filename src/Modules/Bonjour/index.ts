@@ -14,7 +14,7 @@
 //
 // This module used to contain 42 empty `catch {}` blocks behind a file-level
 // `eslint-disable no-empty`, which made every discovery failure structurally
-// unobservable — the exact failure operators report as "the client just never
+// unobservable - the exact failure operators report as "the client just never
 // found the server". They all log now. They still do not rethrow: discovery must
 // degrade to "found nothing" rather than take down an unattended agent, but it
 // should say so in the log file the operator sends back.
@@ -23,7 +23,7 @@
 // near-identical ~45-line blocks, so a leaked timer or browser fixed in one path
 // stayed leaked in the other two. There is now one Teardown().
 // bonjour-service uses `export =` with a merged namespace, so `Browser` and
-// `Service` arrive as VALUES (constructors), not types — hence InstanceType<>
+// `Service` arrive as VALUES (constructors), not types - hence InstanceType<>
 // below. The default import is the class itself, which doubles as its own
 // instance type.
 import BonjourClass, { Browser as BrowserCtor, Service as ServiceCtor } from 'bonjour-service';
@@ -49,7 +49,7 @@ type FindCallback = (service: DiscoveredService) => void;
 
 // Options accepted by the underlying multicast-dns socket. bonjour-service types
 // its constructor as Partial<ServiceConfig>, which does not describe the socket
-// options it forwards verbatim to multicast-dns — `interface` in particular is
+// options it forwards verbatim to multicast-dns - `interface` in particular is
 // what binds the per-interface fallback below to one NIC. Declared here and cast
 // at the single construction site rather than loosening the whole module.
 interface BonjourSocketOptions {
@@ -59,7 +59,7 @@ interface BonjourSocketOptions {
 }
 
 // bonjour-service's second constructor argument is the mDNS error callback, and
-// its default is `function (err) { throw err }` — raised from inside a dgram
+// its default is `function (err) { throw err }` - raised from inside a dgram
 // send callback, where no try/catch of ours can reach it. On an unattended
 // client that turns an ordinary interface drop into a process exit, so every
 // instance created here supplies the logging handler instead.
@@ -67,7 +67,7 @@ const OnBonjourError = CreateBonjourErrorHandler(Logger);
 
 function createBonjour(options: BonjourSocketOptions): BonjourInstance {
   // The constructor is declared as Partial<ServiceConfig>, which shares no
-  // properties with the socket options above — so this needs an explicit cast
+  // properties with the socket options above - so this needs an explicit cast
   // rather than an assignment. They are forwarded straight to multicast-dns.
   return new BonjourClass(options as ConstructorParameters<typeof BonjourClass>[0], OnBonjourError);
 }
@@ -80,7 +80,7 @@ const SERVICE_TYPE = 'showtrak';
  *
  * One entry, deliberately. The Server advertised `type: 'ShowTrak'` from v3.0.0
  * (2025-07-13) and switched to lowercase in v3.1.5 (2025-08-17), so the fallback
- * used to try both spellings — which doubled the Bonjour instances it opened, i.e.
+ * used to try both spellings - which doubled the Bonjour instances it opened, i.e.
  * `interfaces x 2` multicast sockets on a multi-NIC show machine. Support for
  * servers at or below 3.1.5 is dropped, so the capitalised spelling is gone.
  *
@@ -112,7 +112,7 @@ let fallbackInstances: BonjourInstance[] = [];
 let fallbackBrowsers: BonjourBrowser[] = [];
 
 // Run a step that is expected to be able to fail (a socket already closed, a
-// browser mid-stop). Logs instead of swallowing, and never rethrows — one failing
+// browser mid-stop). Logs instead of swallowing, and never rethrows - one failing
 // step must not strand the rest of the cleanup.
 function attempt(what: string, action: () => void): void {
   try {
@@ -149,7 +149,7 @@ interface TeardownOptions {
 //
 // The single implementation behind Stop(), Terminate() and finalizeFound(). Each
 // step is independently guarded, so a browser that refuses to stop cannot prevent
-// the fallback instances being destroyed — that combination previously leaked a
+// the fallback instances being destroyed - that combination previously leaked a
 // multicast socket per NIC on every failed discovery.
 function Teardown({ destroyInstance = false, resetFound = false }: TeardownOptions = {}): void {
   clearTimers();
@@ -197,7 +197,7 @@ async function diagnoseServiceTypes(): Promise<void> {
       Logger.log('Bonjour diagnostics up:', svc && svc.name ? svc.name : svc);
     });
     // bonjour-service types Browser's events as up/down/txt-update/srv-update,
-    // which hides the inherited EventEmitter overload — but the socket really
+    // which hides the inherited EventEmitter overload - but the socket really
     // does forward 'error'. Browser extends EventEmitter, so widening to the
     // base interface is sound.
     (diag as unknown as NodeJS.EventEmitter).on('error', (e: unknown) =>
@@ -239,7 +239,7 @@ export const Manager = {
 
     // find() rather than findOne(): bonjour-service's findOne takes a timeout
     // (default 10s) and, on expiry, BOTH stops the browser and invokes the
-    // callback with null. Either half would break discovery here — a null would
+    // callback with null. Either half would break discovery here - a null would
     // latch finalizeFound() into reporting a server that does not exist, and the
     // auto-stop would silently kill the periodic re-query that catches a server
     // announcing late. The old `bonjour` package's findOne had neither
@@ -316,7 +316,7 @@ export const Manager = {
 
   // Release everything discovery opened, the shared instance included.
   //
-  // This used to keep the instance for the next OnFind to reuse — and with it
+  // This used to keep the instance for the next OnFind to reuse - and with it
   // its multicast socket, joined to the mDNS group. Every caller stops a
   // discovery because it is over (a server was found, the search timed out, the
   // service restarted), and an adopted client may not search again for weeks, so
@@ -347,7 +347,7 @@ function finalizeFound(callback: FindCallback, svc: DiscoveredService): void {
   found = true;
 
   // Teardown before the callback, so the callback runs with every socket already
-  // released — it typically starts connecting to the server it was just handed.
+  // released - it typically starts connecting to the server it was just handed.
   Teardown();
 
   try {
@@ -378,7 +378,7 @@ function launchPerInterfaceFallback(callback: FindCallback): void {
       for (const type of FALLBACK_SERVICE_TYPES) {
         try {
           const inst = createBonjour({ interface: ip, reuseAddr: true, loopback: true });
-          // find(), not findOne() — see the note at the default browser above.
+          // find(), not findOne() - see the note at the default browser above.
           const fallbackBrowser = inst.find({ type, protocol: 'tcp' });
           fallbackBrowser.on('up', (svc) => {
             if (!svc) return;

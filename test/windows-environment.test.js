@@ -2,8 +2,8 @@
 //
 // This is the one module in the feature whose real behaviour CANNOT be observed
 // on this platform: it shells out to powershell.exe and writes HKCU. So the
-// tests pin the two things that are checkable anywhere — that it is inert off
-// Windows, and that the PowerShell it generates is exactly right — rather than
+// tests pin the two things that are checkable anywhere - that it is inert off
+// Windows, and that the PowerShell it generates is exactly right - rather than
 // pretending to verify the registry write.
 //
 // The generated script carries the weight of the feature:
@@ -38,7 +38,7 @@ test('the exporter is inert on macOS and Linux', async () => {
     return;
   }
   assert.equal(Manager.IsSupported(), false);
-  // Must not spawn — the mocked spawn asserts if called. macOS/Linux clients
+  // Must not spawn - the mocked spawn asserts if called. macOS/Linux clients
   // still receive variables in their scripts; only this mirror is Windows-only.
   await Manager.Reconcile({ SHOWTRAK_VAR_A: '1' });
 });
@@ -73,7 +73,7 @@ test('the delete pass is scoped to the SHOWTRAK_VAR_ namespace', () => {
   const { _internal } = loadExporter();
   const Script = _internal.BuildReconcileScript({});
 
-  // With no variables left, the script still runs a delete pass — that is how a
+  // With no variables left, the script still runs a delete pass - that is how a
   // show's variables are removed from a machine. It must be impossible for that
   // pass to see anything outside the namespace.
   assert.match(Script, /Where-Object \{ \$_ -like 'SHOWTRAK_VAR_\*' \}/);
@@ -85,7 +85,7 @@ test('a value containing a single quote cannot break out of the string', () => {
   const { _internal } = loadExporter();
 
   // PowerShell single-quoted strings expand nothing, so the only escape is the
-  // quote itself — doubled. This is the seam that decides whether an
+  // quote itself - doubled. This is the seam that decides whether an
   // operator-typed value can become a command.
   assert.equal(_internal.QuoteForPowerShell("it's"), "'it''s'");
   assert.equal(
@@ -110,7 +110,7 @@ test('a name outside the namespace is never written', () => {
 
 // Reconcile short-circuits off Windows, so exercising its dispatch logic
 // anywhere but Windows means standing in for the platform. `process.platform` is
-// a plain value property, so it can be swapped for the duration of a test —
+// a plain value property, so it can be swapped for the duration of a test -
 // which is what keeps this behaviour covered on the machines it is developed on
 // rather than only on the machines it ships to.
 async function asWindows(fn) {
@@ -136,7 +136,7 @@ test('an unchanged set does not re-hit the registry', async () => {
     await Manager.Reconcile({ SHOWTRAK_VAR_A: '1' });
     // Definition changes fan out to every client, so without this guard every
     // client would rewrite its registry whenever any variable anywhere was
-    // edited — on every machine in the show.
+    // edited - on every machine in the show.
     assert.equal(spawns, 1);
 
     // A genuine change must still get through.

@@ -4,7 +4,7 @@ import { RunCommand } from '../AudioMonitor/shared';
 import { CLocaleEnv, ParseDfOutput, RunDf, type DfRow } from './df';
 
 // macOS: `df -kP` for sizes, `mount` for each mount's filesystem and flags, and
-// `diskutil info -plist` for what only Disk Arbitration knows — the volume's
+// `diskutil info -plist` for what only Disk Arbitration knows - the volume's
 // name, whether its disk is internal, and the disk's SMART verdict.
 //
 // What an operator thinks of as "the disks" is the boot volume plus whatever
@@ -54,8 +54,8 @@ function DecodeXml(Text: string): string {
 /**
  * The three keys this needs out of the plist. SMARTStatus is "Verified" on a
  * healthy disk, "Failing" (or "About to Fail") on a dying one, and "Not
- * Supported" on anything that does not speak SMART — USB sticks, most USB
- * enclosures, disk images — which is no verdict rather than a healthy one.
+ * Supported" on anything that does not speak SMART - USB sticks, most USB
+ * enclosures, disk images - which is no verdict rather than a healthy one.
  */
 export function ParseDiskutilInfo(Plist: string): DiskutilInfo {
   const Text = String(Plist || '');

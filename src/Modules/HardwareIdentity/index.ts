@@ -9,7 +9,7 @@
 //   2. Physical MAC addresses          - survives imaging, lives in the NIC.
 //   3. Random                          - last resort so we never crash-loop.
 
-// randomUUID is Node's own RFC 4122 v4 generator — the `uuid` package is still
+// randomUUID is Node's own RFC 4122 v4 generator - the `uuid` package is still
 // a dependency here, but only for v5 (namespaced, deterministic), which node:crypto
 // has no equivalent for. See ./fingerprint.
 import { randomUUID } from 'crypto';

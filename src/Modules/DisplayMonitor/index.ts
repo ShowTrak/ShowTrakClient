@@ -36,7 +36,7 @@ interface ResolvedDisplayIdentity {
 // Cache of the (relatively expensive) OS identity lookup: system_profiler on
 // macOS, a WMI query on Windows. Which monitors are attached only changes with a
 // screen event, and every screen event invalidates the cache, so the answer is
-// kept until then. It used to expire after 30 seconds — shorter than the
+// kept until then. It used to expire after 30 seconds - shorter than the
 // minute's forced display resync, so every resync paid for a fresh lookup. The
 // TTL is now only a safety net for a change no event announced.
 const IDENTITY_CACHE_TTL_MS = 30 * 60 * 1000;
@@ -49,7 +49,7 @@ const EMPTY_IDENTITY_CACHE_TTL_MS = 5 * 60 * 1000;
 // the layout, and metrics-changed also fires for things as minor as the dock
 // auto-hiding (it moves every display's workArea). Each one invalidates the
 // identity cache, and the resulting lookup costs ~250ms on macOS
-// (system_profiler) and more on Windows (a PowerShell WMI query) — so an
+// (system_profiler) and more on Windows (a PowerShell WMI query) - so an
 // undebounced burst is the most expensive thing this module can do. Coalescing
 // a burst into one callback keeps a genuine hotplug near-instant while making a
 // noisy one cheap.
@@ -90,7 +90,7 @@ const Internal = {
     const Size = Display?.size ?? ({} as Display['size']);
     const Bounds = Display?.bounds ?? ({} as Display['bounds']);
     return {
-      // Runtime handle from Electron. NOT stable across reboots — kept only for
+      // Runtime handle from Electron. NOT stable across reboots - kept only for
       // matching against the OS identity list and as a last-resort fallback id.
       SessionID: String(Display.id),
       // 1-based position in Electron's display enumeration. This is the same
@@ -140,15 +140,15 @@ const Internal = {
 };
 
 // Resolve the most durable id we can for a single display, given its (possibly
-// null) matched OS identity. Every tier here is stable across reboots — we no
+// null) matched OS identity. Every tier here is stable across reboots - we no
 // longer fall back to a volatile session handle except in the degenerate case
 // where Electron reports no usable data at all.
 //
-// Tier 1 — EDID hardware fingerprint (manufacturer+product+serial). Independent
+// Tier 1 - EDID hardware fingerprint (manufacturer+product+serial). Independent
 //          of resolution, so a res/refresh change is reported as a mismatch.
-// Tier 2 — Physical port/connector (e.g. DisplayPort output, Windows instance
+// Tier 2 - Physical port/connector (e.g. DisplayPort output, Windows instance
 //          path). Also independent of resolution -> mismatch on change.
-// Tier 3 — Composite of the values we know stay stable across reboot: vendor +
+// Tier 3 - Composite of the values we know stay stable across reboot: vendor +
 //          product (when known) + resolution + refresh rate. Because the config
 //          is baked into the id, changing resolution/refresh or unplugging the
 //          panel makes the critical display appear missing (which flags it).
@@ -236,7 +236,7 @@ export const Manager = {
       // dock or taskbar showing, hiding or moving) changes nothing this module
       // reports or identifies, and is by far the most frequent screen event.
       if (IsWorkAreaOnly(args[2])) return;
-      // Topology changed — force a fresh hardware-identity lookup next poll.
+      // Topology changed - force a fresh hardware-identity lookup next poll.
       Internal.InvalidateIdentityCache();
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {

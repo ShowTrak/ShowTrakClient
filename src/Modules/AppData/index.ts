@@ -5,7 +5,7 @@ import os from 'os';
 // Where the client keeps its profile, logs and deployed scripts.
 //
 // Resolved WITHOUT importing electron, deliberately. Logger imports this module,
-// and everything imports Logger — giving this an `electron` dependency would mean
+// and everything imports Logger - giving this an `electron` dependency would mean
 // Logger could no longer be loaded outside an Electron main process, which is the
 // constraint documented in Modules/Logger and which the whole test suite relies on.
 //
@@ -43,8 +43,8 @@ function resolveBasePath(): string {
  *
  * `~/Library/Preferences` is reserved by Apple for `defaults`/plist storage; app
  * data belongs in Application Support, which is where the Server has always put
- * its own. Existing macOS clients have their Profile.json — and therefore their
- * identity — under the old path, so it has to be moved rather than abandoned.
+ * its own. Existing macOS clients have their Profile.json - and therefore their
+ * identity - under the old path, so it has to be moved rather than abandoned.
  */
 function resolveLegacyMacBasePath(): string | null {
   if (process.platform !== 'darwin') return null;
@@ -63,8 +63,8 @@ const appDataPath = path.join(BasePath, APP_FOLDER_NAME);
  * Runs at MODULE SCOPE, not from Initialize(), and that ordering is load-bearing:
  * Logger reads GetLogsDirectory() and creates it in its own module body, and
  * Logger imports this module. Deferring the migration to Initialize() would let
- * Logger create an empty Logs directory at the new path first, which — under a
- * whole-root "does the destination exist" check — would look like an already
+ * Logger create an empty Logs directory at the new path first, which - under a
+ * whole-root "does the destination exist" check - would look like an already
  * migrated install and strand the profile at the old location forever.
  *
  * Migrated per subfolder rather than as one root move, so a half-finished earlier
@@ -97,7 +97,7 @@ function migrateLegacyMacAppData(): void {
         } catch (renameError) {
           // EXDEV: the two paths are on different volumes (a redirected or
           // network home directory), where rename cannot work. Copy, verify, then
-          // remove the source — never remove first.
+          // remove the source - never remove first.
           if ((renameError as NodeJS.ErrnoException)?.code !== 'EXDEV') throw renameError;
           fs.cpSync(from, to, { recursive: true });
           if (!fs.existsSync(to)) throw renameError;
@@ -120,7 +120,7 @@ function migrateLegacyMacAppData(): void {
       );
     }
   } catch (Err) {
-    // Logging is not available here — Logger imports this module — so this is one
+    // Logging is not available here - Logger imports this module - so this is one
     // of the few places a bare console call is correct.
     console.warn(`[AppData] Legacy macOS migration skipped: ${String(Err)}`);
   }
@@ -129,7 +129,7 @@ function migrateLegacyMacAppData(): void {
 // Never migrate automatically under `node --test`.
 //
 // The call above runs at IMPORT, and this module is pulled in by Logger, which every
-// module imports — so any test touching almost anything would move the developer's
+// module imports - so any test touching almost anything would move the developer's
 // own live client state out from under them. That is not hypothetical: it happened
 // once during this refactor, via a Logger test that set no APPDATA override.
 //

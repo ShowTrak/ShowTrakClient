@@ -8,7 +8,7 @@ export async function Wait(ms: number): Promise<void> {
  * Read a `ServerIdentity`-shaped token off an arbitrary object.
  *
  * This ladder was written out by hand in eight places across six files, in two
- * subtly different flavours — some yielding `''` on absence, some `null`. That
+ * subtly different flavours - some yielding `''` on absence, some `null`. That
  * difference matters: the identity check is what stops a recovering client
  * re-homing itself onto another operator's server on a shared LAN, and `''` vs
  * `null` decides whether "no identity advertised" reads as unconstrained or as a
@@ -30,7 +30,7 @@ export function ReadIdentityToken(Source: unknown, Key = 'ServerIdentity'): stri
  *
  * Objects are read via `.message` and fall back when it is empty, rather than
  * being stringified: `String(new Error(''))` is the useless literal `'Error'`,
- * and `String({})` is `'[object Object]'` — both would show up verbatim in the
+ * and `String({})` is `'[object Object]'` - both would show up verbatim in the
  * operator's status panel.
  *
  * Non-objects ARE stringified before the fallback, because several modules here
@@ -83,7 +83,7 @@ export interface KeyedDiff<T> {
  * Used by every telemetry source that reports incrementally (network
  * interfaces, displays, running applications). Sharing one implementation keeps
  * the three deltas consistent about what "changed" means, and means the edge
- * cases — an entry with no usable key, a duplicate key within one snapshot —
+ * cases - an entry with no usable key, a duplicate key within one snapshot -
  * are handled the same way everywhere rather than three times over.
  *
  * `key` identifies an entry across snapshots; entries it returns null for are
@@ -136,7 +136,7 @@ export function IsEmptyDiff<T>(Diff: KeyedDiff<T>): boolean {
  *
  * Optional helpers (xdotool, nvidia-smi) are looked up this way ONCE and the
  * answer cached by the caller, rather than discovered by spawning them and
- * catching ENOENT on every poll — a failed spawn is not free, and a monitor that
+ * catching ENOENT on every poll - a failed spawn is not free, and a monitor that
  * polls every few seconds would pay it forever on every machine without the tool.
  *
  * `Exists` is injectable for tests; by default it asks the filesystem whether the

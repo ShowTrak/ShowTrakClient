@@ -9,8 +9,8 @@ const { createFakePowerShell } = require('./helpers/fake-powershell');
 //
 // The parsers are tested against the text each platform really prints (the
 // macOS fixtures are a real machine's output); the monitor itself against a
-// scripted sampler, so the reporting rules — first report always, then only on
-// a change or the keepalive, free space compared in steps — are pinned down
+// scripted sampler, so the reporting rules - first report always, then only on
+// a change or the keepalive, free space compared in steps - are pinned down
 // independently of the machine running the suite.
 
 const DIST = path.join(__dirname, '..', 'dist', 'Modules', 'StorageMonitor');

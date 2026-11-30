@@ -5,7 +5,7 @@ const path = require('node:path');
 
 const { loadWithMocks, createSilentLogger } = require('./test-helpers');
 
-// Exercises src/Modules/Bonjour/index.ts — how an unadopted or recovering client
+// Exercises src/Modules/Bonjour/index.ts - how an unadopted or recovering client
 // finds its server.
 //
 // The file was 76% lines but **19% branches**: the happy path was walked, and
@@ -22,8 +22,8 @@ const { loadWithMocks, createSilentLogger } = require('./test-helpers');
 //     multicast socket open, which is exactly what throws EADDRNOTAVAIL on the
 //     next interface change (see network-errors-and-guards.test.js).
 //
-// The module is also written defensively — nearly every statement sits in its
-// own try/catch — so the property under test throughout is that a failure in one
+// The module is also written defensively - nearly every statement sits in its
+// own try/catch - so the property under test throughout is that a failure in one
 // step never stops the others. Discovery has to keep working on a machine where
 // something about the network stack is already broken.
 
@@ -202,7 +202,7 @@ test('OnFind opens one browser for the showtrak service type', () => {
 });
 
 test('a second OnFind reuses the instance and replaces the browser', () => {
-  // A second instance would open a second multicast socket on the same port —
+  // A second instance would open a second multicast socket on the same port -
   // and OnFind is called again on every reconnect attempt, so this would leak
   // one per attempt on a machine that cannot reach its server.
   const { Manager, Bonjour } = load();
@@ -346,7 +346,7 @@ test('nothing found within 10s launches a browse bound to each external IPv4 NIC
 
 test('the fallback browses only the lowercase service type', async () => {
   // The Server advertised 'ShowTrak' up to v3.1.5 (2025-08-17) and lowercase after,
-  // so the fallback used to try both spellings — doubling the multicast sockets it
+  // so the fallback used to try both spellings - doubling the multicast sockets it
   // opened per NIC. Support for servers at or below 3.1.5 is dropped.
   //
   // Asserting the exact SET (not just "contains showtrak") is the point: it is what
@@ -392,7 +392,7 @@ test('a successful fallback destroys every per-interface instance it opened', as
 });
 
 test('the fallback is launched at most once', async () => {
-  // The 10s timer is cleared when it fires, but the latch is the real guard —
+  // The 10s timer is cleared when it fires, but the latch is the real guard -
   // without it a long outage would stack a browse per interface per attempt.
   const { Manager, Bonjour } = load();
   Manager.OnFind(() => {});
@@ -421,7 +421,7 @@ test('an interface that cannot be bound does not stop the others being tried', a
   const Bonjour = makeBonjour();
   const Real = Bonjour;
   let Calls = 0;
-  // Not an arrow — the module constructs it with `new`.
+  // Not an arrow - the module constructs it with `new`.
   function Flaky(opts, errorCallback) {
     Calls += 1;
     if (Calls === 2) throw new Error('EADDRNOTAVAIL');
@@ -477,7 +477,7 @@ test('the timeout also runs a service-type diagnostic browse', async () => {
 
 test('the socket listeners tolerate whatever the library hands them', async () => {
   // These four handlers only write to the log, but they are attached to the
-  // multicast socket's own event paths — the ones that fire when the network is
+  // multicast socket's own event paths - the ones that fire when the network is
   // already misbehaving. A throw from any of them lands in the main process's
   // uncaughtException guard rather than anywhere it can be handled, so the
   // property worth pinning is simply that they never throw, on any shape.
@@ -504,7 +504,7 @@ test('the socket listeners tolerate whatever the library hands them', async () =
 test('a diagnostic browse that cannot start does not stop the fallback launching', async () => {
   const Bonjour = makeBonjour();
   const Instances = Bonjour.instances;
-  // Not an arrow — the module constructs it with `new`.
+  // Not an arrow - the module constructs it with `new`.
   function Wrapped(opts, errorCallback) {
     const Instance = Bonjour(opts, errorCallback);
     if (Instances.length === 1) {
@@ -558,7 +558,7 @@ test('Stop releases the browser and every timer', async () => {
 
 test('Stop closes the shared instance, and the next browse opens a fresh one', async () => {
   // A kept instance kept its multicast socket, decoding every mDNS packet on the
-  // LAN for as long as the process lived — weeks, on an adopted client.
+  // LAN for as long as the process lived - weeks, on an adopted client.
   const { Manager, Bonjour } = load();
   Manager.OnFind(() => {});
   await Manager.Stop();
@@ -666,7 +666,7 @@ test('teardown completes even when every release step throws', async () => {
 test('every Bonjour instance is created with an mDNS error handler', async () => {
   // bonjour-service's second constructor argument defaults to
   // `function (err) { throw err }`, and it is invoked from inside a dgram send
-  // callback — so an ordinary interface drop (send EADDRNOTAVAIL 224.0.0.251)
+  // callback - so an ordinary interface drop (send EADDRNOTAVAIL 224.0.0.251)
   // would surface as an uncaught exception and take down an unattended client.
   // Nothing in this module can catch that, because there is no call of ours on
   // the stack; supplying the handler is the only defence, and it has to be on
@@ -695,6 +695,6 @@ test('a transient mDNS send error is logged, not rethrown', async () => {
   });
   assert.doesNotThrow(() => errorCallback(Transient));
 
-  // An unrecognised error must not escape either — logging it is fine, dying is not.
+  // An unrecognised error must not escape either - logging it is fine, dying is not.
   assert.doesNotThrow(() => errorCallback(new Error('something else entirely')));
 });

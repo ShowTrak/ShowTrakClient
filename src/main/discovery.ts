@@ -1,7 +1,7 @@
 // mDNS/Bonjour discovery of a ShowTrak server.
 //
 // Extracted from main.ts unchanged. Self-contained: it owns no long-lived state,
-// so unlike most of what came out of main.ts it needs no accessor plumbing —
+// so unlike most of what came out of main.ts it needs no accessor plumbing -
 // each call sets up a browser, resolves the first usable record, and tears down.
 
 import { promises as dns } from 'node:dns';
@@ -27,7 +27,7 @@ function extractServerIdentityToken(Service: DiscoveredService | null | undefine
 // Resolve the first Bonjour record that looks like a usable ShowTrak server.
 //
 // When ExpectedServerIdentity is set, records advertising a different identity
-// are skipped rather than accepted — that is what stops a recovering client
+// are skipped rather than accepted - that is what stops a recovering client
 // re-homing itself onto somebody else's server on a shared network.
 async function discoverSingleServer(
   timeoutMs = 12000,

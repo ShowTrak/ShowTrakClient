@@ -10,8 +10,8 @@
 //     is missing or when a LAN feed overrides it.
 //
 // Three entry points:
-//   - performUpdateCheck()  — tray item and IPC 'AppUpdate:Check'
-//   - installUpdate()       — IPC 'AppUpdate:Install'
+//   - performUpdateCheck()  - tray item and IPC 'AppUpdate:Check'
+//   - installUpdate()       - IPC 'AppUpdate:Install'
 //   - the two Broadcast handlers registered by broadcast-bridge.ts, for
 //     server-triggered updates ('UpdateSoftware' and the LAN variant)
 //
@@ -488,7 +488,7 @@ async function checkForUpdatesFromRenderer(): Promise<void> {
 // IPC 'AppUpdate:Install'.
 //
 // Pushes an 'error' status before rethrowing, so a failed install shows up in the
-// config window's updater panel and not only in the caller's error tuple — the
+// config window's updater panel and not only in the caller's error tuple - the
 // operator is usually watching that panel, not the return value.
 function installUpdate(): void {
   if (!app.isPackaged) {
@@ -533,7 +533,7 @@ async function handleRemoteUpdateRequest(Callback: (err: string | null) => void)
 // Installs an ActiveRemoteUpdateSession so updater status events are relayed back
 // as socket progress, and resolves once a terminal state is reached. 'none' is
 // only an error when a specific version was requested and we are not already on
-// it — otherwise it legitimately means "already up to date".
+// it - otherwise it legitimately means "already up to date".
 async function handleRemoteLanUpdateRequest(
   Payload: { FeedURL?: string; ReleaseVersion?: string | null } | null | undefined,
   ProgressCallback: ((progress: number, statusText: string) => void | Promise<void>) | undefined,

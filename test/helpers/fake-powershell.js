@@ -6,7 +6,7 @@ const { loadWithMocks, createSilentLogger } = require('../test-helpers');
 // The client's shared PowerShell module (src/Modules/PowerShell) for tests of
 // the Windows samplers built on it.
 //
-// Its fallback POLICY is the real one — the module is loaded from dist — but the
+// Its fallback POLICY is the real one - the module is loaded from dist - but the
 // two pieces that would start powershell.exe are scripted: the persistent hosts
 // (`host`) and the one-shot fallback spawn (`oneShot`). Pass the returned
 // `PowerShell` as the '../PowerShell' mock of the module under test.

@@ -1,6 +1,6 @@
 // Typed event map for the in-process Broadcast bus (src/Modules/Broadcast).
 //
-// This is the client's internal main-process event bus — module-to-module
+// This is the client's internal main-process event bus - module-to-module
 // signalling, NOT the Socket.IO wire (see @showtrak/protocol for that). It was
 // previously a bare EventEmitter, so a mistyped channel name failed silently;
 // every channel now has to appear here to compile.

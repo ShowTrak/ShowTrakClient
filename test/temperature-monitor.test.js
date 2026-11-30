@@ -10,8 +10,8 @@ const { createFakePowerShell } = require('./helpers/fake-powershell');
 // `Temperatures`.
 //
 // Every source is exercised through its parser with fixtures in the shape the
-// platform produces — LibreHardwareMonitor's WMI rows, the ACPI thermal-zone
-// counters in tenths of a kelvin, sysfs millidegrees, nvidia-smi CSV — and the
+// platform produces - LibreHardwareMonitor's WMI rows, the ACPI thermal-zone
+// counters in tenths of a kelvin, sysfs millidegrees, nvidia-smi CSV - and the
 // monitor through a scripted sampler.
 
 const DIST = path.join(__dirname, '..', 'dist', 'Modules', 'TemperatureMonitor');

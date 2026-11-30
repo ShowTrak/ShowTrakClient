@@ -12,7 +12,7 @@ const {
 
 // The shared PowerShell host (src/Modules/PowerShell). Every Windows sampler
 // reads through it, so its framing, queueing and failure handling are pinned
-// here against a scripted powershell.exe — the CI runners are not Windows.
+// here against a scripted powershell.exe - the CI runners are not Windows.
 
 const HOST_PATH = path.join(PS_DIR, 'host.js');
 const loggerStub = { CreateLogger: () => createSilentLogger() };

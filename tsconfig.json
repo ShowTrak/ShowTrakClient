@@ -10,7 +10,7 @@
       // JavaScript, so they resolve to the BUILT declarations rather than to
       // source. Pointing one at shared/src instead would drag those .ts files
       // into this program, where they sit outside rootDir and fail to compile
-      // (TS6059) — and would typecheck against source while Node loads dist.
+      // (TS6059) - and would typecheck against source while Node loads dist.
       // An exact key outranks the wildcard below, which still covers the
       // ambient .d.ts protocol types.
       //
