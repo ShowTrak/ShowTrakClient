@@ -365,3 +365,180 @@ test('a profile write is flushed to the disk before it replaces Profile.json', a
   assert.equal(Steps[Rename - 1], 'fsync Profile.json.tmp');
   assert.equal(readProfile(profileRoot).Adopted, true);
 });
+
+// ---------------------------------------------------------------------------
+// Virtual machines ('vmmac') and pinned random identities
+// ---------------------------------------------------------------------------
+
+function seedAdopted(profileRoot, UUID, Identity) {
+  seedProfile(profileRoot, {
+    UUID,
+    Adopted: true,
+    Identity: { Version: 1, ResolvedAt: 1, ...Identity },
+    Server: { IP: '10.0.0.1', Port: 9000 },
+  });
+}
+
+test('a VM keeps its UUID while one of its NICs is unchanged', async () => {
+  const profileRoot = tempDir('showtrak-vm-stable-');
+  seedAdopted(profileRoot, 'uuid-vm', { Source: 'vmmac', Witness: '525400000001' });
+
+  // A second NIC was added to the VM.
+  const { Manager } = loadProfileManager(profileRoot, {
+    UUID: 'uuid-vm-two-nics',
+    Source: 'vmmac',
+    Witness: '525400000001|525400000002',
+  });
+  const profile = await Manager.GetProfile();
+
+  assert.equal(profile.UUID, 'uuid-vm');
+  assert.equal(profile.Adopted, true);
+  assert.equal(readProfile(profileRoot).Identity.Witness, '525400000001|525400000002');
+});
+
+test('a cloned VM (new NIC addresses) gets its own UUID', async () => {
+  const profileRoot = tempDir('showtrak-vm-clone-');
+  seedAdopted(profileRoot, 'uuid-vm', { Source: 'vmmac', Witness: '525400000001' });
+
+  const { Manager } = loadProfileManager(profileRoot, {
+    UUID: 'uuid-vm-clone',
+    Source: 'vmmac',
+    Witness: '525400000099',
+  });
+  const profile = await Manager.GetProfile();
+
+  assert.equal(profile.UUID, 'uuid-vm-clone');
+  assert.equal(readProfile(profileRoot).UUID, 'uuid-vm-clone');
+});
+
+test('a VM identity is kept when firmware becomes readable (no forced re-adopt)', async () => {
+  const profileRoot = tempDir('showtrak-vm-firmware-');
+  seedAdopted(profileRoot, 'uuid-vm', { Source: 'vmmac', Witness: '525400000001' });
+
+  const { Manager } = loadProfileManager(profileRoot, SOURCE_MACHINE);
+  const profile = await Manager.GetProfile();
+
+  assert.equal(profile.UUID, 'uuid-vm');
+  assert.equal(readProfile(profileRoot).Identity.ResolvedAt, 1, 'must not rewrite');
+});
+
+test('existing physical identities are never moved to the VM tier', async () => {
+  for (const Source of ['firmware', 'mac']) {
+    const profileRoot = tempDir(`showtrak-no-vm-${Source}-`);
+    seedAdopted(profileRoot, `uuid-${Source}`, { Source, Witness: 'b8e856112233' });
+
+    // Physical evidence vanished this boot and only a VM NIC is visible.
+    const { Manager } = loadProfileManager(profileRoot, {
+      UUID: 'uuid-vm',
+      Source: 'vmmac',
+      Witness: '525400000001',
+    });
+    const profile = await Manager.GetProfile();
+
+    assert.equal(profile.UUID, `uuid-${Source}`);
+    assert.equal(readProfile(profileRoot).Identity.Source, Source);
+    assert.equal(readProfile(profileRoot).Identity.ResolvedAt, 1, 'must not rewrite');
+  }
+});
+
+test('a random identity keeps its UUID and is pinned to the first evidence seen', async () => {
+  for (const live of [
+    { UUID: 'uuid-live-mac', Source: 'mac', Witness: 'b8e856112233' },
+    { UUID: 'uuid-live-vm', Source: 'vmmac', Witness: '525400000001' },
+    { UUID: 'uuid-live-fw', Source: 'firmware', Witness: 'firmware-source' },
+  ]) {
+    const profileRoot = tempDir('showtrak-pin-');
+    seedAdopted(profileRoot, 'uuid-random', { Source: 'random', Witness: null });
+
+    const { Manager } = loadProfileManager(profileRoot, live);
+    const profile = await Manager.GetProfile();
+
+    assert.equal(profile.UUID, 'uuid-random', `${live.Source}: UUID must not change`);
+    assert.equal(profile.Adopted, true);
+    const stored = readProfile(profileRoot);
+    assert.equal(stored.UUID, 'uuid-random');
+    assert.equal(stored.Identity.Source, 'random', 'Source stays random for older Clients');
+    assert.equal(stored.Identity.Witness, null);
+    assert.equal(stored.Identity.PinnedSource, live.Source);
+    assert.equal(stored.Identity.PinnedWitness, live.Witness);
+  }
+});
+
+test('a pinned random identity survives reboots and NIC churn on the same machine', async () => {
+  const profileRoot = tempDir('showtrak-pin-stable-');
+  seedAdopted(profileRoot, 'uuid-random', {
+    Source: 'random',
+    Witness: null,
+    PinnedSource: 'vmmac',
+    PinnedWitness: '525400000001',
+  });
+
+  // Same evidence: nothing is written.
+  let { Manager } = loadProfileManager(profileRoot, {
+    UUID: 'uuid-live',
+    Source: 'vmmac',
+    Witness: '525400000001',
+  });
+  assert.equal((await Manager.GetProfile()).UUID, 'uuid-random');
+  assert.equal(readProfile(profileRoot).Identity.ResolvedAt, 1);
+
+  // A NIC added: overlap, so the UUID stays and the pin is refreshed.
+  ({ Manager } = loadProfileManager(profileRoot, {
+    UUID: 'uuid-live',
+    Source: 'vmmac',
+    Witness: '525400000001|525400000002',
+  }));
+  assert.equal((await Manager.GetProfile()).UUID, 'uuid-random');
+  assert.equal(readProfile(profileRoot).Identity.PinnedWitness, '525400000001|525400000002');
+
+  // A probe hiccup (random this boot) or a different kind of evidence: kept.
+  for (const live of [
+    { UUID: 'uuid-other', Source: 'random', Witness: null },
+    { UUID: 'uuid-other', Source: 'firmware', Witness: 'firmware-x' },
+  ]) {
+    ({ Manager } = loadProfileManager(profileRoot, live));
+    assert.equal((await Manager.GetProfile()).UUID, 'uuid-random');
+  }
+});
+
+test('a clone of a pinned random identity gets its own UUID', async () => {
+  for (const [pin, live] of [
+    [
+      { PinnedSource: 'vmmac', PinnedWitness: '525400000001' },
+      { UUID: 'uuid-clone', Source: 'vmmac', Witness: '525400000099' },
+    ],
+    [
+      { PinnedSource: 'firmware', PinnedWitness: 'firmware-source' },
+      { UUID: 'uuid-clone', Source: 'firmware', Witness: 'firmware-clone' },
+    ],
+  ]) {
+    const profileRoot = tempDir('showtrak-pin-clone-');
+    seedAdopted(profileRoot, 'uuid-random', { Source: 'random', Witness: null, ...pin });
+
+    const { Manager } = loadProfileManager(profileRoot, live);
+    const profile = await Manager.GetProfile();
+
+    assert.equal(profile.UUID, 'uuid-clone');
+    const stored = readProfile(profileRoot);
+    assert.equal(stored.Identity.Source, live.Source);
+    assert.equal(stored.Identity.PinnedSource, undefined);
+  }
+});
+
+test('a random identity with no evidence this boot is left completely alone', async () => {
+  const profileRoot = tempDir('showtrak-random-alone-');
+  seedAdopted(profileRoot, 'uuid-random', { Source: 'random', Witness: null });
+
+  const { Manager } = loadProfileManager(profileRoot, {
+    UUID: 'uuid-other-random',
+    Source: 'random',
+    Witness: null,
+  });
+  assert.equal((await Manager.GetProfile()).UUID, 'uuid-random');
+  assert.deepEqual(readProfile(profileRoot).Identity, {
+    Version: 1,
+    ResolvedAt: 1,
+    Source: 'random',
+    Witness: null,
+  });
+});

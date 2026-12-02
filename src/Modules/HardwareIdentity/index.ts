@@ -7,7 +7,9 @@
 // Resolution order:
 //   1. Firmware (SMBIOS/DMI/IOPlatformUUID) - ideal, truly per-machine.
 //   2. Physical MAC addresses          - survives imaging, lives in the NIC.
-//   3. Random                          - last resort so we never crash-loop.
+//   3. VM NIC addresses                - a virtual machine's hypervisor-assigned
+//                                        NICs, only when 1 and 2 found nothing.
+//   4. Random                          - last resort so we never crash-loop.
 
 // randomUUID is Node's own RFC 4122 v4 generator - the `uuid` package is still
 // a dependency here, but only for v5 (namespaced, deterministic), which node:crypto
@@ -16,8 +18,14 @@ import { randomUUID } from 'crypto';
 
 import type { ResolvedIdentity } from '../../types/client';
 import { CreateLogger } from '../Logger';
-import { GetFirmwareId } from './probes';
-import { IsTrustworthyFirmwareId, GetPhysicalMacs, DeriveUUID, MacWitness } from './fingerprint';
+import { GetFirmwareId, GetVirtualMachineEvidence } from './probes';
+import {
+  IsTrustworthyFirmwareId,
+  GetPhysicalMacs,
+  GetVmMacs,
+  DeriveUUID,
+  MacWitness,
+} from './fingerprint';
 
 const Logger = CreateLogger('HardwareIdentity');
 
@@ -52,6 +60,13 @@ function FallbackIdentity(): ResolvedIdentity {
   if (Macs.length) {
     const Witness = MacWitness(Macs);
     return { UUID: DeriveUUID('mac', Witness), Source: 'mac', Witness };
+  }
+  // Tagged 'vmmac' rather than 'mac', so it can never derive the same UUID as a
+  // physical identity even for the same address set.
+  const VmMacs = GetVmMacs(GetVirtualMachineEvidence());
+  if (VmMacs.length) {
+    const Witness = MacWitness(VmMacs);
+    return { UUID: DeriveUUID('vmmac', Witness), Source: 'vmmac', Witness };
   }
   return { UUID: randomUUID(), Source: 'random', Witness: null };
 }
@@ -88,6 +103,13 @@ async function ResolveGuarded(TimeoutMs: number = RESOLVE_TIMEOUT_MS): Promise<R
         `No trustworthy firmware machine id; identity derived from ${
           Identity.Witness.split('|').length
         } physical MAC(s) (${Identity.UUID}).`
+      );
+      break;
+    case 'vmmac':
+      Logger.warn(
+        `No trustworthy firmware machine id and no physical MAC; identity derived from ${
+          Identity.Witness.split('|').length
+        } virtual machine NIC address(es) (${Identity.UUID}).`
       );
       break;
     default:

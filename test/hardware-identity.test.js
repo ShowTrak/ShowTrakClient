@@ -21,6 +21,8 @@ const {
   DeriveUUID,
   MacWitness,
   ParseMacWitness,
+  SelectVmMacs,
+  LooksLikeVirtualMachine,
 } = require(fingerprintPath);
 
 // The server validates the handshake UUID against this exact pattern
@@ -249,8 +251,12 @@ test('resolver falls back to MAC when firmware is bogus', async () => {
 
 test('resolver falls back to random only when there is no firmware and no NIC', async () => {
   const { Manager } = loadResolver({
-    './probes': { GetFirmwareId: async () => null },
-    './fingerprint': { ...require(fingerprintPath), GetPhysicalMacs: () => [] },
+    './probes': { GetFirmwareId: async () => null, GetVirtualMachineEvidence: () => null },
+    './fingerprint': {
+      ...require(fingerprintPath),
+      GetPhysicalMacs: () => [],
+      GetVmMacs: () => [],
+    },
   });
 
   const identity = await Manager.Resolve();
@@ -297,4 +303,156 @@ test('resolver timeout cap is bounded and fires without an active event loop', (
     './probes': { GetFirmwareId: async () => null },
   });
   assert.ok(_internal.RESOLVE_TIMEOUT_MS > 0 && _internal.RESOLVE_TIMEOUT_MS <= 6000);
+});
+
+// ---------------------------------------------------------------------------
+// Virtual machines
+// ---------------------------------------------------------------------------
+
+test('SelectPhysicalMacs still ignores every hypervisor NIC', () => {
+  // The VM tier must not leak into the physical one: a physical identity derived
+  // from these would change for every existing bare-metal client.
+  const interfaces = {
+    Ethernet0: [{ mac: '00:50:56:aa:bb:cc', internal: false }],
+    Ethernet: [{ mac: '00:15:5d:01:02:03', internal: false }],
+    ens18: [{ mac: '52:54:00:12:34:56', internal: false }],
+    enp0s3: [{ mac: '08:00:27:aa:bb:cc', internal: false }],
+  };
+  assert.deepEqual(SelectPhysicalMacs(interfaces), []);
+});
+
+test('SelectVmMacs takes hypervisor-assigned NICs and sorts them', () => {
+  const interfaces = {
+    Ethernet0: [{ mac: '00:50:56:AA:BB:CC', internal: false }], // VMware
+    Ethernet: [{ mac: '00-15-5D-01-02-03', internal: false }], // Hyper-V
+    ens18: [{ mac: '52:54:00:12:34:56', internal: false }], // QEMU/KVM
+    lo: [{ mac: '00:00:00:00:00:00', internal: true }],
+    docker0: [{ mac: '00:50:56:99:99:99', internal: false }], // name-filtered
+  };
+  assert.deepEqual(SelectVmMacs(interfaces), ['00155d010203', '005056aabbcc', '525400123456']);
+});
+
+test('SelectVmMacs only takes other locally administered NICs on evidence of a VM', () => {
+  // Proxmox before 8.1 gave VMs random locally administered addresses.
+  const interfaces = { ens18: [{ mac: 'ba:66:9c:11:22:33', internal: false }] };
+  assert.deepEqual(SelectVmMacs(interfaces), []);
+  assert.deepEqual(SelectVmMacs(interfaces, { AllowLocallyAdministered: true }), ['ba669c112233']);
+});
+
+test('SelectVmMacs prefers hypervisor prefixes over other local addresses', () => {
+  const interfaces = {
+    ens18: [{ mac: '52:54:00:12:34:56', internal: false }],
+    cni0: [{ mac: 'ba:66:9c:11:22:33', internal: false }], // a k8s bridge, say
+  };
+  assert.deepEqual(SelectVmMacs(interfaces, { AllowLocallyAdministered: true }), ['525400123456']);
+});
+
+test('SelectVmMacs rejects multicast, 02:00:00 and junk', () => {
+  const interfaces = {
+    a: [{ mac: '01:00:5e:00:00:01', internal: false }],
+    b: [{ mac: '02:00:00:00:00:01', internal: false }],
+    c: [{ mac: 'nonsense', internal: false }],
+    d: null,
+  };
+  assert.deepEqual(SelectVmMacs(interfaces), []);
+  assert.deepEqual(SelectVmMacs(null), []);
+  // 02:00:00 is locally administered, so only a detected VM may use it.
+  assert.deepEqual(SelectVmMacs(interfaces, { AllowLocallyAdministered: true }), ['020000000001']);
+});
+
+test('LooksLikeVirtualMachine recognises common hypervisors', () => {
+  const vms = [
+    { SysVendor: 'QEMU\n', ProductName: 'Standard PC (Q35 + ICH9, 2009)\n' }, // Proxmox
+    { SysVendor: 'VMware, Inc.', ProductName: 'VMware Virtual Platform' },
+    { SysVendor: 'innotek GmbH', ProductName: 'VirtualBox' },
+    { SysVendor: 'Microsoft Corporation', ProductName: 'Virtual Machine' }, // Hyper-V
+    { SysVendor: 'Xen', ProductName: 'HVM domU' },
+    { HypervisorType: 'xen\n' },
+    { CpuInfo: 'processor\t: 0\nflags\t\t: fpu vme sse2 hypervisor lahf_lm\n' },
+  ];
+  for (const evidence of vms) {
+    assert.equal(LooksLikeVirtualMachine(evidence), true, JSON.stringify(evidence));
+  }
+});
+
+test('LooksLikeVirtualMachine is false for bare metal and missing evidence', () => {
+  const metal = [
+    { SysVendor: 'Dell Inc.', ProductName: 'OptiPlex 7090', CpuInfo: 'flags\t\t: fpu vme sse2\n' },
+    { SysVendor: 'Microsoft Corporation', ProductName: 'Surface Pro 9' },
+    { SysVendor: null, ProductName: null, HypervisorType: '', CpuInfo: null },
+    {},
+  ];
+  for (const evidence of metal) {
+    assert.equal(LooksLikeVirtualMachine(evidence), false, JSON.stringify(evidence));
+  }
+  assert.equal(LooksLikeVirtualMachine(null), false);
+});
+
+test('Linux VM evidence probe reads what it can and tolerates the rest', () => {
+  const { _internal } = require(probesPath);
+  const files = {
+    '/sys/class/dmi/id/sys_vendor': 'QEMU\n',
+    '/proc/cpuinfo': 'flags\t\t: hypervisor\n',
+  };
+  const evidence = _internal.getLinuxVmEvidence((file) => {
+    if (file in files) return files[file];
+    throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+  });
+  assert.equal(evidence.SysVendor, 'QEMU\n');
+  assert.equal(evidence.ProductName, null);
+  assert.equal(evidence.HypervisorType, null);
+  assert.equal(LooksLikeVirtualMachine(evidence), true);
+});
+
+test('DeriveUUID keeps VM NIC and physical MAC identities apart', () => {
+  assert.notEqual(DeriveUUID('vmmac', '525400123456'), DeriveUUID('mac', '525400123456'));
+  assert.match(DeriveUUID('vmmac', '525400123456'), SERVER_IDENTIFIER_PATTERN);
+});
+
+test('resolver uses VM NICs only when there is no firmware id and no physical NIC', async () => {
+  let evidenceAsked = 0;
+  const { Manager } = loadResolver({
+    './probes': {
+      GetFirmwareId: async () => null,
+      GetVirtualMachineEvidence: () => {
+        evidenceAsked += 1;
+        return { SysVendor: 'QEMU' };
+      },
+    },
+    './fingerprint': {
+      ...require(fingerprintPath),
+      GetPhysicalMacs: () => [],
+      GetVmMacs: (evidence) => (evidence && evidence.SysVendor === 'QEMU' ? ['525400123456'] : []),
+    },
+  });
+
+  const identity = await Manager.Resolve();
+  assert.equal(evidenceAsked, 1);
+  assert.equal(identity.Source, 'vmmac');
+  assert.equal(identity.Witness, '525400123456');
+  assert.equal(identity.UUID, DeriveUUID('vmmac', '525400123456'));
+});
+
+test('resolver never reaches the VM tier when a physical NIC or firmware id exists', async () => {
+  const vmTier = () => {
+    throw new Error('VM tier must not run');
+  };
+  const physical = loadResolver({
+    './probes': { GetFirmwareId: async () => null, GetVirtualMachineEvidence: vmTier },
+    './fingerprint': {
+      ...require(fingerprintPath),
+      GetPhysicalMacs: () => ['b8e856112233'],
+      GetVmMacs: vmTier,
+    },
+  });
+  assert.equal((await physical.Manager.Resolve()).UUID, DeriveUUID('mac', 'b8e856112233'));
+
+  const firmware = loadResolver({
+    './probes': {
+      GetFirmwareId: async () => '4C4C4544-0037-5710-8036-B7C04F564432',
+      GetVirtualMachineEvidence: vmTier,
+    },
+    './fingerprint': { ...require(fingerprintPath), GetVmMacs: vmTier },
+  });
+  assert.equal((await firmware.Manager.Resolve()).Source, 'firmware');
 });

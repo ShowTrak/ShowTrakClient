@@ -9,6 +9,7 @@ import os from 'node:os';
 import fs from 'node:fs';
 import { execFile } from 'node:child_process';
 import { LowerChildPriority } from '../Utils/process-priority';
+import type { VirtualMachineEvidence } from './fingerprint';
 
 const PROBE_TIMEOUT_MS = 5000;
 
@@ -112,6 +113,44 @@ function getLinuxFirmwareId(readFile: FileReader = fs.readFileSync): string | nu
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// Virtual machine evidence (Linux). Unlike product_uuid these are world-
+// readable, so they work for a normal user. Read live, never cached. Windows and
+// macOS VMs expose a per-VM firmware id to a normal user, so they never need it.
+// ---------------------------------------------------------------------------
+const LINUX_VM_EVIDENCE_PATHS = {
+  SysVendor: '/sys/class/dmi/id/sys_vendor',
+  ProductName: '/sys/class/dmi/id/product_name',
+  HypervisorType: '/sys/hypervisor/type',
+  CpuInfo: '/proc/cpuinfo',
+} as const;
+
+function readOptional(readFile: FileReader, filePath: string): string | null {
+  try {
+    return String(readFile(filePath, 'utf-8'));
+  } catch (_error) {
+    return null;
+  }
+}
+
+function getLinuxVmEvidence(readFile: FileReader = fs.readFileSync): VirtualMachineEvidence {
+  const Evidence: VirtualMachineEvidence = {};
+  for (const [Key, FilePath] of Object.entries(LINUX_VM_EVIDENCE_PATHS)) {
+    Evidence[Key as keyof VirtualMachineEvidence] = readOptional(readFile, FilePath);
+  }
+  return Evidence;
+}
+
+export function GetVirtualMachineEvidence(
+  platform: string = os.platform()
+): VirtualMachineEvidence | null {
+  try {
+    return platform === 'linux' ? getLinuxVmEvidence() : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
 // Dispatch to the correct platform probe. Fail-soft: never throws.
 export async function GetFirmwareId(platform: string = os.platform()): Promise<string | null> {
   try {
@@ -138,6 +177,8 @@ export const _internal = {
   getWindowsFirmwareId,
   getMacFirmwareId,
   getLinuxFirmwareId,
+  getLinuxVmEvidence,
   LINUX_DMI_PATHS,
+  LINUX_VM_EVIDENCE_PATHS,
   PROBE_TIMEOUT_MS,
 };

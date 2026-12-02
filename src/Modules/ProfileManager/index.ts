@@ -123,6 +123,69 @@ async function WriteFreshProfile(): Promise<ClientProfile> {
   return NewProfile;
 }
 
+function IsMacSource(Source: unknown): Source is 'mac' | 'vmmac' {
+  return Source === 'mac' || Source === 'vmmac';
+}
+
+function MacSetsOverlap(CachedWitness: unknown, LiveWitness: unknown): boolean {
+  const CachedMacs = ParseMacWitness(CachedWitness);
+  return ParseMacWitness(LiveWitness).some((Mac) => CachedMacs.includes(Mac));
+}
+
+// A profile whose UUID is random (no firmware id and no usable MAC when it was
+// made). Its UUID is never re-derived just because evidence has appeared: that
+// would unadopt a working client. Instead the first evidence seen is pinned
+// beside it, and from then on a mismatch with that evidence is treated exactly
+// like any other clone.
+//
+// Source stays 'random' and the pin lives in its own fields, so an older Client
+// reading this profile (after a rollback) still takes its keep-the-UUID path.
+function ReconcilePinnedRandom(
+  Profile: ClientProfile,
+  Cached: ProfileIdentity,
+  Live: Exclude<ResolvedIdentity, { Source: 'random' }>
+): ClientProfile {
+  const Pin = (Witness: string): ClientProfile => {
+    const Pinned: ClientProfile = {
+      ...Profile,
+      Identity: { ...Cached, PinnedSource: Live.Source, PinnedWitness: Witness },
+    };
+    WriteProfileFile(Pinned);
+    return Pinned;
+  };
+  const Rederive = (): ClientProfile => {
+    Logger.warn(
+      `This random identity was pinned to different ${Cached.PinnedSource} evidence ` +
+        '(disk clone or hardware swap); re-deriving identity.'
+    );
+    const Rederived = { ...Profile, UUID: Live.UUID, Identity: BuildIdentityBlock(Live) };
+    WriteProfileFile(Rederived);
+    return Rederived;
+  };
+
+  if (!Cached.PinnedSource || typeof Cached.PinnedWitness !== 'string' || !Cached.PinnedWitness) {
+    Logger.log(
+      `Pinning ${Live.Source} evidence to this random identity (${Profile.UUID}); the UUID is unchanged.`
+    );
+    return Pin(Live.Witness);
+  }
+
+  // Different kind of evidence (e.g. a VM later run as root now reads firmware):
+  // nothing to compare against, so keep everything as it is.
+  if (Cached.PinnedSource !== Live.Source) return Profile;
+
+  if (Live.Source === 'firmware') {
+    return Cached.PinnedWitness === Live.Witness ? Profile : Rederive();
+  }
+
+  if (!MacSetsOverlap(Cached.PinnedWitness, Live.Witness)) return Rederive();
+  if (Cached.PinnedWitness !== Live.Witness) {
+    Logger.log('Pinned MAC set changed but still overlaps; keeping UUID, refreshing pin.');
+    return Pin(Live.Witness);
+  }
+  return Profile;
+}
+
 // Decide whether the cached UUID still belongs to THIS machine.
 //
 // A cached UUID alone cannot be trusted: a Clonezilla image carries the source
@@ -155,8 +218,16 @@ async function ReconcileIdentity(Profile: ClientProfile): Promise<ClientProfile>
     return Migrated;
   }
 
+  // A random identity has no evidence of its own. Keep the UUID (changing it
+  // would unadopt the client) but pin the first real evidence seen for this
+  // machine, so a later clone of this disk is still caught.
+  if (Cached.Source === 'random') {
+    return Live.Source === 'random' ? Profile : ReconcilePinnedRandom(Profile, Cached, Live);
+  }
+
   // A machine that gains firmware access (e.g. a Linux client later run as
-  // root) should graduate to the stronger source, once.
+  // root) should graduate to the stronger source, once. Only from a physical
+  // 'mac' identity: a 'vmmac' identity keeps its UUID (see the fallthrough).
   if (Cached.Source === 'mac' && Live.Source === 'firmware') {
     Logger.warn('Firmware machine id is now readable; upgrading identity from MAC to firmware.');
     const Upgraded = { ...Profile, UUID: Live.UUID, Identity: BuildIdentityBlock(Live) };
@@ -175,21 +246,16 @@ async function ReconcileIdentity(Profile: ClientProfile): Promise<ClientProfile>
     return Rederived;
   }
 
-  if (Cached.Source === 'mac' && Live.Source === 'mac') {
-    const CachedMacs = ParseMacWitness(Cached.Witness);
-    const LiveMacs = ParseMacWitness(Live.Witness);
-    const Overlap = LiveMacs.some((Mac) => CachedMacs.includes(Mac));
-
+  // Physical MACs, or a virtual machine's NIC addresses: the same overlap rule.
+  if (IsMacSource(Cached.Source) && Cached.Source === Live.Source) {
     // Any shared NIC means this is still the same machine -- a dock or USB NIC
     // was just added or removed. Re-deriving on every set change would make the
     // client unadopt itself whenever someone plugged in a dock, so we keep the
     // UUID and refresh the witness. A clone shares no NIC with its source, so
     // it still falls through to re-derivation below.
-    if (Overlap) {
+    if (MacSetsOverlap(Cached.Witness, Live.Witness)) {
       if (Cached.Witness !== Live.Witness) {
-        Logger.log(
-          'Physical MAC set changed but still overlaps; keeping UUID, refreshing witness.'
-        );
+        Logger.log('MAC set changed but still overlaps; keeping UUID, refreshing witness.');
         const Refreshed = { ...Profile, Identity: BuildIdentityBlock(Live) };
         WriteProfileFile(Refreshed);
         return Refreshed;

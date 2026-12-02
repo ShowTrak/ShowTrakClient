@@ -22,13 +22,13 @@ export type Result<T> = [error: unknown, value: T | null];
  * rely on `Witness` being present - only the random fallback has no evidence.
  *
  * `Witness` is the evidence the UUID was derived from (a lower-cased firmware
- * id, or physical MACs joined by `|`), re-checked against live hardware on
- * every boot to detect a cloned disk image. Persisted as the profile's
- * ProfileIdentity.
+ * id, or MACs joined by `|`), re-checked against live hardware on every boot
+ * to detect a cloned disk image. Persisted as the profile's ProfileIdentity.
  */
 export type ResolvedIdentity =
   | { UUID: string; Source: 'firmware'; Witness: string }
   | { UUID: string; Source: 'mac'; Witness: string }
+  | { UUID: string; Source: 'vmmac'; Witness: string }
   | { UUID: string; Source: 'random'; Witness: null };
 
 /**
