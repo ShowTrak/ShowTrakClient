@@ -24,6 +24,7 @@ import type { TerminalPreferenceState } from '@showtrak/protocol/client';
 import { ReplaceFileSync } from '@showtrak/protocol/runtime';
 import { Manager as AppDataManager } from '../AppData';
 import { Manager as BroadcastManager } from '../Broadcast';
+import { Config } from '../Config';
 import { CreateLogger } from '../Logger';
 import { ErrorMessage, type Unverified } from '../Utils';
 import { LoadPty } from './pty-loader';
@@ -56,12 +57,23 @@ function PreferencePath(): string {
   return path.join(AppDataManager.GetProfileDirectory(), 'Terminal.json');
 }
 
-function LoginShell(): string | null {
+// The account this app runs as, from the password database (POSIX). Empty
+// where there is none to ask (Windows, or a user id with no entry).
+function Account(): { Home: string | null; User: string | null; Shell: string | null } {
   try {
-    return os.userInfo().shell || null;
+    const Info = os.userInfo();
+    return {
+      Home: Info.homedir || null,
+      User: Info.username || null,
+      Shell: Info.shell || null,
+    };
   } catch {
-    return null;
+    return { Home: null, User: null, Shell: null };
   }
+}
+
+function LoginShell(): string | null {
+  return Account().Shell;
 }
 
 function Shells(): ShellSpec[] {
@@ -73,12 +85,15 @@ function Shells(): ShellSpec[] {
   });
 }
 
+// Where a shell starts: the home directory, as a terminal window would.
 function HomeDirectory(): string {
-  try {
-    const Home = os.homedir();
-    if (Home && fs.existsSync(Home)) return Home;
-  } catch {
-    // Fall through.
+  for (const Candidate of [() => os.homedir(), () => Account().Home]) {
+    try {
+      const Home = Candidate();
+      if (Home && fs.existsSync(Home)) return Home;
+    } catch {
+      // Try the next.
+    }
   }
   return process.cwd();
 }
@@ -168,7 +183,10 @@ export const Manager = {
         cols: Size.Cols,
         rows: Size.Rows,
         cwd: HomeDirectory(),
-        env: ShellEnvironmentFor(process.platform, process.env),
+        env: ShellEnvironmentFor(process.platform, process.env, {
+          ...Account(),
+          Version: Config.Application.Version,
+        }),
       });
       const Entry: ActiveSession = {
         ID: SessionID,

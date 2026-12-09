@@ -123,6 +123,7 @@ test('a shell starts with the user environment, a terminal type and a locale', (
   assert.deepEqual(Env, {
     PATH: '/usr/bin',
     HOME: '/Users/op',
+    TERM_PROGRAM: 'ShowTrak',
     TERM: 'xterm-256color',
     COLORTERM: 'truecolor',
     LANG: 'en_US.UTF-8',
@@ -133,8 +134,135 @@ test('a shell starts with the user environment, a terminal type and a locale', (
   assert.equal(ShellEnvironmentFor('linux', { LC_ALL: 'C' }).LANG, undefined);
 });
 
-test('Windows shells get the environment as it is, minus what Electron was started with', () => {
-  assert.deepEqual(ShellEnvironmentFor('win32', { Path: 'C:\\Windows', ELECTRON_NO_ASAR: '1' }), {
-    Path: 'C:\\Windows',
+test('the shell is told which terminal it is in, not the one this app was started from', () => {
+  // Started by a developer from VS Code's terminal inside tmux, over ssh: a
+  // shell that inherits these loads the wrong integrations and shows the
+  // wrong prompt.
+  const Env = ShellEnvironmentFor(
+    'linux',
+    {
+      PATH: '/usr/bin',
+      HOME: '/home/op',
+      TERM: 'screen',
+      TERM_PROGRAM: 'vscode',
+      TERM_PROGRAM_VERSION: '1.99.0',
+      TERM_SESSION_ID: 'abc',
+      TERMINFO: '/opt/kitty/terminfo',
+      VSCODE_INJECTION: '1',
+      VSCODE_GIT_ASKPASS_NODE: '/x',
+      ITERM_SESSION_ID: 'w0t0p0',
+      KITTY_WINDOW_ID: '1',
+      TMUX: '/tmp/tmux-1000/default,1,0',
+      TMUX_PANE: '%1',
+      STY: '1.pts-0',
+      WINDOWID: '4194311',
+      COLORFGBG: '15;0',
+      SSH_TTY: '/dev/pts/3',
+      SSH_CLIENT: '10.0.0.9 1 22',
+      SSH_CONNECTION: '10.0.0.9 1 10.0.0.1 22',
+      SSH_AUTH_SOCK: '/run/user/1000/agent',
+      SHLVL: '3',
+      OLDPWD: '/somewhere',
+      PWD: '/opt/app',
+      _: '/usr/bin/node',
+    },
+    { Version: '3.32.0' }
+  );
+  assert.deepEqual(Env, {
+    PATH: '/usr/bin',
+    HOME: '/home/op',
+    // An ssh agent is the user's, and still useful.
+    SSH_AUTH_SOCK: '/run/user/1000/agent',
+    TERM_PROGRAM: 'ShowTrak',
+    TERM_PROGRAM_VERSION: '3.32.0',
+    TERM: 'xterm-256color',
+    COLORTERM: 'truecolor',
+    LANG: 'C.UTF-8',
   });
+});
+
+test('what Electron, Node and npm were started with is left out, and the desktop is the real one', () => {
+  const Env = ShellEnvironmentFor('linux', {
+    PATH: '/usr/bin',
+    HOME: '/home/op',
+    LANG: 'en_GB.UTF-8',
+    ELECTRON_RUN_AS_NODE: '1',
+    NODE_OPTIONS: '--max-old-space-size=4096',
+    NODE_ENV: 'production',
+    npm_config_cache: '/home/op/.npm',
+    npm_lifecycle_event: 'start',
+    INIT_CWD: '/src',
+    CHROME_DESKTOP: 'showtrak-client.desktop',
+    XDG_CURRENT_DESKTOP: 'Unity',
+    ORIGINAL_XDG_CURRENT_DESKTOP: 'ubuntu:GNOME',
+    XDG_RUNTIME_DIR: '/run/user/1000',
+    DISPLAY: ':0',
+    DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus',
+  });
+  assert.deepEqual(Env, {
+    PATH: '/usr/bin',
+    HOME: '/home/op',
+    LANG: 'en_GB.UTF-8',
+    // Programs started from the shell (xdg-open, a browser) need the session.
+    XDG_CURRENT_DESKTOP: 'ubuntu:GNOME',
+    XDG_RUNTIME_DIR: '/run/user/1000',
+    DISPLAY: ':0',
+    DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus',
+    TERM_PROGRAM: 'ShowTrak',
+    TERM: 'xterm-256color',
+    COLORTERM: 'truecolor',
+  });
+  // Electron writes the literal word when there was no desktop to remember.
+  assert.equal(
+    ShellEnvironmentFor('linux', { ORIGINAL_XDG_CURRENT_DESKTOP: 'undefined' }).XDG_CURRENT_DESKTOP,
+    undefined
+  );
+});
+
+test('started with next to nothing set, the shell still gets what a login would have given it', () => {
+  // A service manager: no HOME, no USER. Without them a shell cannot find its
+  // own start-up files, so there is no history and no completion set-up.
+  const Account = { Home: '/home/op', User: 'op', Shell: '/bin/bash' };
+  const Bare = ShellEnvironmentFor('linux', { PATH: '/usr/bin' }, Account);
+  assert.equal(Bare.HOME, '/home/op');
+  assert.equal(Bare.USER, 'op');
+  assert.equal(Bare.LOGNAME, 'op');
+  assert.equal(Bare.SHELL, '/bin/bash');
+
+  // What is set is left alone: it is how this app was told to run.
+  const Set = ShellEnvironmentFor(
+    'linux',
+    { HOME: '/srv/kiosk', USER: 'kiosk', LOGNAME: 'kiosk', SHELL: '/bin/zsh' },
+    Account
+  );
+  assert.deepEqual(
+    [Set.HOME, Set.USER, Set.LOGNAME, Set.SHELL],
+    ['/srv/kiosk', 'kiosk', 'kiosk', '/bin/zsh']
+  );
+  // Nothing known about the account: nothing made up.
+  const Unknown = ShellEnvironmentFor('linux', {}, {});
+  assert.equal('HOME' in Unknown, false);
+  assert.equal('USER' in Unknown, false);
+  assert.equal('LOGNAME' in Unknown, false);
+});
+
+test('Windows shells get the environment as it is, minus what Electron was started with', () => {
+  assert.deepEqual(
+    ShellEnvironmentFor(
+      'win32',
+      {
+        Path: 'C:\\Windows',
+        USERPROFILE: 'C:\\Users\\op',
+        ELECTRON_NO_ASAR: '1',
+        npm_config_cache: 'C:\\npm',
+        WT_SESSION: 'guid',
+      },
+      { Home: 'C:\\Users\\op', User: 'op' }
+    ),
+    {
+      Path: 'C:\\Windows',
+      USERPROFILE: 'C:\\Users\\op',
+      TERM_PROGRAM: 'ShowTrak',
+    }
+  );
 });
