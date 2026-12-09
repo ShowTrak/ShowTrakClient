@@ -51,6 +51,8 @@ export interface ClientBroadcastEvents {
 
   /** The Live Terminal preference changed in the config window. */
   TerminalPreferenceChanged: (allowed: boolean) => void;
+  /** What this machine can offer a Live Terminal turned out to be different. */
+  TerminalAvailabilityChanged: () => void;
   /** A Live Terminal session opened or ended; the tray shows when one is open. */
   TerminalSessionsChanged: (count: number) => void;
 

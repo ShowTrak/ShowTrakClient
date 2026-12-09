@@ -16,12 +16,53 @@ export interface ShellEnvironment {
   /** The user's login shell from the password database (POSIX), if known. */
   LoginShell: string | null;
   Exists: (File: string) => boolean;
+  /** The shells registered on this machine: the paths in /etc/shells (POSIX). */
+  Registered?: readonly string[];
+  /** The file a path really is, links followed, so one shell is not listed twice. */
+  Resolve?: (File: string) => string;
+  /** Whether a Linux distribution is installed under WSL (Windows). */
+  Wsl?: boolean;
 }
+
+// The most shells one machine offers. The server lists no more than 16.
+const MAX_SHELLS = 12;
+
+/** The paths in /etc/shells: one to a line, comments and blanks aside. */
+export function ParseRegisteredShells(Text: unknown): string[] {
+  if (typeof Text !== 'string') return [];
+  const Paths: string[] = [];
+  for (const Line of Text.split(/\r?\n/)) {
+    const Entry = Line.replace(/#.*$/, '').trim();
+    if (!Entry || !path.posix.isAbsolute(Entry) || Paths.includes(Entry)) continue;
+    Paths.push(Entry);
+  }
+  return Paths;
+}
+
+// Every place a file of this name may be under the Windows folders the
+// environment names, the first that names one first.
+function WindowsCandidates(
+  Env: NodeJS.ProcessEnv,
+  Folders: readonly string[],
+  ...Rest: string[]
+): string[] {
+  const Found: string[] = [];
+  for (const Name of Folders) {
+    const Folder = Env[Name];
+    if (typeof Folder !== 'string' || !Folder) continue;
+    const File = path.win32.join(Folder, ...Rest);
+    if (!Found.some((Known) => Known.toLowerCase() === File.toLowerCase())) Found.push(File);
+  }
+  return Found;
+}
+
+const PROGRAM_FOLDERS = ['ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)'];
 
 function WindowsShells(Machine: ShellEnvironment): ShellSpec[] {
   // win32 joins whatever the host platform is, so this is testable anywhere.
   const Join = path.win32.join;
-  const Root = Machine.Env.SystemRoot || Machine.Env.windir || 'C:\\Windows';
+  const { Env } = Machine;
+  const Root = Env.SystemRoot || Env.windir || 'C:\\Windows';
   const Shells: ShellSpec[] = [];
 
   const PowerShell = Join(Root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
@@ -33,39 +74,144 @@ function WindowsShells(Machine: ShellEnvironment): ShellSpec[] {
     Args: ['-NoLogo'],
   });
 
-  const ProgramFiles = Machine.Env.ProgramFiles || 'C:\\Program Files';
-  const PowerShell7 = Join(ProgramFiles, 'PowerShell', '7', 'pwsh.exe');
-  if (Machine.Exists(PowerShell7)) {
+  // PowerShell 7 from its installer, or from the Store (which leaves only a
+  // launcher in the user's own apps folder).
+  const PowerShell7 = [
+    ...WindowsCandidates(
+      { ProgramFiles: 'C:\\Program Files', ...Env },
+      PROGRAM_FOLDERS,
+      'PowerShell',
+      '7',
+      'pwsh.exe'
+    ),
+    ...WindowsCandidates(Env, ['LOCALAPPDATA'], 'Microsoft', 'WindowsApps', 'pwsh.exe'),
+  ].find((File) => Machine.Exists(File));
+  if (PowerShell7) {
     Shells.push({ ID: 'pwsh', Label: 'PowerShell 7', File: PowerShell7, Args: ['-NoLogo'] });
   }
 
-  const Cmd = Machine.Env.ComSpec || Machine.Env.COMSPEC || Join(Root, 'System32', 'cmd.exe');
+  const Cmd = Env.ComSpec || Env.COMSPEC || Join(Root, 'System32', 'cmd.exe');
   Shells.push({ ID: 'cmd', Label: 'Command Prompt', File: Cmd, Args: [] });
+
+  // Git for Windows, installed for everyone or for this user alone. bin\bash
+  // is the one that sets the environment up; a login shell, as Git Bash is.
+  const GitBash = [
+    ...WindowsCandidates(Env, PROGRAM_FOLDERS, 'Git', 'bin', 'bash.exe'),
+    ...WindowsCandidates(Env, ['LOCALAPPDATA'], 'Programs', 'Git', 'bin', 'bash.exe'),
+  ].find((File) => Machine.Exists(File));
+  if (GitBash) {
+    Shells.push({ ID: 'git-bash', Label: 'Git Bash', File: GitBash, Args: ['--login', '-i'] });
+  }
+
+  // wsl.exe is on every recent Windows, with or without a Linux to run: it is
+  // only offered once one is installed. Started in the Linux home directory.
+  const Wsl = Join(Root, 'System32', 'wsl.exe');
+  if (Machine.Wsl === true && Machine.Exists(Wsl)) {
+    Shells.push({ ID: 'wsl', Label: 'WSL', File: Wsl, Args: ['~'] });
+  }
   return Shells;
 }
 
+// How each known shell is started as a login shell, so PATH and the rest of
+// the user's environment are what they would be in a terminal window: an app
+// started from the desktop inherits next to nothing. A shell not listed here
+// is started bare, because a flag it does not know would stop it starting.
+const LOGIN_ARGS: Record<string, string[]> = {
+  sh: ['-l'],
+  bash: ['-l'],
+  zsh: ['-l'],
+  dash: ['-l'],
+  ash: ['-l'],
+  ksh: ['-l'],
+  ksh93: ['-l'],
+  mksh: ['-l'],
+  yash: ['-l'],
+  fish: ['-l'],
+  // For these two it has to be the only argument.
+  csh: ['-l'],
+  tcsh: ['-l'],
+  nu: ['-l'],
+  xonsh: ['-l'],
+  // -Login has to come first.
+  pwsh: ['-Login', '-NoLogo'],
+};
+
+const POSIX_LABELS: Record<string, string> = { pwsh: 'PowerShell', nu: 'Nushell', ksh93: 'ksh' };
+
+// Listed in /etc/shells on some systems, and not something to type commands
+// into: accounts that may not log in, terminal multiplexers (a screen inside
+// this screen), shells restricted on purpose, and git's.
+const NOT_OFFERED = new Set([
+  'nologin',
+  'false',
+  'true',
+  'sync',
+  'halt',
+  'shutdown',
+  'tmux',
+  'screen',
+  'byobu',
+  'git-shell',
+]);
+// bash, zsh and ksh under the names that start them restricted.
+const RESTRICTED = /^r(bash|zsh|m?ksh\d*)$/;
+
+// Shells offered when they are installed, whether or not anything registers
+// them, and where they are found: the system's own folders, then Homebrew
+// (both kinds of Mac, and Linux) and snap.
+const KNOWN_SHELLS = ['zsh', 'bash', 'fish', 'sh', 'ksh', 'tcsh', 'csh', 'dash', 'pwsh', 'nu'];
+const SHELL_FOLDERS = [
+  '/bin',
+  '/usr/bin',
+  '/usr/local/bin',
+  '/opt/homebrew/bin',
+  '/home/linuxbrew/.linuxbrew/bin',
+  '/snap/bin',
+];
+
 function PosixShells(Machine: ShellEnvironment): ShellSpec[] {
-  const Fallback = Machine.Platform === 'darwin' ? '/bin/zsh' : '/bin/sh';
-  const Candidates = [
+  // The user's own shell leads. Failing that, the one the system gives a new
+  // account: zsh on macOS, bash elsewhere, and sh where there is nothing else.
+  const Fallback = Machine.Platform === 'darwin' ? ['/bin/zsh'] : ['/bin/bash', '/bin/sh'];
+  const Candidates: Array<string | null | undefined> = [
     Machine.LoginShell,
     Machine.Env.SHELL,
-    Fallback,
-    '/bin/zsh',
-    '/bin/bash',
-    '/bin/sh',
+    ...Fallback,
+    ...(Machine.Registered ?? []),
   ];
+  for (const Name of KNOWN_SHELLS) {
+    for (const Folder of SHELL_FOLDERS) Candidates.push(path.posix.join(Folder, Name));
+  }
+
+  const Resolve = (File: string): string => {
+    try {
+      return (Machine.Resolve ? Machine.Resolve(File) : File) || File;
+    } catch {
+      return File;
+    }
+  };
   const Shells: ShellSpec[] = [];
+  const Files = new Set<string>();
   for (const Candidate of Candidates) {
+    if (Shells.length >= MAX_SHELLS) break;
     if (typeof Candidate !== 'string' || !path.posix.isAbsolute(Candidate)) continue;
     const Name = path.posix.basename(Candidate);
-    // A login shell that lets nobody in is not a shell to offer.
-    if (!Name || Name === 'nologin' || Name === 'false') continue;
+    if (!Name || NOT_OFFERED.has(Name) || RESTRICTED.test(Name)) continue;
+    // The server names a shell by this, and takes nothing unusual in it.
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(Name)) continue;
     if (Shells.some((Shell) => Shell.ID === Name)) continue;
     if (!Machine.Exists(Candidate)) continue;
-    // A login shell, so PATH and the rest of the user's environment are what
-    // they would be in a terminal window: an app started from the desktop
-    // inherits next to nothing.
-    Shells.push({ ID: Name, Label: Name, File: Candidate, Args: ['-l'] });
+    // One program under two names (sh is dash on Debian and Ubuntu, bash is in
+    // /bin and /usr/bin) is listed once, under the name met first.
+    const Real = Resolve(Candidate);
+    if (Files.has(Real)) continue;
+    Files.add(Real);
+    Shells.push({
+      ID: Name,
+      Label: POSIX_LABELS[Name] ?? Name,
+      File: Candidate,
+      Args: [...(LOGIN_ARGS[Name] ?? [])],
+    });
   }
   return Shells;
 }

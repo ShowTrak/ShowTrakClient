@@ -127,12 +127,15 @@ let launchSequenceStarted = false;
 // that connection drops.
 let reportTerminalAvailability: (() => void) | null = null;
 
-// The preference changed in the config window: tell the server now, rather
-// than leaving it to offer a terminal that would be refused.
+// The preference changed in the config window, or more was learnt about the
+// shells this machine has: tell the server now, rather than leaving it to
+// offer a terminal that would be refused, or to miss one that is there.
 if (BroadcastManager && typeof BroadcastManager.on === 'function') {
-  BroadcastManager.on('TerminalPreferenceChanged', () => {
-    if (reportTerminalAvailability) reportTerminalAvailability();
-  });
+  for (const Event of ['TerminalPreferenceChanged', 'TerminalAvailabilityChanged'] as const) {
+    BroadcastManager.on(Event, () => {
+      if (reportTerminalAvailability) reportTerminalAvailability();
+    });
+  }
 }
 
 // When the identify overlay is dismissed locally (esc/click), tell the server

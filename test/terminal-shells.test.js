@@ -5,7 +5,7 @@ const path = require('node:path');
 // Covers src/Modules/Terminal/shells.ts: which shells a machine offers a Live
 // Terminal, and what each is started with.
 
-const { ListShells, PickShell, ShellEnvironmentFor } = require(
+const { ListShells, ParseRegisteredShells, PickShell, ShellEnvironmentFor } = require(
   path.join(__dirname, '..', 'dist', 'Modules', 'Terminal', 'shells.js')
 );
 
@@ -16,36 +16,69 @@ const machine = (overrides) => ({
   Exists: () => true,
   ...overrides,
 });
+// A machine with just these files on it.
+const having = (...Files) => ({ Exists: (File) => Files.includes(File) });
+const ids = (Shells) => Shells.map((Shell) => Shell.ID);
 
-test('macOS offers the login shell first, then the other standard shells', () => {
-  const Shells = ListShells(machine({ Platform: 'darwin', LoginShell: '/bin/zsh' }));
+test('macOS offers the login shell first, then the other shells it comes with', () => {
+  const Shells = ListShells(
+    machine({
+      Platform: 'darwin',
+      LoginShell: '/bin/zsh',
+      Registered: [
+        '/bin/bash',
+        '/bin/csh',
+        '/bin/dash',
+        '/bin/ksh',
+        '/bin/sh',
+        '/bin/tcsh',
+        '/bin/zsh',
+      ],
+      ...having(
+        '/bin/bash',
+        '/bin/csh',
+        '/bin/dash',
+        '/bin/ksh',
+        '/bin/sh',
+        '/bin/tcsh',
+        '/bin/zsh'
+      ),
+    })
+  );
   assert.deepEqual(
     Shells.map((Shell) => [Shell.ID, Shell.File, Shell.Args]),
     [
       ['zsh', '/bin/zsh', ['-l']],
       ['bash', '/bin/bash', ['-l']],
+      ['csh', '/bin/csh', ['-l']],
+      ['dash', '/bin/dash', ['-l']],
+      ['ksh', '/bin/ksh', ['-l']],
       ['sh', '/bin/sh', ['-l']],
+      ['tcsh', '/bin/tcsh', ['-l']],
     ]
   );
 });
 
 test('a login shell outside the standard ones leads, and each shell is listed once', () => {
-  const Shells = ListShells(machine({ LoginShell: '/usr/bin/fish', Env: { SHELL: '/bin/bash' } }));
-  assert.deepEqual(
-    Shells.map((Shell) => Shell.ID),
-    ['fish', 'bash', 'sh', 'zsh']
+  const Shells = ListShells(
+    machine({
+      LoginShell: '/usr/bin/fish',
+      Env: { SHELL: '/bin/bash' },
+      Registered: ['/bin/sh', '/bin/bash', '/usr/bin/bash', '/usr/bin/fish'],
+      ...having('/usr/bin/fish', '/bin/bash', '/usr/bin/bash', '/bin/sh', '/bin/zsh'),
+    })
   );
+  assert.deepEqual(ids(Shells), ['fish', 'bash', 'sh', 'zsh']);
+  assert.equal(Shells[1].File, '/bin/bash');
 });
 
 test('without a password-database entry, $SHELL decides the default', () => {
-  const Shells = ListShells(machine({ Env: { SHELL: '/bin/bash' } }));
-  assert.equal(Shells[0].File, '/bin/bash');
+  const Shells = ListShells(machine({ Env: { SHELL: '/bin/zsh' } }));
+  assert.equal(Shells[0].File, '/bin/zsh');
 });
 
 test('shells that are not on the machine are not offered', () => {
-  const Shells = ListShells(
-    machine({ LoginShell: '/bin/zsh', Exists: (File) => File === '/bin/sh' })
-  );
+  const Shells = ListShells(machine({ LoginShell: '/bin/zsh', ...having('/bin/sh') }));
   assert.deepEqual(
     Shells.map((Shell) => Shell.File),
     ['/bin/sh']
@@ -55,10 +88,141 @@ test('shells that are not on the machine are not offered', () => {
 
 test('an account whose login shell lets nobody in falls back to a real shell', () => {
   for (const LoginShell of ['/usr/sbin/nologin', '/bin/false', 'relative/sh', '']) {
+    // bash where there is one: it completes names, which plain sh may not.
     const Shells = ListShells(machine({ LoginShell }));
-    assert.equal(Shells[0].File, '/bin/sh', LoginShell);
+    assert.equal(Shells[0].File, '/bin/bash', LoginShell);
     assert.ok(!Shells.some((Shell) => Shell.ID === 'nologin' || Shell.ID === 'false'));
+    assert.equal(ListShells(machine({ LoginShell, ...having('/bin/sh') }))[0].File, '/bin/sh');
   }
+  assert.equal(
+    ListShells(machine({ Platform: 'darwin', LoginShell: '/usr/bin/false' }))[0].ID,
+    'zsh'
+  );
+});
+
+test('/etc/shells is read as a list of paths, comments and blank lines aside', () => {
+  assert.deepEqual(
+    ParseRegisteredShells(
+      [
+        '# /etc/shells: valid login shells',
+        '/bin/sh',
+        '',
+        '  /bin/bash   # the usual',
+        '/usr/bin/fish\r',
+        'zsh',
+        '/bin/bash',
+      ].join('\n')
+    ),
+    ['/bin/sh', '/bin/bash', '/usr/bin/fish']
+  );
+  assert.deepEqual(ParseRegisteredShells(''), []);
+  assert.deepEqual(ParseRegisteredShells(undefined), []);
+});
+
+test('shells the system registers are offered, but not the entries that are no shell', () => {
+  const Registered = [
+    '/bin/sh',
+    '/bin/bash',
+    '/usr/bin/bash',
+    '/bin/rbash',
+    '/bin/rksh93',
+    '/usr/bin/rzsh',
+    '/usr/bin/tmux',
+    '/usr/bin/screen',
+    '/usr/sbin/nologin',
+    '/usr/bin/git-shell',
+    '/usr/bin/elvish',
+    '/opt/odd name/sh2',
+    '/usr/bin/we;rd',
+  ];
+  const Shells = ListShells(
+    machine({ LoginShell: '/bin/bash', Registered, Exists: (File) => Registered.includes(File) })
+  );
+  assert.deepEqual(ids(Shells), ['bash', 'sh', 'elvish', 'sh2']);
+  // A shell this app does not know is started bare: a flag it does not take
+  // would stop it starting at all.
+  assert.deepEqual(Shells.find((Shell) => Shell.ID === 'elvish').Args, []);
+  assert.deepEqual(Shells.find((Shell) => Shell.ID === 'bash').Args, ['-l']);
+});
+
+test('ksh goes by its usual name whichever version the system registers', () => {
+  const Shells = ListShells(
+    machine({
+      LoginShell: '/bin/bash',
+      Registered: ['/bin/ksh93', '/usr/bin/ksh93'],
+      ...having('/bin/bash', '/bin/ksh93', '/usr/bin/ksh93'),
+    })
+  );
+  assert.deepEqual(
+    Shells.map((Shell) => [Shell.ID, Shell.Label, Shell.Args]),
+    [
+      ['bash', 'bash', ['-l']],
+      ['ksh93', 'ksh', ['-l']],
+    ]
+  );
+});
+
+test('shells nothing registers are still found where they are usually installed', () => {
+  const Shells = ListShells(
+    machine({
+      Platform: 'darwin',
+      LoginShell: '/bin/zsh',
+      ...having(
+        '/bin/zsh',
+        '/bin/bash',
+        '/opt/homebrew/bin/fish',
+        '/usr/local/bin/pwsh',
+        '/opt/homebrew/bin/nu'
+      ),
+    })
+  );
+  assert.deepEqual(
+    Shells.map((Shell) => [Shell.ID, Shell.Label, Shell.File, Shell.Args]),
+    [
+      ['zsh', 'zsh', '/bin/zsh', ['-l']],
+      ['bash', 'bash', '/bin/bash', ['-l']],
+      ['fish', 'fish', '/opt/homebrew/bin/fish', ['-l']],
+      ['pwsh', 'PowerShell', '/usr/local/bin/pwsh', ['-Login', '-NoLogo']],
+      ['nu', 'Nushell', '/opt/homebrew/bin/nu', ['-l']],
+    ]
+  );
+});
+
+test('one program under two names is listed once', () => {
+  // Debian and Ubuntu: sh is dash, and /bin is /usr/bin.
+  const Real = {
+    '/bin/bash': '/usr/bin/bash',
+    '/bin/sh': '/usr/bin/dash',
+    '/bin/dash': '/usr/bin/dash',
+    '/usr/bin/dash': '/usr/bin/dash',
+  };
+  const Shells = ListShells(
+    machine({
+      LoginShell: '/bin/bash',
+      Registered: ['/bin/sh', '/usr/bin/sh', '/bin/bash', '/usr/bin/bash', '/usr/bin/dash'],
+      Exists: (File) => File in Real || File === '/usr/bin/bash',
+      Resolve: (File) => Real[File] || File,
+    })
+  );
+  assert.deepEqual(ids(Shells), ['bash', 'sh']);
+  // A link that cannot be followed is taken as it stands.
+  const Broken = ListShells(
+    machine({
+      LoginShell: '/bin/bash',
+      ...having('/bin/bash', '/bin/sh'),
+      Resolve: () => {
+        throw new Error('ELOOP');
+      },
+    })
+  );
+  assert.deepEqual(ids(Broken), ['bash', 'sh']);
+});
+
+test('a machine with a great many shells offers no more than the server will list', () => {
+  const Registered = Array.from({ length: 40 }, (_, Index) => `/opt/shells/shell${Index}`);
+  const Shells = ListShells(machine({ LoginShell: '/bin/bash', Registered }));
+  assert.equal(Shells.length, 12);
+  assert.equal(Shells[0].ID, 'bash');
 });
 
 test('Windows offers PowerShell first and the Command Prompt, from the system folder', () => {
@@ -66,7 +230,7 @@ test('Windows offers PowerShell first and the Command Prompt, from the system fo
     machine({
       Platform: 'win32',
       Env: { SystemRoot: 'C:\\Windows', ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
-      Exists: (File) => !/PowerShell\\7/.test(File),
+      Exists: (File) => /\\WindowsPowerShell\\/.test(File),
     })
   );
   assert.deepEqual(
@@ -84,13 +248,25 @@ test('Windows offers PowerShell first and the Command Prompt, from the system fo
 
 test('Windows adds PowerShell 7 when it is installed, and survives a bare environment', () => {
   const WithSeven = ListShells(
-    machine({ Platform: 'win32', Env: { ProgramFiles: 'D:\\Programs' } })
+    machine({
+      Platform: 'win32',
+      Env: { ProgramFiles: 'D:\\Programs' },
+      Exists: (File) => !/Git|wsl/.test(File),
+    })
   );
-  assert.deepEqual(
-    WithSeven.map((Shell) => Shell.ID),
-    ['powershell', 'pwsh', 'cmd']
-  );
+  assert.deepEqual(ids(WithSeven), ['powershell', 'pwsh', 'cmd']);
   assert.equal(WithSeven[1].File, 'D:\\Programs\\PowerShell\\7\\pwsh.exe');
+
+  // Installed from the Store: only a launcher, in the user's own apps folder.
+  const Store = 'C:\\Users\\op\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe';
+  const FromStore = ListShells(
+    machine({
+      Platform: 'win32',
+      Env: { ProgramFiles: 'C:\\Program Files', LOCALAPPDATA: 'C:\\Users\\op\\AppData\\Local' },
+      ...having(Store),
+    })
+  );
+  assert.equal(FromStore.find((Shell) => Shell.ID === 'pwsh').File, Store);
 
   // Nothing found on disk: the bare names still resolve from PATH.
   const Bare = ListShells(machine({ Platform: 'win32', Exists: () => false }));
@@ -98,6 +274,66 @@ test('Windows adds PowerShell 7 when it is installed, and survives a bare enviro
     Bare.map((Shell) => Shell.File),
     ['powershell.exe', 'C:\\Windows\\System32\\cmd.exe']
   );
+});
+
+test('Windows adds Git Bash where Git for Windows is installed, for everyone or one user', () => {
+  const Env = {
+    SystemRoot: 'C:\\Windows',
+    ProgramFiles: 'C:\\Program Files',
+    'ProgramFiles(x86)': 'C:\\Program Files (x86)',
+    LOCALAPPDATA: 'C:\\Users\\op\\AppData\\Local',
+  };
+  for (const File of [
+    'C:\\Program Files\\Git\\bin\\bash.exe',
+    'C:\\Program Files (x86)\\Git\\bin\\bash.exe',
+    'C:\\Users\\op\\AppData\\Local\\Programs\\Git\\bin\\bash.exe',
+  ]) {
+    const Shells = ListShells(machine({ Platform: 'win32', Env, ...having(File) }));
+    assert.deepEqual(ids(Shells), ['powershell', 'cmd', 'git-bash'], File);
+    assert.deepEqual(
+      Shells.at(-1),
+      { ID: 'git-bash', Label: 'Git Bash', File, Args: ['--login', '-i'] },
+      File
+    );
+  }
+});
+
+test('Windows offers WSL only once a Linux is installed under it', () => {
+  const Env = { SystemRoot: 'C:\\Windows' };
+  const Wsl = 'C:\\Windows\\System32\\wsl.exe';
+  // wsl.exe is on every recent Windows, with or without anything to run.
+  assert.deepEqual(ids(ListShells(machine({ Platform: 'win32', Env, ...having(Wsl) }))), [
+    'powershell',
+    'cmd',
+  ]);
+  assert.deepEqual(
+    ids(ListShells(machine({ Platform: 'win32', Env, Wsl: false, ...having(Wsl) }))),
+    ['powershell', 'cmd']
+  );
+  const Shells = ListShells(machine({ Platform: 'win32', Env, Wsl: true, ...having(Wsl) }));
+  assert.deepEqual(Shells.at(-1), { ID: 'wsl', Label: 'WSL', File: Wsl, Args: ['~'] });
+  // Said to be installed, and no wsl.exe to start it with.
+  assert.deepEqual(
+    ids(ListShells(machine({ Platform: 'win32', Env, Wsl: true, Exists: () => false }))),
+    ['powershell', 'cmd']
+  );
+});
+
+test('every shell a machine offers has a name the server will accept', () => {
+  const Everything = [
+    machine({ Platform: 'win32', Wsl: true }),
+    machine({ Platform: 'darwin', LoginShell: '/bin/zsh' }),
+    machine({ LoginShell: '/bin/bash', Registered: ['/usr/bin/fish', '/usr/bin/xonsh'] }),
+  ];
+  for (const Machine of Everything) {
+    const Shells = ListShells(Machine);
+    assert.ok(Shells.length > 1 && Shells.length <= 16);
+    assert.equal(new Set(ids(Shells)).size, Shells.length);
+    for (const Shell of Shells) {
+      assert.match(Shell.ID, /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/);
+      assert.ok(Shell.Label.length > 0 && Shell.Label.length <= 64);
+    }
+  }
 });
 
 test('a request picks the shell it names, the default when it names none, and nothing unknown', () => {

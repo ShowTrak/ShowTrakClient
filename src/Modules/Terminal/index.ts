@@ -27,9 +27,16 @@ import { Manager as BroadcastManager } from '../Broadcast';
 import { Config } from '../Config';
 import { CreateLogger } from '../Logger';
 import { ErrorMessage, type Unverified } from '../Utils';
+import { GetMachineFacts } from './machine';
 import { LoadPty } from './pty-loader';
 import { CreateSession, NormalizeSize, type Session } from './session';
-import { ListShells, PickShell, ShellEnvironmentFor, type ShellSpec } from './shells';
+import {
+  ListShells,
+  ParseRegisteredShells,
+  PickShell,
+  ShellEnvironmentFor,
+  type ShellSpec,
+} from './shells';
 
 const Logger = CreateLogger('Terminal');
 
@@ -76,12 +83,40 @@ function LoginShell(): string | null {
   return Account().Shell;
 }
 
+// The shells the system itself lists as ones a user may have (POSIX).
+function RegisteredShells(): string[] {
+  if (process.platform === 'win32') return [];
+  try {
+    return ParseRegisteredShells(fs.readFileSync('/etc/shells', 'utf8'));
+  } catch {
+    return [];
+  }
+}
+
+function Exists(File: string): boolean {
+  if (fs.existsSync(File)) return true;
+  if (process.platform !== 'win32') return false;
+  // A program installed from the Store is a launcher that cannot be opened
+  // like a file, only started: it is there if it can be looked at.
+  try {
+    fs.lstatSync(File);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function Shells(): ShellSpec[] {
+  // Something learnt later (a Linux under WSL) changes what is on offer.
+  const Facts = GetMachineFacts(() => BroadcastManager.emit('TerminalAvailabilityChanged'));
   return ListShells({
     Platform: process.platform,
     Env: process.env,
     LoginShell: LoginShell(),
-    Exists: (File) => fs.existsSync(File),
+    Exists,
+    Registered: RegisteredShells(),
+    Resolve: (File) => fs.realpathSync(File),
+    Wsl: Facts.Wsl,
   });
 }
 

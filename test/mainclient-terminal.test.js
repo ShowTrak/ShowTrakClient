@@ -178,6 +178,21 @@ test('on a plain connection the server is told there is no terminal to be had', 
   ]);
 });
 
+test('learning of another shell on this machine tells the server at once', async () => {
+  const Shells = [{ ID: 'powershell', Label: 'PowerShell' }];
+  const { socket, probes, broadcast } = await boot({
+    terminal: { Availability: () => ({ Available: true, Reason: null, Shells: [...Shells] }) },
+  });
+  probes[0]({ Terminal: true });
+  // The question that takes a moment to answer (is there a Linux under WSL).
+  Shells.push({ ID: 'wsl', Label: 'WSL' });
+  broadcast.emit('TerminalAvailabilityChanged');
+  assert.deepEqual(
+    socket.emitted('TerminalAvailability').map((Sent) => Sent[1].Shells.map((Shell) => Shell.ID)),
+    [['powershell'], ['powershell', 'wsl']]
+  );
+});
+
 test('changing the preference in the config window tells the server at once', async () => {
   let Allowed = true;
   const { socket, probes, broadcast } = await boot({
