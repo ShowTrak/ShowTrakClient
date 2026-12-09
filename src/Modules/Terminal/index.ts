@@ -31,6 +31,7 @@ import { GetMachineFacts } from './machine';
 import { LoadPty } from './pty-loader';
 import { CreateSession, NormalizeSize, type Session } from './session';
 import {
+  DescribeShell,
   ListShells,
   ParseRegisteredShells,
   PickShell,
@@ -106,8 +107,19 @@ function Exists(File: string): boolean {
   }
 }
 
+// Whether this app is running as root (POSIX). On Windows the question takes
+// asking the system, and is one of the machine's facts.
+function IsRoot(): boolean {
+  try {
+    return typeof process.getuid === 'function' && process.getuid() === 0;
+  } catch {
+    return false;
+  }
+}
+
 function Shells(): ShellSpec[] {
-  // Something learnt later (a Linux under WSL) changes what is on offer.
+  // Something learnt later (a Linux under WSL, running elevated) changes what
+  // is on offer.
   const Facts = GetMachineFacts(() => BroadcastManager.emit('TerminalAvailabilityChanged'));
   return ListShells({
     Platform: process.platform,
@@ -117,6 +129,8 @@ function Shells(): ShellSpec[] {
     Registered: RegisteredShells(),
     Resolve: (File) => fs.realpathSync(File),
     Wsl: Facts.Wsl,
+    Elevated: process.platform === 'win32' ? Facts.Elevated : IsRoot(),
+    SudoInline: Facts.SudoInline,
   });
 }
 
@@ -181,7 +195,7 @@ export const Manager = {
     return {
       Available: true,
       Reason: null,
-      Shells: Offered.map(({ ID, Label }) => ({ ID, Label })),
+      Shells: Offered.map(DescribeShell),
     };
   },
 
@@ -249,8 +263,11 @@ export const Manager = {
       };
       active = Entry;
       NoteSessions();
-      Logger.log(`Live Terminal session opened by the server (${Shell.Label})`);
-      return { Ok: true, Shell: { ID: Shell.ID, Label: Shell.Label } };
+      Logger.log(
+        `Live Terminal session opened by the server (${Shell.Label})` +
+          (Shell.Elevated ? ', with administrator rights' : '')
+      );
+      return { Ok: true, Shell: DescribeShell(Shell) };
     } catch (Err) {
       const Message = ErrorMessage(Err, 'The shell did not start');
       Logger.warn(`Live Terminal could not start ${Shell.Label}: ${Message}`);

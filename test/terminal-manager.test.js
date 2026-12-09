@@ -106,8 +106,14 @@ test('an encrypted connection is offered the shells, without their paths', (t) =
   assert.equal(Offer.Reason, null);
   assert.ok(Offer.Shells.length > 0);
   for (const Shell of Offer.Shells) {
-    assert.deepEqual(Object.keys(Shell).sort(), ['ID', 'Label']);
+    // Never the file it is, or what it is started with.
+    assert.deepEqual(
+      Object.keys(Shell).sort(),
+      Shell.Elevated ? ['Elevated', 'ID', 'Label'] : ['ID', 'Label']
+    );
   }
+  // The default is an ordinary shell: administrator rights are asked for by name.
+  assert.equal(Offer.Shells[0].Elevated, undefined);
 });
 
 test('switched off, it is offered to nobody: that outranks every other reason', (t) => {

@@ -22,10 +22,20 @@ export interface ShellEnvironment {
   Resolve?: (File: string) => string;
   /** Whether a Linux distribution is installed under WSL (Windows). */
   Wsl?: boolean;
+  /**
+   * Whether this app already has administrator rights: running as root, or
+   * elevated on Windows. Every shell it starts then has them too.
+   */
+  Elevated?: boolean;
+  /** Whether Windows' own sudo is on, in the mode that runs in this terminal. */
+  SudoInline?: boolean;
 }
 
 // The most shells one machine offers. The server lists no more than 16.
 const MAX_SHELLS = 12;
+
+/** The shell that asks for administrator rights, where a machine has one. */
+export const ELEVATED_SHELL_ID = 'administrator';
 
 /** The paths in /etc/shells: one to a line, comments and blanks aside. */
 export function ParseRegisteredShells(Text: unknown): string[] {
@@ -109,6 +119,22 @@ function WindowsShells(Machine: ShellEnvironment): ShellSpec[] {
   if (Machine.Wsl === true && Machine.Exists(Wsl)) {
     Shells.push({ ID: 'wsl', Label: 'WSL', File: Wsl, Args: ['~'] });
   }
+
+  // Administrator rights on Windows are a property of the process: nothing
+  // typed into a shell raises it. Windows 11's own sudo can start one that has
+  // them, in this terminal, when the machine's owner has switched it on in
+  // "inline" mode - and Windows may still ask at the machine's own screen.
+  const Sudo = Join(Root, 'System32', 'sudo.exe');
+  const [Default] = Shells;
+  if (Default && Machine.Elevated !== true && Machine.SudoInline === true && Machine.Exists(Sudo)) {
+    Shells.push({
+      ID: ELEVATED_SHELL_ID,
+      Label: 'Administrator (Windows sudo)',
+      File: Sudo,
+      Args: ['--inline', Default.File, ...Default.Args],
+      Elevated: true,
+    });
+  }
   return Shells;
 }
 
@@ -169,6 +195,14 @@ const SHELL_FOLDERS = [
   '/snap/bin',
 ];
 
+// What starts a root login shell, and where it is found. doas where a system
+// has it instead of sudo (it has no login-shell flag: -s is root's shell).
+const ELEVATORS: ReadonlyArray<readonly [string, readonly string[]]> = [
+  ['sudo', ['-i']],
+  ['doas', ['-s']],
+];
+const ELEVATOR_FOLDERS = ['/usr/bin', '/bin', '/usr/local/bin', '/opt/homebrew/bin', '/usr/sbin'];
+
 function PosixShells(Machine: ShellEnvironment): ShellSpec[] {
   // The user's own shell leads. Failing that, the one the system gives a new
   // account: zsh on macOS, bash elsewhere, and sh where there is nothing else.
@@ -213,18 +247,50 @@ function PosixShells(Machine: ShellEnvironment): ShellSpec[] {
       Args: [...(LOGIN_ARGS[Name] ?? [])],
     });
   }
+
+  // A root shell, the way an administrator at the machine would get one: sudo
+  // asks for the password in the terminal if it wants one, and refuses an
+  // account that may not. Nothing here that typing "sudo -i" would not do;
+  // what it adds is that the session is known, and recorded, as one.
+  if (Machine.Elevated !== true && Shells.length > 0) {
+    for (const [Name, Args] of ELEVATORS) {
+      const File = ELEVATOR_FOLDERS.map((Folder) => path.posix.join(Folder, Name)).find((Known) =>
+        Machine.Exists(Known)
+      );
+      if (!File) continue;
+      Shells.push({
+        ID: ELEVATED_SHELL_ID,
+        Label: `Administrator (${Name})`,
+        File,
+        Args: [...Args],
+        Elevated: true,
+      });
+      break;
+    }
+  }
   return Shells;
 }
 
 /** The shells to offer, the default first. Empty when there is none to start. */
 export function ListShells(Machine: ShellEnvironment): ShellSpec[] {
-  return Machine.Platform === 'win32' ? WindowsShells(Machine) : PosixShells(Machine);
+  const Shells = Machine.Platform === 'win32' ? WindowsShells(Machine) : PosixShells(Machine);
+  // An app that already has administrator rights hands them to every shell it
+  // starts: said of each, so nobody opens one thinking it is an ordinary one.
+  if (Machine.Elevated === true) return Shells.map((Shell) => ({ ...Shell, Elevated: true }));
+  return Shells;
 }
 
 /** The shell a request names, or the default when it names none. Null when unknown. */
 export function PickShell(Shells: ShellSpec[], ID: unknown): ShellSpec | null {
   if (ID === undefined || ID === null || ID === '') return Shells[0] ?? null;
   return Shells.find((Shell) => Shell.ID === ID) ?? null;
+}
+
+/** What the server is told of a shell: never where it is or how it starts. */
+export function DescribeShell(Shell: ShellSpec): TerminalShell {
+  return Shell.Elevated === true
+    ? { ID: Shell.ID, Label: Shell.Label, Elevated: true }
+    : { ID: Shell.ID, Label: Shell.Label };
 }
 
 /** What is known about the account the shell will run as (POSIX). */

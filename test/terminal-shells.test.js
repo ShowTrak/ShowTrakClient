@@ -5,9 +5,14 @@ const path = require('node:path');
 // Covers src/Modules/Terminal/shells.ts: which shells a machine offers a Live
 // Terminal, and what each is started with.
 
-const { ListShells, ParseRegisteredShells, PickShell, ShellEnvironmentFor } = require(
-  path.join(__dirname, '..', 'dist', 'Modules', 'Terminal', 'shells.js')
-);
+const {
+  DescribeShell,
+  ELEVATED_SHELL_ID,
+  ListShells,
+  ParseRegisteredShells,
+  PickShell,
+  ShellEnvironmentFor,
+} = require(path.join(__dirname, '..', 'dist', 'Modules', 'Terminal', 'shells.js'));
 
 const machine = (overrides) => ({
   Platform: 'linux',
@@ -221,8 +226,122 @@ test('one program under two names is listed once', () => {
 test('a machine with a great many shells offers no more than the server will list', () => {
   const Registered = Array.from({ length: 40 }, (_, Index) => `/opt/shells/shell${Index}`);
   const Shells = ListShells(machine({ LoginShell: '/bin/bash', Registered }));
-  assert.equal(Shells.length, 12);
+  // A dozen, and the administrator's after them: it is never the one crowded out.
+  assert.equal(Shells.length, 13);
   assert.equal(Shells[0].ID, 'bash');
+  assert.equal(Shells.at(-1).ID, ELEVATED_SHELL_ID);
+});
+
+test('a machine with sudo offers a root shell, last and marked as administrator', () => {
+  const Shells = ListShells(
+    machine({ LoginShell: '/bin/bash', ...having('/bin/bash', '/bin/sh', '/usr/bin/sudo') })
+  );
+  assert.deepEqual(ids(Shells), ['bash', 'sh', 'administrator']);
+  assert.deepEqual(Shells.at(-1), {
+    ID: 'administrator',
+    Label: 'Administrator (sudo)',
+    File: '/usr/bin/sudo',
+    // root's own login shell, as "sudo -i" typed at the machine would give.
+    Args: ['-i'],
+    Elevated: true,
+  });
+  // The ordinary shells are not marked at all.
+  assert.ok(Shells.slice(0, -1).every((Shell) => !('Elevated' in Shell)));
+  // It is never what a request that names no shell gets.
+  assert.equal(PickShell(Shells, undefined).ID, 'bash');
+  assert.equal(PickShell(Shells, 'administrator').File, '/usr/bin/sudo');
+});
+
+test('doas stands in where there is no sudo, and neither means no root shell', () => {
+  const Doas = ListShells(
+    machine({ LoginShell: '/bin/sh', ...having('/bin/sh', '/usr/bin/doas') })
+  );
+  assert.deepEqual(
+    [Doas.at(-1).Label, Doas.at(-1).File, Doas.at(-1).Args],
+    ['Administrator (doas)', '/usr/bin/doas', ['-s']]
+  );
+  const Both = ListShells(
+    machine({ LoginShell: '/bin/sh', ...having('/bin/sh', '/usr/bin/doas', '/usr/local/bin/sudo') })
+  );
+  assert.equal(Both.filter((Shell) => Shell.Elevated).length, 1);
+  assert.equal(Both.at(-1).File, '/usr/local/bin/sudo');
+  const Neither = ListShells(machine({ LoginShell: '/bin/sh', ...having('/bin/sh') }));
+  assert.deepEqual(ids(Neither), ['sh']);
+  // Nothing to start at all: sudo alone is not offered.
+  assert.deepEqual(ListShells(machine({ ...having('/usr/bin/sudo') })), []);
+});
+
+test('an app already running as root says so of every shell, and offers no sudo', () => {
+  const Shells = ListShells(
+    machine({
+      LoginShell: '/bin/bash',
+      Elevated: true,
+      ...having('/bin/bash', '/bin/sh', '/usr/bin/sudo'),
+    })
+  );
+  assert.deepEqual(
+    Shells.map((Shell) => [Shell.ID, Shell.Elevated]),
+    [
+      ['bash', true],
+      ['sh', true],
+    ]
+  );
+});
+
+test('Windows offers an administrator shell only through its own sudo, set to run inline', () => {
+  const Env = { SystemRoot: 'C:\\Windows' };
+  const Sudo = 'C:\\Windows\\System32\\sudo.exe';
+  const PowerShell = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+  const windows = (overrides) =>
+    ListShells(machine({ Platform: 'win32', Env, ...having(Sudo, PowerShell), ...overrides }));
+
+  // sudo.exe is there on Windows 11 whether or not it is switched on.
+  assert.deepEqual(ids(windows({})), ['powershell', 'cmd']);
+  assert.deepEqual(ids(windows({ SudoInline: false })), ['powershell', 'cmd']);
+
+  const Shells = windows({ SudoInline: true });
+  assert.deepEqual(ids(Shells), ['powershell', 'cmd', 'administrator']);
+  assert.deepEqual(Shells.at(-1), {
+    ID: 'administrator',
+    Label: 'Administrator (Windows sudo)',
+    File: Sudo,
+    Args: ['--inline', PowerShell, '-NoLogo'],
+    Elevated: true,
+  });
+  // Said to be on, on a Windows that has no sudo.exe.
+  assert.deepEqual(ids(windows({ SudoInline: true, ...having(PowerShell) })), [
+    'powershell',
+    'cmd',
+  ]);
+});
+
+test('a Windows app running as administrator says so of every shell', () => {
+  const Shells = ListShells(
+    machine({
+      Platform: 'win32',
+      Env: { SystemRoot: 'C:\\Windows' },
+      Elevated: true,
+      SudoInline: true,
+      Exists: (File) => /sudo\.exe$|powershell\.exe$/.test(File),
+    })
+  );
+  assert.deepEqual(
+    Shells.map((Shell) => [Shell.ID, Shell.Elevated]),
+    [
+      ['powershell', true],
+      ['cmd', true],
+    ]
+  );
+});
+
+test('the server is told what a shell is called and whether it is an administrator one, no more', () => {
+  const Shells = ListShells(
+    machine({ LoginShell: '/bin/bash', ...having('/bin/bash', '/usr/bin/sudo') })
+  );
+  assert.deepEqual(Shells.map(DescribeShell), [
+    { ID: 'bash', Label: 'bash' },
+    { ID: 'administrator', Label: 'Administrator (sudo)', Elevated: true },
+  ]);
 });
 
 test('Windows offers PowerShell first and the Command Prompt, from the system folder', () => {
