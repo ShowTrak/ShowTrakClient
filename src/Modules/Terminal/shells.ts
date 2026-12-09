@@ -124,6 +124,7 @@ function WindowsShells(Machine: ShellEnvironment): ShellSpec[] {
   // typed into a shell raises it. Windows 11's own sudo can start one that has
   // them, in this terminal, when the machine's owner has switched it on in
   // "inline" mode - and Windows may still ask at the machine's own screen.
+  // No flags of its own: it then runs the way it is set to, which is inline.
   const Sudo = Join(Root, 'System32', 'sudo.exe');
   const [Default] = Shells;
   if (Default && Machine.Elevated !== true && Machine.SudoInline === true && Machine.Exists(Sudo)) {
@@ -131,7 +132,7 @@ function WindowsShells(Machine: ShellEnvironment): ShellSpec[] {
       ID: ELEVATED_SHELL_ID,
       Label: 'Administrator (Windows sudo)',
       File: Sudo,
-      Args: ['--inline', Default.File, ...Default.Args],
+      Args: [Default.File, ...Default.Args],
       Elevated: true,
     });
   }
@@ -231,6 +232,8 @@ function PosixShells(Machine: ShellEnvironment): ShellSpec[] {
     if (typeof Candidate !== 'string' || !path.posix.isAbsolute(Candidate)) continue;
     const Name = path.posix.basename(Candidate);
     if (!Name || NOT_OFFERED.has(Name) || RESTRICTED.test(Name)) continue;
+    // The name the administrator's shell goes by is not an ordinary shell's.
+    if (Name === ELEVATED_SHELL_ID) continue;
     // The server names a shell by this, and takes nothing unusual in it.
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(Name)) continue;
     if (Shells.some((Shell) => Shell.ID === Name)) continue;

@@ -247,6 +247,21 @@ test('a machine with sudo offers a root shell, last and marked as administrator'
   });
   // The ordinary shells are not marked at all.
   assert.ok(Shells.slice(0, -1).every((Shell) => !('Elevated' in Shell)));
+  // A registered shell cannot take the administrator's name for itself.
+  const Odd = ListShells(
+    machine({
+      LoginShell: '/bin/bash',
+      Registered: ['/opt/administrator'],
+      ...having('/bin/bash', '/opt/administrator', '/usr/bin/sudo'),
+    })
+  );
+  assert.deepEqual(
+    Odd.map((Shell) => [Shell.ID, Shell.File]),
+    [
+      ['bash', '/bin/bash'],
+      ['administrator', '/usr/bin/sudo'],
+    ]
+  );
   // It is never what a request that names no shell gets.
   assert.equal(PickShell(Shells, undefined).ID, 'bash');
   assert.equal(PickShell(Shells, 'administrator').File, '/usr/bin/sudo');
@@ -305,7 +320,8 @@ test('Windows offers an administrator shell only through its own sudo, set to ru
     ID: 'administrator',
     Label: 'Administrator (Windows sudo)',
     File: Sudo,
-    Args: ['--inline', PowerShell, '-NoLogo'],
+    // No flag of sudo's own: it runs the way the machine has it set, inline.
+    Args: [PowerShell, '-NoLogo'],
     Elevated: true,
   });
   // Said to be on, on a Windows that has no sudo.exe.
