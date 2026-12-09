@@ -93,6 +93,7 @@ import { registerBroadcastBridge } from './main/broadcast-bridge';
 import { registerIpcHandlers } from './main/ipc-handlers';
 import { Main, stopService } from './main/service-lifecycle';
 import { Manager as ScriptManager } from './Modules/ScriptManager';
+import { Manager as Elevation } from './Modules/Elevation';
 import { DisposeAll as DisposePowerShellHosts } from './Modules/PowerShell';
 import { Configure as ConfigureTray, createTray } from './main/tray';
 
@@ -154,6 +155,14 @@ app.whenReady().then(async () => {
 
   registerIpcHandlers();
 
+  // Whether anything can be run as administrator here is asked of the system
+  // in the background; the server is told when the answer is in.
+  try {
+    Elevation.Start();
+  } catch (Err) {
+    Logger.debug('Could not ask about the administrator helper', String(Err));
+  }
+
   Main();
 
   // Everything the client loads at startup is loaded by now. Node only writes
@@ -182,6 +191,12 @@ app.on('before-quit', () => {
     if (Stopped > 0) Logger.log(`Stopped ${Stopped} running script(s) on quit`);
   } catch (Err) {
     Logger.warn('Failed to stop running scripts during quit', String(Err));
+  }
+  // The administrator helper is let go: it ends once it has passed that on.
+  try {
+    Elevation.Shutdown();
+  } catch (Err) {
+    Logger.debug('Administrator helper shutdown failed during quit', String(Err));
   }
   try {
     IdentifyOverlay.Hide();

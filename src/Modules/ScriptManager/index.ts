@@ -15,6 +15,7 @@ import { Manager as BroadcastManager } from '../Broadcast';
 import { Manager as AppDataManager } from '../AppData';
 import { Manager as VariableStore } from '../Variables';
 import { Manager as ServerTrust } from '../ServerTrust';
+import { Manager as Elevation } from '../Elevation';
 import type { ServerTrustState } from '@showtrak/protocol/client';
 import { ErrorMessage, type Unverified } from '../Utils';
 import {
@@ -62,6 +63,10 @@ export type OutputReporter = (Stream: 'stdout' | 'stderr', Text: string) => void
 // server sends, back to 3.0.0: entries from 3.0.0 - 3.2.x carry a single `Path`
 // and no `Platforms`, and later fields arrived release by release.
 let ScriptCache: ScriptCatalogWireEntry[] = [];
+// Whether that catalog arrived over an encrypted connection. A script it marks
+// as running as administrator is only run that way when it did: on a plain
+// connection anybody on the network could have marked it.
+let CatalogTrusted = false;
 let LastAppliedDeploymentFingerprint: string | null = null;
 let DeploymentStateLoaded = false;
 
@@ -80,8 +85,39 @@ const SCRIPT_ERROR_TAIL_LENGTH = 500;
  * given message - see KillDirectChild for why it never kills the tree.
  */
 interface RunningScript {
-  Child: import('child_process').ChildProcess;
+  Child: ScriptProcess;
   Abort: (Message: string) => void;
+}
+
+/**
+ * The part of a child process a run uses: one this app started itself, or one
+ * the administrator helper started for it (Modules/Elevation).
+ */
+interface ScriptProcess {
+  stdout: { on(Event: 'data', Listener: (Data: Buffer) => void): unknown };
+  stderr: { on(Event: 'data', Listener: (Data: Buffer) => void): unknown };
+  on(Event: 'spawn', Listener: () => void): unknown;
+  on(Event: 'error', Listener: (Err: Error) => void): unknown;
+  on(
+    Event: 'close',
+    Listener: (Code: number | null, Signal: NodeJS.Signals | null) => void
+  ): unknown;
+  kill(Signal?: NodeJS.Signals): boolean;
+  exitCode: number | null;
+  signalCode: NodeJS.Signals | null;
+}
+
+/** How one run is asked for, beyond which script. */
+export interface ExecuteOptions {
+  /**
+   * What the server said for this run: as administrator, or not. Left out for
+   * a run this client starts itself (the tray, run on launch) and by a server
+   * that predates the choice; the script's own setting in the catalog then
+   * decides.
+   */
+  Elevated?: boolean | null;
+  /** Whether the request arrived over an encrypted connection. */
+  Encrypted?: boolean;
 }
 const RunningScripts = new Set<RunningScript>();
 
@@ -429,7 +465,7 @@ const Internal = {
   // POSIX gets SIGTERM first so a script can clean up, then SIGKILL if it is
   // still alive after a short grace. On Windows, kill() is already a hard
   // TerminateProcess of that one process.
-  KillDirectChild(Child: import('child_process').ChildProcess): void {
+  KillDirectChild(Child: ScriptProcess): void {
     try {
       Child.kill();
     } catch (Err) {
@@ -447,6 +483,70 @@ const Internal = {
     if (typeof Escalation.unref === 'function') Escalation.unref();
   },
 
+  // Whether this run is to have administrator rights, and how it gets them.
+  // Answers [why it cannot be run, null] or [null, whether to start it through
+  // the helper]. A script asked to run as administrator is never quietly run
+  // without: it would fail half way through whatever it was meant to do.
+  ResolveElevation(
+    Script: ScriptCatalogWireEntry,
+    Options: ExecuteOptions
+  ): [string, null] | [null, boolean] {
+    const FromServer = typeof Options.Elevated === 'boolean';
+    const Wanted = FromServer ? Options.Elevated === true : Script.Elevated === true;
+    if (!Wanted) return [null, false];
+    const Mode = Elevation.Mode();
+    // This app already has the rights: everything it starts does too.
+    if (Mode === 'native') return [null, false];
+    if (FromServer && Options.Encrypted !== true) {
+      return [
+        'This script is set to run as administrator, which needs an encrypted connection to the server.',
+        null,
+      ];
+    }
+    // What will be run is what this client holds of the script, so that too
+    // has to have come over an encrypted connection (see VerifyDeployedFiles).
+    if (!CatalogTrusted) {
+      return [
+        FromServer
+          ? 'This script is set to run as administrator, and its details have not arrived over the encrypted connection yet. Try again in a moment.'
+          : 'This script is set to run as administrator, which needs an encrypted connection to the server.',
+        null,
+      ];
+    }
+    if (Mode !== 'helper') {
+      return [
+        'This script is set to run as administrator, and the administrator helper is not installed on this client.',
+        null,
+      ];
+    }
+    return [null, true];
+  },
+
+  // Before a script is given administrator rights: are its files here the ones
+  // the server has? The catalog names every file with a checksum, and arrived
+  // encrypted from the pinned server (ResolveElevation saw to that), but the
+  // files may have been fetched earlier, over a connection anybody on the
+  // network could have changed them on. Answers why not, or null.
+  //
+  // An ordinary run makes no such check, as it never has: it runs whatever was
+  // last deployed.
+  async VerifyDeployedFiles(Script: ScriptCatalogWireEntry): Promise<string | null> {
+    const Stale =
+      'This script is set to run as administrator, and its files on this client are not the ones the server has. Deploy scripts to this client and try again.';
+    const Folder = Internal.ResolveScriptFolder(Script.ID);
+    const Files = Array.isArray(Script.Files) ? Script.Files : [];
+    if (!Folder || Files.length === 0) return Stale;
+    for (const File of Files) {
+      if (!File || File.Type === 'directory') continue;
+      const FilePath = Internal.ResolveContained(Folder, File.Path);
+      // A file the server could not put a checksum to cannot be vouched for.
+      if (!FilePath || !File.Checksum) return Stale;
+      const Actual = await ChecksumFile(FilePath, (Message) => Logger.debug(Message));
+      if (Actual !== File.Checksum) return Stale;
+    }
+    return null;
+  },
+
   async RunScriptFile(
     ScriptPath: string,
     ExtraArgs: string[] = [],
@@ -454,7 +554,9 @@ const Internal = {
     ConsoleFilter: ScriptConsoleFilter | null = null,
     Variables: VariableEnvironment | null = null,
     TimeoutMs: number = DEFAULT_SCRIPT_TIMEOUT_MS,
-    OnOutput: OutputReporter | null = null
+    OnOutput: OutputReporter | null = null,
+    // Start it through the administrator helper instead of from this process.
+    ThroughHelper = false
   ): Promise<string> {
     const Report: ProgressReporter = typeof OnProgress === 'function' ? OnProgress : () => {};
     return new Promise((resolve, reject) => {
@@ -484,11 +586,22 @@ const Internal = {
       // in practice they cannot collide with anything the OS provides.
       const ScriptEnvironment = { ...process.env, ...(Variables || {}) };
 
-      const Child = spawn(Launcher.command, Launcher.args.concat(ExtraArgs), {
-        cwd: path.dirname(ScriptPath),
-        windowsHide: true,
-        env: ScriptEnvironment,
-      });
+      // The same launcher, arguments, folder and environment either way. Run
+      // by the helper, the script is the helper's child: stopping it (on
+      // timeout, or when this app quits) is asked of the helper, and reaches
+      // the same one process.
+      const Child: ScriptProcess = ThroughHelper
+        ? Elevation.SpawnPipe({
+            File: Launcher.command,
+            Args: Launcher.args.concat(ExtraArgs),
+            Cwd: path.dirname(ScriptPath),
+            Env: ScriptEnvironment as Record<string, string>,
+          })
+        : spawn(Launcher.command, Launcher.args.concat(ExtraArgs), {
+            cwd: path.dirname(ScriptPath),
+            windowsHide: true,
+            env: ScriptEnvironment,
+          });
 
       // Exactly one outcome per run, whichever of close / error / timeout / quit
       // gets there first.
@@ -636,8 +749,13 @@ const Internal = {
 };
 
 export const Manager = {
-  async SetScripts(Scripts: ScriptCatalogWireEntry[] | null | undefined): Promise<void> {
+  async SetScripts(
+    Scripts: ScriptCatalogWireEntry[] | null | undefined,
+    // Whether the catalog arrived over an encrypted connection.
+    Options: { Trusted?: boolean } = {}
+  ): Promise<void> {
     ScriptCache = Scripts || [];
+    CatalogTrusted = Options.Trusted === true;
     BroadcastManager.emit('ScriptsUpdated', Manager.GetScripts());
   },
 
@@ -709,7 +827,8 @@ export const Manager = {
     // (and from a server too old to send them), which fall back to the cache.
     Variables: VariableEnvironment | null = null,
     // Raw console output as it is written, for servers that show a console.
-    OnOutput: OutputReporter | null = null
+    OnOutput: OutputReporter | null = null,
+    Options: ExecuteOptions = {}
   ): Promise<[string | null, boolean]> {
     // OnProgress(Progress:0-100, StatusText) lets the server render a live
     // progress bar / running spinner. It is optional so other callers still work.
@@ -724,6 +843,18 @@ export const Manager = {
         Logger.error(`Script is not runnable on this platform: ${LaunchState.DisabledReason}`);
         return [LaunchState.DisabledReason, false];
       }
+      const [Refusal, ThroughHelper] = Internal.ResolveElevation(Script, Options);
+      if (Refusal) {
+        Logger.error(`Script will not be run as administrator: ${Refusal}`);
+        return [Refusal, false];
+      }
+      if (ThroughHelper) {
+        const Stale = await Internal.VerifyDeployedFiles(Script);
+        if (Stale) {
+          Logger.error(`Script will not be run as administrator: ${Stale}`);
+          return [Stale, false];
+        }
+      }
       const PlatformArgString = Internal.ResolvePlatformArguments(Script);
       // Split the same way the Server splits a script it runs on its own
       // machine (@showtrak/protocol/common), so a script gets the same argv
@@ -737,7 +868,8 @@ export const Manager = {
         Script.ConsoleFilter,
         Variables || VariableStore.GetEnvironment(),
         Internal.ResolveTimeoutMs(Script),
-        OnOutput
+        OnOutput,
+        ThroughHelper === true
       );
       Logger.success(`Script ${Script.Name} executed successfully`);
       return [null, true];
@@ -761,6 +893,7 @@ export const Manager = {
 
   async DeleteScripts(): Promise<void> {
     ScriptCache = [];
+    CatalogTrusted = false;
     const ScriptsDirectory = AppDataManager.GetScriptsDirectory();
     if (fs.existsSync(ScriptsDirectory)) {
       fs.rmSync(ScriptsDirectory, { recursive: true, force: true });
@@ -784,6 +917,7 @@ export const Manager = {
   ): Promise<void> {
     const Trust = Options.Trust || null;
     ScriptCache = Scripts || [];
+    CatalogTrusted = Trust !== null;
 
     Logger.log(`Updating scripts from server ${IP}:${Port}`);
 

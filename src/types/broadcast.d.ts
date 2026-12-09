@@ -55,6 +55,11 @@ export interface ClientBroadcastEvents {
   TerminalAvailabilityChanged: () => void;
   /** A Live Terminal session opened or ended; the tray shows when one is open. */
   TerminalSessionsChanged: (count: number) => void;
+  /**
+   * Whether this machine can run things as administrator turned out to be
+   * different: the helper was installed or removed, or the system answered.
+   */
+  ElevationChanged: () => void;
 
   /** Running-applications monitor health. */
   ProcessMonitorStatus: (status: ProcessMonitorStatus) => void;

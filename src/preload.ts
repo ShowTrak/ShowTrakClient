@@ -36,6 +36,8 @@ const INVOKE_CHANNEL_LIST = [
   'AppUpdate:Install',
   'AppUpdate:SetChannel',
   'Terminal:SetAllowed',
+  'Elevation:Install',
+  'Elevation:Remove',
 ] as const;
 
 const SUBSCRIBE_CHANNEL_LIST = [
@@ -44,6 +46,7 @@ const SUBSCRIBE_CHANNEL_LIST = [
   'ProcessMonitorStatus',
   'ServerRecoveryStatus',
   'ServerLinkStatus',
+  'ElevationStatus',
 ] as const;
 
 type _InvokeChannelsMatch = AssertTrue<ChannelListCheck<InvokeChannel, typeof INVOKE_CHANNEL_LIST>>;
@@ -101,10 +104,13 @@ const API: ClientPreloadAPI = {
   SetUpdateChannel: async (Channel) => invoke('AppUpdate:SetChannel', Channel),
   InstallAppUpdate: async () => invoke('AppUpdate:Install'),
   SetTerminalAllowed: async (Allowed) => invoke('Terminal:SetAllowed', Allowed),
+  InstallAdministratorHelper: async () => invoke('Elevation:Install'),
+  RemoveAdministratorHelper: async () => invoke('Elevation:Remove'),
   OnAppUpdateStatus: (cb) => subscribe('AppUpdate:Status', cb),
   OnProcessMonitorStatus: (cb) => subscribe('ProcessMonitorStatus', cb),
   OnServerRecoveryStatus: (cb) => subscribe('ServerRecoveryStatus', cb),
   OnServerLinkStatus: (cb) => subscribe('ServerLinkStatus', cb),
+  OnElevationStatus: (cb) => subscribe('ElevationStatus', cb),
   SetProfile: (Callback) => subscribe('SetProfile', Callback),
 };
 

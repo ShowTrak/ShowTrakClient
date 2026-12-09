@@ -12,6 +12,7 @@
 import type {
   AppUpdateStatus,
   ClientProfile,
+  ElevationStatus,
   ProcessMonitorStatus,
   ServerLinkStatus,
   ServerRecoveryStatus,
@@ -266,5 +267,72 @@ export function GetManualServerModel(Profile: ClientProfile | null | undefined):
     statusText: 'Not Set',
     addClass: 'bg-secondary',
     removeClass: 'bg-success',
+  };
+}
+
+/** Every className GetElevationModel can put on its badge. */
+export const ELEVATION_BADGE_CLASSES = 'bg-success bg-ghost';
+
+export interface ElevationModel {
+  badge: BadgeModel;
+  /** Where things stand, in one line. */
+  hint: string;
+  /**
+   * What having the helper installed means for this machine, said before
+   * anybody installs it and for as long as it is there. Null when there is
+   * nothing to install or remove.
+   */
+  consequence: string | null;
+  showInstall: boolean;
+  showRemove: boolean;
+  /** Both buttons are held while the system is asking for approval. */
+  busy: boolean;
+  /** A command to run as administrator instead, where there is one. */
+  manualCommand: string | null;
+}
+
+const ELEVATION_INSTALL_CONSEQUENCE =
+  'With the helper installed, ShowTrak Server can run scripts and Live Terminal sessions as administrator on this machine without anybody being asked, over an encrypted connection only. Any program running as this user account can then also get administrator rights without a password.';
+const ELEVATION_INSTALLED_CONSEQUENCE =
+  'While the helper is installed, any program running as this user account can get administrator rights without a password.';
+
+/**
+ * The "Run as Administrator" section.
+ *
+ * What installing the helper gives away is said in plain words next to the
+ * button that does it: it is the one setting in this window that changes how
+ * well the machine itself is protected.
+ */
+export function GetElevationModel(Status: ElevationStatus | null | undefined): ElevationModel {
+  const Mode =
+    Status && (Status.Mode === 'native' || Status.Mode === 'helper') ? Status.Mode : 'none';
+  const Detail = Status && typeof Status.Detail === 'string' ? Status.Detail.trim() : '';
+  const Busy = !!(Status && Status.Busy);
+  const ManualCommand =
+    Status && typeof Status.ManualCommand === 'string' && Status.ManualCommand.trim()
+      ? Status.ManualCommand
+      : null;
+  const CanInstall = !!(Status && Status.CanInstall);
+  const CanRemove = !!(Status && Status.CanRemove);
+  const On = Mode !== 'none';
+  // Busy holds the buttons where they were: the status sent while waiting has
+  // both switched off, and a section that loses its button reads as broken.
+  const ShowInstall = !On && (CanInstall || (Busy && ManualCommand !== null));
+  const ShowRemove = Mode === 'helper' && (CanRemove || Busy);
+  let Consequence: string | null = null;
+  if (ShowRemove) Consequence = ELEVATION_INSTALLED_CONSEQUENCE;
+  else if (!On && (ShowInstall || ManualCommand !== null)) {
+    Consequence = ELEVATION_INSTALL_CONSEQUENCE;
+  }
+  return {
+    badge: On
+      ? { label: 'On', className: 'bg-success' }
+      : { label: Status ? 'Off' : 'Checking', className: 'bg-ghost' },
+    hint: Busy ? 'Waiting for approval on this machine...' : Detail || 'Checking...',
+    consequence: Consequence,
+    showInstall: ShowInstall,
+    showRemove: ShowRemove,
+    busy: Busy,
+    manualCommand: On ? null : ManualCommand,
   };
 }

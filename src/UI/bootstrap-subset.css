@@ -867,6 +867,9 @@ fieldset:disabled .btn {
 .align-items-center {
   align-items: center !important;
 }
+.mt-1 {
+  margin-top: 0.25rem !important;
+}
 .mt-2 {
   margin-top: 0.5rem !important;
 }
@@ -878,6 +881,9 @@ fieldset:disabled .btn {
 }
 .mb-2 {
   margin-bottom: 0.5rem !important;
+}
+.ms-1 {
+  margin-left: 0.25rem !important;
 }
 .p-2 {
   padding: 0.5rem !important;
@@ -898,6 +904,9 @@ fieldset:disabled .btn {
 }
 .text-center {
   text-align: center !important;
+}
+.text-warning {
+  color: #ffc107 !important;
 }
 .text-danger {
   color: #dc3545 !important;

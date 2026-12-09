@@ -4,6 +4,7 @@ import type {
   ClientDisplay,
   ScriptCatalogWireEntry,
   SecureTransportOffer,
+  TerminalOpenResult,
 } from '@showtrak/protocol';
 import type { ServerTrustState } from '@showtrak/protocol/client';
 import type { ShowTrakSocket } from '../../types/socket';
@@ -28,6 +29,7 @@ import { CreateOutputStreamer } from '../ScriptManager/output-stream';
 import { Manager as ServerCapabilities } from '../ServerCapabilities';
 import { Manager as ServerTrust } from '../ServerTrust';
 import { Manager as Terminal } from '../Terminal';
+import { Manager as Elevation } from '../Elevation';
 import {
   DecideOnOffer,
   InitialTransport,
@@ -126,6 +128,8 @@ let launchSequenceStarted = false;
 // live connection once the server has said it has the feature, and cleared when
 // that connection drops.
 let reportTerminalAvailability: (() => void) | null = null;
+// The same for running things as administrator (see ../Elevation).
+let reportElevationAvailability: (() => void) | null = null;
 
 // The preference changed in the config window, or more was learnt about the
 // shells this machine has: tell the server now, rather than leaving it to
@@ -136,6 +140,13 @@ if (BroadcastManager && typeof BroadcastManager.on === 'function') {
       if (reportTerminalAvailability) reportTerminalAvailability();
     });
   }
+  // The administrator helper was installed or removed (or is now known to be
+  // there): the server hears, and so does its list of shells, which gains or
+  // loses the administrator's.
+  BroadcastManager.on('ElevationChanged', () => {
+    if (reportElevationAvailability) reportElevationAvailability();
+    if (reportTerminalAvailability) reportTerminalAvailability();
+  });
 }
 
 // When the identify overlay is dismissed locally (esc/click), tell the server
@@ -494,6 +505,7 @@ export const Manager = {
     stopUSBWatcher();
     clearUpgradeRetry();
     reportTerminalAvailability = null;
+    reportElevationAvailability = null;
     Quietly(
       () => Terminal.CloseAll('client-disconnected'),
       'Failed to end the Live Terminal session during termination'
@@ -679,16 +691,36 @@ export const Manager = {
       ActiveSocket.emit('TerminalAvailability', Terminal.Availability(Secure));
     };
 
+    // Whether things can be run as administrator here (see ../Elevation).
+    const ReportElevation = () => {
+      if (!IsCurrent() || !ActiveSocket.connected) return;
+      ActiveSocket.emit('ElevationAvailability', Elevation.Availability(Secure));
+    };
+
     ActiveSocket.on('TerminalOpen', (Request, Callback) => {
-      const Result = Terminal.Open(Request, Secure, {
-        Output: (SessionID, Data) => {
-          if (ActiveSocket.connected) ActiveSocket.emit('TerminalOutput', SessionID, Data);
-        },
-        Exit: (SessionID, Info) => {
-          if (ActiveSocket.connected) ActiveSocket.emit('TerminalExit', SessionID, Info);
-        },
-      });
-      if (typeof Callback === 'function') Callback(Result);
+      const Answer = (Result: TerminalOpenResult): void => {
+        if (typeof Callback === 'function') Callback(Result);
+      };
+      const Refuse = (Err: unknown): void =>
+        Answer({ Ok: false, Error: ErrorMessage(Err, 'The shell did not start') });
+      let Result: ReturnType<typeof Terminal.Open>;
+      try {
+        Result = Terminal.Open(Request, Secure, {
+          Output: (SessionID, Data) => {
+            if (ActiveSocket.connected) ActiveSocket.emit('TerminalOutput', SessionID, Data);
+          },
+          Exit: (SessionID, Info) => {
+            if (ActiveSocket.connected) ActiveSocket.emit('TerminalExit', SessionID, Info);
+          },
+        });
+      } catch (Err) {
+        Refuse(Err);
+        return;
+      }
+      // Answered at once, or - for a shell the administrator helper starts -
+      // once the helper has it running.
+      if (Result instanceof Promise) Result.then(Answer, Refuse);
+      else Answer(Result);
     });
     ActiveSocket.on('TerminalInput', (SessionID, Data) => Terminal.Input(SessionID, Data));
     ActiveSocket.on('TerminalResize', (SessionID, Cols, Rows) =>
@@ -718,9 +750,17 @@ export const Manager = {
           reportTerminalAvailability = ReportTerminal;
           ReportTerminal();
         }
+        // And one that can ask for a script to be run as administrator is told
+        // whether this machine can do that.
+        if (Capabilities.Elevation && IsCurrent()) {
+          reportElevationAvailability = ReportElevation;
+          ReportElevation();
+        }
       });
       ActiveSocket.emit('GetScripts', async (Scripts) => {
-        await ScriptManager.SetScripts(CatalogOrEmpty(Scripts));
+        // Which scripts run as administrator is only believed of a catalog
+        // that arrived encrypted.
+        await ScriptManager.SetScripts(CatalogOrEmpty(Scripts), { Trusted: Secure });
       });
       // Show variables. A server that predates them never acks, which leaves the
       // cached set in place rather than clearing it - the absence of a reply is
@@ -792,6 +832,7 @@ export const Manager = {
       // A shell never outlives the connection it was opened on: with nobody
       // watching it, it is an unattended open door.
       if (reportTerminalAvailability === ReportTerminal) reportTerminalAvailability = null;
+      if (reportElevationAvailability === ReportElevation) reportElevationAvailability = null;
       Quietly(
         () => Terminal.CloseAll('client-disconnected'),
         'Failed to end the Live Terminal session on disconnect'
@@ -937,8 +978,18 @@ export const Manager = {
       await VariableStore.Set(Payload);
     });
 
-    ActiveSocket.on('ExecuteScript', async (RequestID, ScriptID, Variables) => {
-      Logger.log(`Received ExecuteScript for RequestID: ${RequestID}, ScriptID: ${ScriptID}`);
+    ActiveSocket.on('ExecuteScript', async (RequestID, ScriptID, Variables, Options) => {
+      // A server that knows about running as administrator says which it wants
+      // with every run. An older one says nothing, and the script's own
+      // setting in the catalog decides.
+      const Elevated =
+        Options && typeof Options === 'object' && typeof Options.Elevated === 'boolean'
+          ? Options.Elevated
+          : null;
+      Logger.log(
+        `Received ExecuteScript for RequestID: ${RequestID}, ScriptID: ${ScriptID}` +
+          (Elevated ? ' (as administrator)' : '')
+      );
       // Relay per-stage progress back to the server so the operator's execution
       // panel can fill a progress bar / show a running spinner for this client.
       const ReportProgress = (Progress = 0, StatusText = '') => {
@@ -963,7 +1014,8 @@ export const Manager = {
           ScriptID,
           ReportProgress,
           VariableStore.Adopt(Variables),
-          Output ? (Stream, Text) => Output.Write(Stream, Text) : null
+          Output ? (Stream, Text) => Output.Write(Stream, Text) : null,
+          { Elevated, Encrypted: Secure }
         );
       } finally {
         // Released before the result goes out: by then nothing else is owed.

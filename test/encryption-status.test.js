@@ -2,7 +2,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
-const { createNoTerminal, loadWithMocks, createSilentLogger } = require('./test-helpers');
+const {
+  createNoTerminal,
+  createNoElevation,
+  loadWithMocks,
+  createSilentLogger,
+} = require('./test-helpers');
 
 // What the client shows and keeps about its encrypted connection, outside the
 // connection itself: the "Encrypted" badge in the config window, the status the
@@ -255,7 +260,7 @@ test('the config window is told the link status in its first frame', async () =>
 
 // --- Live Terminal preference ------------------------------------------------------
 
-function loadIpcHandlersWithTerminal(Terminal) {
+function loadIpcHandlersWithTerminal(Terminal, Extra = {}) {
   const Registered = new Map();
   const { registerIpcHandlers } = loadWithMocks(dist('main', 'ipc-handlers.js'), {
     electron: { app: { quit: () => {} } },
@@ -292,6 +297,7 @@ function loadIpcHandlersWithTerminal(Terminal) {
       installUpdate: async () => {},
     },
     './service-lifecycle': { restartService: async () => {} },
+    ...Extra,
   });
   registerIpcHandlers();
   return Registered;
@@ -327,4 +333,69 @@ test('a factory reset ends any terminal session and goes back to the default', a
     Terminal.Calls.map((Call) => Call[0]),
     ['CloseAll', 'ResetPreference']
   );
+});
+
+// --- Administrator helper ------------------------------------------------------------
+
+test('the config window is told how the administrator helper stands, and the system is asked again', async () => {
+  const Status = {
+    Mode: 'helper',
+    CanInstall: false,
+    CanRemove: true,
+    Detail: 'Installed.',
+    ManualCommand: null,
+    Busy: false,
+  };
+  const Elevation = createNoElevation({ Status: () => Status });
+  const Registered = loadIpcHandlersWithTerminal(createNoTerminal(), {
+    '../Modules/Elevation': Elevation,
+  });
+  const [Err, Snapshot] = await Registered.get('Loaded')([]);
+  assert.equal(Err, null);
+  // What is known now goes in the first frame; a different answer from the
+  // system follows as a push (see broadcast-bridge).
+  assert.deepEqual(Snapshot.Elevation, Status);
+  assert.deepEqual(Elevation.Calls, [['Refresh']]);
+});
+
+test('installing and removing the helper answer with how things stand afterwards', async () => {
+  const After = (Mode) => ({
+    Mode,
+    CanInstall: Mode === 'none',
+    CanRemove: Mode === 'helper',
+    Detail: '',
+    ManualCommand: null,
+    Busy: false,
+  });
+  const Elevation = createNoElevation({
+    Install: async () => After('helper'),
+    Remove: async () => After('none'),
+  });
+  const Registered = loadIpcHandlersWithTerminal(createNoTerminal(), {
+    '../Modules/Elevation': Elevation,
+  });
+  assert.deepEqual(await Registered.get('Elevation:Install')([]), [null, After('helper')]);
+  assert.deepEqual(await Registered.get('Elevation:Remove')([]), [null, After('none')]);
+});
+
+test('approval that was not given reaches the window as the reason', async () => {
+  const Elevation = createNoElevation({
+    Install: async () => {
+      throw new Error('Approval was not given.');
+    },
+  });
+  const Registered = loadIpcHandlersWithTerminal(createNoTerminal(), {
+    '../Modules/Elevation': Elevation,
+  });
+  // (The real Handle turns the throw into the [message, null] the window shows.)
+  await assert.rejects(() => Registered.get('Elevation:Install')([]), /Approval was not given/);
+});
+
+test('a factory reset leaves the helper as it is: it belongs to the machine, not the profile', async () => {
+  const Elevation = createNoElevation();
+  const Registered = loadIpcHandlersWithTerminal(createNoTerminal(), {
+    '../Modules/Elevation': Elevation,
+  });
+  await Registered.get('Profile:FactoryReset')([]);
+  assert.deepEqual(Elevation.Calls, []);
 });

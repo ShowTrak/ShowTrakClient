@@ -16,6 +16,7 @@ import { CreateLogger } from '../Modules/Logger';
 import { Manager as BroadcastManager } from '../Modules/Broadcast';
 import { Manager as IdentifyOverlay } from '../Modules/IdentifyOverlay';
 import { Manager as ProfileManager } from '../Modules/ProfileManager';
+import { Manager as Elevation } from '../Modules/Elevation';
 import { ReadIdentityToken } from '../Modules/Utils';
 import { PushToRenderer } from './renderer-bus';
 import { refreshTrayContextMenu, setTrayTerminalActive } from './tray';
@@ -151,6 +152,12 @@ function registerBroadcastBridge(): void {
   BroadcastManager.on('TerminalSessionsChanged', (Count) => {
     refreshTrayContextMenu();
     setTrayTerminalActive(Count > 0);
+  });
+
+  // Whether things here can run as administrator changed: the config window
+  // shows it. (The socket layer tells the server, on its own subscription.)
+  BroadcastManager.on('ElevationChanged', () => {
+    PushToRenderer('ElevationStatus', Elevation.Status());
   });
 
   BroadcastManager.on('UpdateSoftware', async (Callback) => {

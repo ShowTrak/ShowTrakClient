@@ -36,7 +36,15 @@ function specifiersMatch(mockKey, request) {
   return longer.endsWith(`/${shorter}`);
 }
 
-function withMocks(mocks = {}, run) {
+function withMocks(given = {}, run) {
+  // The administrator helper is never asked about for real from a test: asking
+  // is running sudo (or Task Scheduler) on whoever's machine this is, and the
+  // answer differs between a developer's laptop and CI, where sudo needs no
+  // password. A test that is about it passes its own; the module's own tests
+  // load it directly and are not affected.
+  const mocks = Object.keys(given).some((key) => /(^|\/)Elevation$/.test(normalizeRequest(key)))
+    ? given
+    : { ...given, 'Modules/Elevation': createNoElevation() };
   // Precompute the normalised lookup once per withMocks call. Exact matches take
   // precedence so a test can still target one specific spelling if it needs to.
   const normalized = new Map();
@@ -258,7 +266,51 @@ function createNoTerminal(overrides = {}) {
   };
 }
 
+// An Elevation with no helper and no administrator rights, which records what
+// it is asked: the default for every test (see withMocks).
+function createNoElevation(overrides = {}) {
+  const Calls = [];
+  const Record =
+    (Name, Result) =>
+    (...Args) => {
+      Calls.push([Name, ...Args]);
+      return typeof Result === 'function' ? Result(...Args) : Result;
+    };
+  const Status = () => ({
+    Mode: 'none',
+    CanInstall: false,
+    CanRemove: false,
+    Detail: 'No administrator helper in this test.',
+    ManualCommand: null,
+    Busy: false,
+  });
+  const Refuse = () => {
+    throw new Error('no administrator helper in this test');
+  };
+  return {
+    Calls,
+    Manager: {
+      Start: Record('Start'),
+      Status,
+      Refresh: Record('Refresh', async () => Status()),
+      Mode: () => null,
+      Availability: Record('Availability', (Encrypted) => ({
+        Available: false,
+        Reason: Encrypted ? 'not-installed' : 'unencrypted',
+        Mode: null,
+      })),
+      Install: Record('Install', async () => Refuse()),
+      Remove: Record('Remove', async () => Refuse()),
+      SpawnPipe: Record('SpawnPipe', Refuse),
+      SpawnPty: Record('SpawnPty', Refuse),
+      Shutdown: Record('Shutdown'),
+      ...overrides,
+    },
+  };
+}
+
 module.exports = {
+  createNoElevation,
   withMocks,
   loadWithMocks,
   trackLoadTimeListeners,

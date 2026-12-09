@@ -43,7 +43,44 @@ function createFakePty() {
   };
 }
 
-function load(t, { pty = createFakePty(), ptyError = null } = {}) {
+// The administrator helper, as far as a terminal is concerned: it is there or
+// it is not, and asked for a pseudo-terminal it hands one back at once whose
+// `Started` settles when the shell is (or is not) running.
+function createFakeHelper({ mode = 'helper' } = {}) {
+  const Asked = [];
+  return {
+    Asked,
+    Module: {
+      Manager: {
+        Mode: () => mode,
+        SpawnPty(Request) {
+          const Process = {
+            Request,
+            pid: null,
+            written: [],
+            resized: [],
+            killed: [],
+            onData: (Listener) => (Process.data = Listener),
+            onExit: (Listener) => (Process.exit = Listener),
+            write: (Data) => Process.written.push(Data),
+            resize: (Cols, Rows) => Process.resized.push([Cols, Rows]),
+            pause: () => {},
+            resume: () => {},
+            kill: (Signal) => Process.killed.push(Signal),
+          };
+          Process.Started = new Promise((Resolve, Reject) => {
+            Process.start = () => Resolve();
+            Process.fail = (Message) => Reject(new Error(Message));
+          });
+          Asked.push(Process);
+          return Process;
+        },
+      },
+    },
+  };
+}
+
+function load(t, { pty = createFakePty(), ptyError = null, helper = null } = {}) {
   const Dir = fs.mkdtempSync(path.join(os.tmpdir(), 'showtrak-terminal-'));
   t.after(() => fs.rmSync(Dir, { recursive: true, force: true }));
   const Broadcasts = [];
@@ -55,6 +92,7 @@ function load(t, { pty = createFakePty(), ptyError = null } = {}) {
       LoadPty: () =>
         ptyError ? { Module: null, Error: ptyError } : { Module: pty.Module, Error: null },
     },
+    ...(helper ? { '../Elevation': helper.Module } : {}),
   });
   const Sink = { output: [], exits: [] };
   Sink.Output = (ID, Data) => Sink.output.push([ID, Data]);
@@ -271,4 +309,150 @@ test('switching it off in the config window ends the open session', (t) => {
   assert.equal(Manager.ActiveCount(), 0);
   pty.Spawned[0].exit({ exitCode: 0, signal: 1 });
   assert.equal(Sink.exits.at(-1)[1].Reason, 'disabled');
+});
+
+// --- A shell the administrator helper starts (Modules/Elevation) -----------------
+
+const ADMIN = { Shell: 'administrator' };
+
+test('with the helper installed, an administrator shell is offered and marked as one', (t) => {
+  const { Manager } = load(t, { helper: createFakeHelper() });
+  const { Shells } = Manager.Availability(true);
+  const Elevated = Shells.filter((Shell) => Shell.Elevated === true);
+  assert.ok(Elevated.length >= 1);
+  assert.equal(Elevated[0].ID, 'administrator');
+  // How it is started is this machine's business.
+  for (const Shell of Shells) assert.ok(!('Helper' in Shell) && !('File' in Shell));
+  // Never what a request that names no shell gets.
+  assert.notEqual(Shells[0].ID, 'administrator');
+});
+
+test('an administrator shell is started by the helper, and answered once it is running', async (t) => {
+  const helper = createFakeHelper();
+  const { Manager, pty, Sink, Broadcasts } = load(t, { helper });
+  const Answer = Manager.Open(request(ADMIN), true, Sink);
+  assert.ok(Answer instanceof Promise, 'the helper may have to be started first');
+  assert.equal(helper.Asked.length, 1);
+  assert.equal(pty.Spawned.length, 0, 'nothing is started from this process');
+  const Process = helper.Asked[0];
+  assert.equal(Process.Request.Cols, 100);
+  assert.equal(Process.Request.Rows, 30);
+  // In the home of the account the helper runs as, which only it knows.
+  assert.equal(Process.Request.Cwd, null);
+  assert.equal(typeof Process.Request.Env, 'object');
+  if (process.platform === 'win32') {
+    assert.match(Process.Request.File, /powershell\.exe$/i);
+  } else {
+    // That account's own login shell, whatever it is.
+    assert.equal(Process.Request.File, null);
+    assert.deepEqual(Process.Request.Args, []);
+  }
+  // Not a session until it is running.
+  assert.equal(Manager.ActiveCount(), 0);
+
+  Process.start();
+  const Result = await Answer;
+  assert.equal(Result.Ok, true);
+  assert.deepEqual(Result.Shell, {
+    ID: 'administrator',
+    Label: process.platform === 'win32' ? 'PowerShell (administrator)' : 'Administrator',
+    Elevated: true,
+  });
+  assert.equal(Manager.ActiveCount(), 1);
+  assert.deepEqual(Broadcasts.at(-1), ['TerminalSessionsChanged', 1]);
+
+  // From here on it is a session like any other.
+  Manager.Input('tabc123', 'whoami\r');
+  assert.deepEqual(Process.written, ['whoami\r']);
+  Manager.Resize('tabc123', 120, 40);
+  assert.deepEqual(Process.resized, [[120, 40]]);
+  Process.data('root\r\n');
+  Process.exit({ exitCode: 0 });
+  assert.equal(Manager.ActiveCount(), 0);
+  assert.deepEqual(Sink.exits.at(-1)[0], 'tabc123');
+});
+
+test('a helper that cannot start the shell is reported, and leaves no session behind', async (t) => {
+  const helper = createFakeHelper();
+  const { Manager, Sink } = load(t, { helper });
+  const Answer = Manager.Open(request(ADMIN), true, Sink);
+  helper.Asked[0].fail('sudo wants a password for it: the administrator helper is not installed');
+  const Result = await Answer;
+  assert.equal(Result.Ok, false);
+  assert.match(Result.Error, /^Could not start .*sudo wants a password/);
+  assert.equal(Manager.ActiveCount(), 0);
+  // And the next one is free to start.
+  assert.equal(Manager.Open(request(), true, Sink).Ok, true);
+});
+
+test('closed while the helper was still starting it, the shell is ended and never becomes a session', async (t) => {
+  for (const Close of [
+    (Manager) => Manager.Close('tabc123'),
+    (Manager) => Manager.CloseAll('client-disconnected'),
+  ]) {
+    const helper = createFakeHelper();
+    const { Manager, Sink } = load(t, { helper });
+    const Answer = Manager.Open(request(ADMIN), true, Sink);
+    Close(Manager);
+    helper.Asked[0].start();
+    const Result = await Answer;
+    assert.deepEqual(Result, { Ok: false, Error: 'The session was closed before it started' });
+    assert.equal(helper.Asked[0].killed.length, 1, 'not left running as administrator');
+    assert.equal(Manager.ActiveCount(), 0);
+    assert.deepEqual(Sink.exits, []);
+  }
+});
+
+test('closing some other session leaves the one being started alone', async (t) => {
+  const helper = createFakeHelper();
+  const { Manager, Sink } = load(t, { helper });
+  const Answer = Manager.Open(request(ADMIN), true, Sink);
+  Manager.Close('someone-else');
+  helper.Asked[0].start();
+  assert.equal((await Answer).Ok, true);
+  assert.equal(helper.Asked[0].killed.length, 0);
+});
+
+test('one at a time holds while the helper is starting: the later request wins', async (t) => {
+  const helper = createFakeHelper();
+  const { Manager, pty, Sink } = load(t, { helper });
+  const First = Manager.Open(request({ SessionID: 'first', ...ADMIN }), true, Sink);
+  // An ordinary shell is asked for before the administrator one is up.
+  const Second = Manager.Open(request({ SessionID: 'second' }), true, Sink);
+  assert.equal(Second.Ok, true);
+  helper.Asked[0].start();
+  assert.equal((await First).Ok, false);
+  assert.equal(helper.Asked[0].killed.length, 1);
+  assert.equal(Manager.ActiveCount(), 1);
+  Manager.Input('second', 'pwd\r');
+  assert.deepEqual(pty.Spawned[0].written, ['pwd\r']);
+
+  // And the other way about: an administrator shell replaces an open one.
+  const Third = Manager.Open(request({ SessionID: 'third', ...ADMIN }), true, Sink);
+  assert.equal(pty.Spawned[0].killed.length, 1);
+  helper.Asked[1].start();
+  assert.equal((await Third).Ok, true);
+  Manager.Input('third', 'id\r');
+  assert.deepEqual(helper.Asked[1].written, ['id\r']);
+});
+
+test('an administrator shell is refused like any other on a plain connection or when switched off', (t) => {
+  const helper = createFakeHelper();
+  const { Manager, Sink } = load(t, { helper });
+  assert.match(Manager.Open(request(ADMIN), false, Sink).Error, /encrypted connection/);
+  Manager.SetAllowed(false);
+  assert.match(Manager.Open(request(ADMIN), true, Sink).Error, /switched off on this client/);
+  assert.equal(helper.Asked.length, 0, 'the helper was never asked');
+});
+
+test('without the helper nothing is asked of it', (t) => {
+  const helper = createFakeHelper({ mode: null });
+  const { Manager, Sink } = load(t, { helper });
+  const Result = Manager.Open(request(), true, Sink);
+  assert.equal(Result.Ok, true);
+  assert.equal(helper.Asked.length, 0);
+  for (const Shell of Manager.Availability(true).Shells) {
+    assert.notEqual(Shell.Label, 'Administrator');
+    assert.doesNotMatch(Shell.Label, /\(administrator\)/);
+  }
 });

@@ -8,6 +8,12 @@ import type { TerminalShell } from '@showtrak/protocol';
 export interface ShellSpec extends TerminalShell {
   File: string;
   Args: string[];
+  /**
+   * Set when the administrator helper starts it (Modules/Elevation), not this
+   * app: `program` is `File` with `Args`, as the helper's account; `login` is
+   * that account's own login shell, whatever it is (`File` is not used).
+   */
+  Helper?: 'program' | 'login';
 }
 
 export interface ShellEnvironment {
@@ -29,6 +35,11 @@ export interface ShellEnvironment {
   Elevated?: boolean;
   /** Whether Windows' own sudo is on, in the mode that runs in this terminal. */
   SudoInline?: boolean;
+  /**
+   * Whether the administrator helper is installed (Modules/Elevation): it
+   * starts a shell with administrator rights, and nobody is asked.
+   */
+  Helper?: boolean;
 }
 
 // The most shells one machine offers. The server lists no more than 16.
@@ -36,6 +47,8 @@ const MAX_SHELLS = 12;
 
 /** The shell that asks for administrator rights, where a machine has one. */
 export const ELEVATED_SHELL_ID = 'administrator';
+/** Command Prompt as administrator, beside PowerShell (Windows, with the helper). */
+export const ELEVATED_CMD_SHELL_ID = 'administrator-cmd';
 
 /** The paths in /etc/shells: one to a line, comments and blanks aside. */
 export function ParseRegisteredShells(Text: unknown): string[] {
@@ -125,9 +138,35 @@ function WindowsShells(Machine: ShellEnvironment): ShellSpec[] {
   // them, in this terminal, when the machine's owner has switched it on in
   // "inline" mode - and Windows may still ask at the machine's own screen.
   // No flags of its own: it then runs the way it is set to, which is inline.
+  //
+  // With the administrator helper installed there is a better way, and it
+  // takes the place of sudo: the helper is this account already elevated, and
+  // starts the shell itself. Nothing is asked at the machine's screen.
   const Sudo = Join(Root, 'System32', 'sudo.exe');
   const [Default] = Shells;
-  if (Default && Machine.Elevated !== true && Machine.SudoInline === true && Machine.Exists(Sudo)) {
+  if (Default && Machine.Elevated !== true && Machine.Helper === true) {
+    Shells.push({
+      ID: ELEVATED_SHELL_ID,
+      Label: 'PowerShell (administrator)',
+      File: Default.File,
+      Args: [...Default.Args],
+      Elevated: true,
+      Helper: 'program',
+    });
+    Shells.push({
+      ID: ELEVATED_CMD_SHELL_ID,
+      Label: 'Command Prompt (administrator)',
+      File: Cmd,
+      Args: [],
+      Elevated: true,
+      Helper: 'program',
+    });
+  } else if (
+    Default &&
+    Machine.Elevated !== true &&
+    Machine.SudoInline === true &&
+    Machine.Exists(Sudo)
+  ) {
     Shells.push({
       ID: ELEVATED_SHELL_ID,
       Label: 'Administrator (Windows sudo)',
@@ -164,6 +203,11 @@ const LOGIN_ARGS: Record<string, string[]> = {
 };
 
 const POSIX_LABELS: Record<string, string> = { pwsh: 'PowerShell', nu: 'Nushell', ksh93: 'ksh' };
+
+/** How a shell is started as a login shell. Nothing, for one not known here. */
+export function LoginArgsFor(File: string): string[] {
+  return [...(LOGIN_ARGS[path.posix.basename(File)] ?? [])];
+}
 
 // Listed in /etc/shells on some systems, and not something to type commands
 // into: accounts that may not log in, terminal multiplexers (a screen inside
@@ -255,7 +299,19 @@ function PosixShells(Machine: ShellEnvironment): ShellSpec[] {
   // asks for the password in the terminal if it wants one, and refuses an
   // account that may not. Nothing here that typing "sudo -i" would not do;
   // what it adds is that the session is known, and recorded, as one.
-  if (Machine.Elevated !== true && Shells.length > 0) {
+  //
+  // With the administrator helper installed the root shell comes from that
+  // instead: root's own login shell, and no password is asked for.
+  if (Machine.Elevated !== true && Shells.length > 0 && Machine.Helper === true) {
+    Shells.push({
+      ID: ELEVATED_SHELL_ID,
+      Label: 'Administrator',
+      File: '',
+      Args: [],
+      Elevated: true,
+      Helper: 'login',
+    });
+  } else if (Machine.Elevated !== true && Shells.length > 0) {
     for (const [Name, Args] of ELEVATORS) {
       const File = ELEVATOR_FOLDERS.map((Folder) => path.posix.join(Folder, Name)).find((Known) =>
         Machine.Exists(Known)

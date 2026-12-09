@@ -4,7 +4,7 @@
   "private": true,
   "version": "3.32.0-beta.1",
   "description": "Simple, Free LAN PC Monitoring for arcade style environments.",
-  "main": "dist/main.js",
+  "main": "dist/entry.js",
   "scripts": {
     "clean": "node -e \"for (const d of ['dist','dist-test']) require('node:fs').rmSync(d,{recursive:true,force:true})\"",
     "build:ts": "tsc -p tsconfig.json",

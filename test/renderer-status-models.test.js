@@ -429,3 +429,256 @@ test('ADOPTION_BADGE_CLASSES covers every class the badge model can return', () 
     );
   }
 });
+
+// --- Run as Administrator ----------------------------------------------------
+//
+// GetElevationModel: the section of the config window that says whether the
+// server can run things as administrator here, and holds the buttons that
+// install and remove the helper that lets it. Installing gives every program
+// running as this account a way to administrator rights, so what the section
+// says, and when, is the only warning anybody at the machine gets.
+
+const { GetElevationModel, ELEVATION_BADGE_CLASSES } = require(MODELS_PATH);
+
+const elevation = (O = {}) => ({
+  Mode: 'none',
+  CanInstall: false,
+  CanRemove: false,
+  Detail: 'Not installed. Scripts and Live Terminal sessions run as this account.',
+  ManualCommand: null,
+  Busy: false,
+  ...O,
+});
+const MANUAL_COMMAND = "sudo sh '/home/op/.local/share/ShowTrakClient/Profile/install.sh'";
+// Every status the main process can send, and some it should not.
+const everyElevationStatus = () => {
+  const All = [null, undefined];
+  for (const Mode of ['none', 'helper', 'native', 'something-new']) {
+    for (const CanInstall of [false, true]) {
+      for (const CanRemove of [false, true]) {
+        for (const Busy of [false, true]) {
+          for (const ManualCommand of [null, MANUAL_COMMAND]) {
+            All.push(elevation({ Mode, CanInstall, CanRemove, Busy, ManualCommand }));
+          }
+        }
+      }
+    }
+  }
+  return All;
+};
+
+test('before the system has answered, the section says it is checking and offers nothing', () => {
+  for (const Status of [null, undefined]) {
+    assert.deepEqual(GetElevationModel(Status), {
+      badge: { label: 'Checking', className: 'bg-ghost' },
+      hint: 'Checking...',
+      consequence: null,
+      showInstall: false,
+      showRemove: false,
+      busy: false,
+      manualCommand: null,
+    });
+  }
+});
+
+test('a machine that cannot have the helper says why, and offers nothing to press', () => {
+  const Detail = 'This machine has no sudo, so there is nothing to start the helper with.';
+  const Model = GetElevationModel(elevation({ Detail }));
+  assert.deepEqual(Model.badge, { label: 'Off', className: 'bg-ghost' });
+  assert.equal(Model.hint, Detail);
+  assert.equal(Model.showInstall, false);
+  assert.equal(Model.showRemove, false);
+  assert.equal(Model.manualCommand, null);
+  // Nothing can be installed, so there is nothing to warn about.
+  assert.equal(Model.consequence, null);
+});
+
+test('a machine that can install the helper shows the button and what pressing it gives away', () => {
+  const Model = GetElevationModel(elevation({ CanInstall: true, ManualCommand: MANUAL_COMMAND }));
+  assert.deepEqual(Model.badge, { label: 'Off', className: 'bg-ghost' });
+  assert.equal(Model.showInstall, true);
+  assert.equal(Model.showRemove, false);
+  assert.equal(Model.busy, false);
+  assert.equal(Model.manualCommand, MANUAL_COMMAND);
+  // Both halves of it: what the server can then do, and what anything else
+  // running as this account can.
+  assert.match(Model.consequence, /ShowTrak Server can run scripts and Live Terminal sessions/);
+  assert.match(Model.consequence, /as administrator/);
+  assert.match(Model.consequence, /Any program running as this user account/);
+  assert.match(Model.consequence, /without a password/);
+});
+
+test('with only a command to run by hand, there is no button but the warning still shows', () => {
+  // A desktop with no way to ask for approval: the command is the way in, and
+  // whoever runs it is installing the same thing.
+  const Model = GetElevationModel(elevation({ ManualCommand: MANUAL_COMMAND }));
+  assert.equal(Model.showInstall, false);
+  assert.equal(Model.showRemove, false);
+  assert.equal(Model.manualCommand, MANUAL_COMMAND);
+  assert.equal(
+    Model.consequence,
+    GetElevationModel(elevation({ CanInstall: true, ManualCommand: MANUAL_COMMAND })).consequence
+  );
+});
+
+test('an installed helper reads as on, with the way to remove it and the warning kept up', () => {
+  const Detail =
+    'Installed. The server can run scripts and Live Terminal sessions as administrator here.';
+  const Model = GetElevationModel(elevation({ Mode: 'helper', CanRemove: true, Detail }));
+  assert.deepEqual(Model.badge, { label: 'On', className: 'bg-success' });
+  assert.equal(Model.hint, Detail);
+  assert.equal(Model.showRemove, true);
+  assert.equal(Model.showInstall, false);
+  assert.match(Model.consequence, /While the helper is installed/);
+  assert.match(Model.consequence, /any program running as this user account/);
+  assert.match(Model.consequence, /without a password/);
+});
+
+test('rights this app did not give are not its to remove, or to warn about', () => {
+  // An account that already has sudo without a password: on, and nothing here
+  // changed how well the machine is protected.
+  const Model = GetElevationModel(elevation({ Mode: 'helper', CanRemove: false }));
+  assert.deepEqual(Model.badge, { label: 'On', className: 'bg-success' });
+  assert.equal(Model.showRemove, false);
+  assert.equal(Model.showInstall, false);
+  assert.equal(Model.consequence, null);
+});
+
+test('an app that is itself running as administrator is on, with nothing to install or remove', () => {
+  const Detail = 'ShowTrak Client is itself running as administrator.';
+  for (const O of [{}, { CanInstall: true, CanRemove: true, ManualCommand: MANUAL_COMMAND }]) {
+    const Model = GetElevationModel(elevation({ Mode: 'native', Detail, ...O }));
+    assert.deepEqual(Model.badge, { label: 'On', className: 'bg-success' });
+    assert.equal(Model.hint, Detail);
+    assert.equal(Model.showInstall, false);
+    assert.equal(Model.showRemove, false);
+    assert.equal(Model.consequence, null);
+    assert.equal(Model.manualCommand, null);
+  }
+});
+
+test('once it is on, the command to install it by hand is not shown', () => {
+  for (const Mode of ['helper', 'native']) {
+    const Model = GetElevationModel(elevation({ Mode, ManualCommand: MANUAL_COMMAND }));
+    assert.equal(Model.manualCommand, null, Mode);
+    assert.equal(Model.showInstall, false, Mode);
+  }
+});
+
+test('while approval is being waited for, the button that was pressed stays where it was', () => {
+  // The status sent while waiting has both buttons switched off. A section
+  // that loses its button mid-install reads as broken.
+  const Installing = GetElevationModel(
+    elevation({ Busy: true, CanInstall: false, ManualCommand: MANUAL_COMMAND })
+  );
+  assert.equal(Installing.busy, true);
+  assert.equal(Installing.showInstall, true);
+  assert.equal(Installing.showRemove, false);
+  assert.equal(Installing.hint, 'Waiting for approval on this machine...');
+  assert.notEqual(Installing.consequence, null, 'the warning stays up while they decide');
+  assert.deepEqual(Installing.badge, { label: 'Off', className: 'bg-ghost' });
+
+  const Removing = GetElevationModel(elevation({ Mode: 'helper', Busy: true, CanRemove: false }));
+  assert.equal(Removing.busy, true);
+  assert.equal(Removing.showRemove, true);
+  assert.equal(Removing.showInstall, false);
+  assert.equal(Removing.hint, 'Waiting for approval on this machine...');
+  assert.match(Removing.consequence, /While the helper is installed/);
+});
+
+test('waiting never makes a button appear that was not there', () => {
+  // Nothing to install here, and nothing of this app's to press on a machine
+  // that is already on by itself.
+  const Nothing = GetElevationModel(elevation({ Busy: true }));
+  assert.equal(Nothing.showInstall, false);
+  assert.equal(Nothing.showRemove, false);
+  assert.equal(Nothing.busy, true);
+  const Native = GetElevationModel(
+    elevation({ Mode: 'native', Busy: true, ManualCommand: MANUAL_COMMAND })
+  );
+  assert.equal(Native.showInstall, false);
+  assert.equal(Native.showRemove, false);
+});
+
+test('not being busy is said as such, whatever stands in for false', () => {
+  for (const Busy of [false, undefined, null, 0, '']) {
+    const Model = GetElevationModel(elevation({ Busy, Detail: 'Not installed.' }));
+    assert.equal(Model.busy, false, `busy ${JSON.stringify(Busy)}`);
+    assert.equal(Model.hint, 'Not installed.');
+  }
+});
+
+test('a mode this window does not know reads as off', () => {
+  for (const Mode of ['something-new', '', null, undefined, 'Helper', 'NATIVE', 1]) {
+    const Model = GetElevationModel(elevation({ Mode, CanRemove: true }));
+    assert.deepEqual(Model.badge, { label: 'Off', className: 'bg-ghost' }, `mode ${Mode}`);
+    assert.equal(Model.showRemove, false, `mode ${Mode}`);
+  }
+});
+
+test('a status with nothing to say falls back to checking, and never throws', () => {
+  for (const Detail of ['', '   ', null, undefined, 42, {}, []]) {
+    assert.equal(GetElevationModel(elevation({ Detail })).hint, 'Checking...');
+  }
+  assert.equal(GetElevationModel(elevation({ Detail: '  Installed.  ' })).hint, 'Installed.');
+  assert.doesNotThrow(() => GetElevationModel({}));
+  assert.deepEqual(GetElevationModel({}).badge, { label: 'Off', className: 'bg-ghost' });
+});
+
+test('a command that is blank or not text is no command', () => {
+  for (const ManualCommand of ['', '   ', null, undefined, 42, {}, ['sudo']]) {
+    const Model = GetElevationModel(elevation({ ManualCommand }));
+    assert.equal(Model.manualCommand, null, JSON.stringify(ManualCommand));
+    assert.equal(Model.consequence, null, JSON.stringify(ManualCommand));
+    // And nothing for a wait to hold a button in place for.
+    assert.equal(GetElevationModel(elevation({ ManualCommand, Busy: true })).showInstall, false);
+  }
+});
+
+test('the two buttons never show together, and neither shows without its warning', () => {
+  for (const Status of everyElevationStatus()) {
+    const Model = GetElevationModel(Status);
+    const Label = JSON.stringify(Status);
+    assert.equal(Model.showInstall && Model.showRemove, false, Label);
+    if (Model.showInstall || Model.showRemove || Model.manualCommand !== null) {
+      assert.equal(typeof Model.consequence, 'string', Label);
+      assert.ok(Model.consequence.length > 0, Label);
+    }
+    // Install belongs to a machine that is off; remove to an installed helper.
+    if (Model.showInstall) assert.equal(Model.badge.label, 'Off', Label);
+    if (Model.showRemove) assert.equal(Model.badge.label, 'On', Label);
+    assert.equal(typeof Model.hint, 'string', Label);
+    assert.ok(Model.hint.length > 0, Label);
+  }
+});
+
+test('ELEVATION_BADGE_CLASSES covers every class the elevation badge can have', () => {
+  // The painter clears this list before adding the new class, as it does for
+  // the adoption badge: a class missing from it ends up stacked on another.
+  const Listed = ELEVATION_BADGE_CLASSES.split(' ');
+  const Produced = new Set(
+    everyElevationStatus().map((Status) => GetElevationModel(Status).badge.className)
+  );
+  assert.deepEqual([...Produced].sort(), ['bg-ghost', 'bg-success']);
+  for (const ClassName of Produced) {
+    assert.ok(
+      Listed.includes(ClassName),
+      `${ClassName} is produced by GetElevationModel but missing from ELEVATION_BADGE_CLASSES`
+    );
+  }
+});
+
+test('nothing the section says has an em dash in it', () => {
+  // Built from its number so this file does not contain one either.
+  const EmDash = String.fromCodePoint(8212);
+  let Checked = 0;
+  for (const Status of everyElevationStatus()) {
+    const Model = GetElevationModel(Status);
+    for (const Text of [Model.badge.label, Model.hint, Model.consequence]) {
+      if (Text === null) continue;
+      assert.equal(Text.includes(EmDash), false, Text);
+      Checked += 1;
+    }
+  }
+  assert.ok(Checked > 0);
+});

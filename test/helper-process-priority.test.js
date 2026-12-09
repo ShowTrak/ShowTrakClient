@@ -15,8 +15,16 @@ const { loadWithMocks, createSilentLogger } = require('./test-helpers');
 const SRC = path.join(__dirname, '..', 'src');
 const DIST = path.join(__dirname, '..', 'dist', 'Modules');
 
-/** Modules allowed to spawn without lowering: the show's own scripts. */
-const NORMAL_PRIORITY = new Set([path.join('Modules', 'ScriptManager', 'index.ts')]);
+/**
+ * Modules allowed to spawn without lowering: the show's own scripts, and the
+ * administrator helper that runs them when they are to run as administrator
+ * (starting it, and what it starts).
+ */
+const NORMAL_PRIORITY = new Set([
+  path.join('Modules', 'ScriptManager', 'index.ts'),
+  path.join('Modules', 'Elevation', 'start.ts'),
+  path.join('Modules', 'Elevation', 'helper-process.ts'),
+]);
 
 function SourceFiles(Dir) {
   return fs.readdirSync(Dir, { withFileTypes: true }).flatMap((Entry) => {

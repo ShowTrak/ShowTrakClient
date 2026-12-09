@@ -1,0 +1,379 @@
+// Administrator rights: lets ShowTrak Server have a script, or a Live Terminal,
+// run as root (macOS, Linux) or elevated (Windows) on this machine, without
+// anybody here being asked each time.
+//
+// Two ways this machine can do that:
+//   native  this app itself already runs as root or elevated. Everything it
+//           starts has those rights; there is nothing more to do.
+//   helper  the administrator helper is installed: a second copy of this app
+//           the system will start with administrator rights when asked (see
+//           ./launcher for how, and what installing it means). It is started
+//           when something needs it and stops when it has nothing to do.
+//
+// What this module owns: knowing which (asked of the system in the background,
+// never guessed), installing and removing the helper, and handing the script
+// runner and the Live Terminal a process or a pseudo-terminal that runs there.
+//
+// The system is asked when the app says so (Start, at launch; Refresh, each
+// time the config window opens; and after every change made here), never
+// simply because this module was loaded or somebody wanted to know: asking is
+// running sudo or Task Scheduler. Until an answer is in, the helper counts as
+// not there.
+//
+// Only offered to the server over an encrypted connection, like the Live
+// Terminal: what runs with these rights is whatever the server names.
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+
+import type { ElevationAvailability } from '@showtrak/protocol';
+import type { ElevationStatus } from '@showtrak/protocol/client';
+import { Manager as AppDataManager } from '../AppData';
+import { Manager as BroadcastManager } from '../Broadcast';
+import { CreateLogger } from '../Logger';
+import { GetMachineFacts } from '../Terminal/machine';
+import { ErrorMessage } from '../Utils';
+import {
+  CreateBroker,
+  type Broker,
+  type ElevatedProcess,
+  type ElevatedPty,
+  type PtyRequest,
+  type SpawnRequest,
+} from './broker';
+import { StartWithSudo } from './start';
+import {
+  CommandFor,
+  FindSudo,
+  InstallHelper,
+  ProbeHelper,
+  RealFacts,
+  RemovalCommand,
+  RendezvousFileFor,
+  StartTask,
+  type HelperProbe,
+  type SystemFacts,
+} from './system';
+import type { Rendezvous } from './wire';
+
+const Logger = CreateLogger('Elevation');
+
+/**
+ * Run from source only (never in an installed copy): start the helper as this
+ * account, without sudo or a scheduled task, and accept it without
+ * administrator rights. Lets everything but the rights themselves be tried on
+ * a machine where nobody can type an administrator's password.
+ */
+const TEST_DIRECT = 'SHOWTRAK_ELEVATION_TEST';
+
+let probe: HelperProbe | null = null;
+let probing: Promise<HelperProbe> | null = null;
+let busy = false;
+let broker: Broker | null = null;
+let factsOverride: SystemFacts | null = null;
+
+/** The app's folder when run from source (`electron <folder>`), else null. */
+function SourceFolder(): string | null {
+  try {
+    const Electron = require('electron') as unknown;
+    const App =
+      Electron && typeof Electron === 'object'
+        ? (Electron as { app?: { isPackaged?: boolean; getAppPath?: () => string } }).app
+        : null;
+    if (!App || App.isPackaged !== false || typeof App.getAppPath !== 'function') return null;
+    return App.getAppPath();
+  } catch {
+    return null;
+  }
+}
+
+function Facts(): SystemFacts {
+  if (factsOverride) return factsOverride;
+  return RealFacts({
+    ExecPath: process.execPath,
+    AppPath: SourceFolder(),
+    ProfileDirectory: AppDataManager.GetProfileDirectory(),
+    HomeDirectory: os.homedir(),
+  });
+}
+
+function IsDirectTest(): boolean {
+  return process.env[TEST_DIRECT] === 'direct' && SourceFolder() !== null;
+}
+
+/** Whether this app itself has administrator rights. */
+function IsNative(): boolean {
+  if (process.platform !== 'win32') {
+    try {
+      return typeof process.getuid === 'function' && process.getuid() === 0;
+    } catch {
+      return false;
+    }
+  }
+  return GetMachineFacts(() => NoteChanged()).Elevated;
+}
+
+function NoteChanged(): void {
+  BroadcastManager.emit('ElevationChanged');
+}
+
+function Probe(): Promise<HelperProbe> {
+  if (!probing) {
+    const Asking: Promise<HelperProbe> = (
+      IsDirectTest()
+        ? Promise.resolve<HelperProbe>({
+            Installed: true,
+            CanInstall: false,
+            CanRemove: false,
+            Detail: 'Test mode: the helper runs as this account, without administrator rights.',
+            ManualCommand: null,
+          })
+        : ProbeHelper(Facts())
+    )
+      .catch((Err): HelperProbe => ({
+        Installed: false,
+        CanInstall: false,
+        CanRemove: false,
+        Detail: `Could not find out: ${ErrorMessage(Err, 'the system did not answer')}`,
+        ManualCommand: null,
+      }))
+      .then((Result) => {
+        const Changed = JSON.stringify(Result) !== JSON.stringify(probe);
+        probe = Result;
+        if (probing === Asking) probing = null;
+        if (Changed) NoteChanged();
+        return Result;
+      });
+    probing = Asking;
+  }
+  return probing;
+}
+
+/** What is known so far: nothing, until the system has been asked (see Start). */
+function Known(): HelperProbe | null {
+  return probe;
+}
+
+function GetBroker(): Broker {
+  if (broker) return broker;
+  broker = CreateBroker({
+    Platform: process.platform,
+    TempDirectory: os.tmpdir(),
+    Log: (Message) => Logger.log(Message),
+    AllowUnelevated: IsDirectTest,
+    Start(Meeting: Rendezvous, OnEnded: (Why: string) => void): void {
+      const Current = Facts();
+      const Command = CommandFor(Current);
+      if (IsDirectTest()) {
+        // As this account: on Windows the helper still finds the client
+        // through the note, which the flag on its command line names.
+        if (process.platform === 'win32') WriteRendezvous(Current, Meeting);
+        StartWithSudo(null, Command, Meeting, process.env).OnEnded(OnEnded);
+        return;
+      }
+      if (process.platform === 'win32') {
+        WriteRendezvous(Current, Meeting);
+        StartTask(Current)
+          .then((Result) => {
+            if (!Result.Ok) OnEnded(Result.Error || 'Task Scheduler refused');
+          })
+          .catch((Err) => OnEnded(ErrorMessage(Err, 'Task Scheduler did not answer')));
+        return;
+      }
+      const Sudo = FindSudo(Current);
+      if (!Sudo) {
+        OnEnded('this machine has no sudo');
+        return;
+      }
+      StartWithSudo(Sudo, Command, Meeting, process.env).OnEnded(OnEnded);
+    },
+    Cleanup(): void {
+      if (process.platform === 'win32') {
+        fs.rmSync(RendezvousFileFor(Facts()), { force: true });
+      }
+    },
+  });
+  return broker;
+}
+
+function WriteRendezvous(Current: SystemFacts, Meeting: Rendezvous): void {
+  const File = RendezvousFileFor(Current);
+  fs.mkdirSync(path.dirname(File), { recursive: true });
+  fs.writeFileSync(File, JSON.stringify(Meeting), { mode: 0o600 });
+}
+
+function StatusNow(): ElevationStatus {
+  if (IsNative()) {
+    return {
+      Mode: 'native',
+      CanInstall: false,
+      CanRemove: false,
+      Detail:
+        'ShowTrak Client is itself running as administrator, so everything the server starts here has administrator rights.',
+      ManualCommand: null,
+      Busy: busy,
+    };
+  }
+  const Current = Known();
+  if (!Current) {
+    return {
+      Mode: 'none',
+      CanInstall: false,
+      CanRemove: false,
+      Detail: 'Checking...',
+      ManualCommand: null,
+      Busy: busy,
+    };
+  }
+  return {
+    Mode: Current.Installed ? 'helper' : 'none',
+    CanInstall: Current.CanInstall && !busy,
+    CanRemove: Current.CanRemove && !busy,
+    Detail: Current.Detail,
+    ManualCommand: Current.ManualCommand,
+    Busy: busy,
+  };
+}
+
+/**
+ * @param Step     does the change; answers what went wrong, or null
+ * @param Settled  asked once the system has been asked again: what is wrong
+ *                 with how things stand now, or null
+ */
+async function Change(
+  Step: () => Promise<string | null>,
+  Settled: (() => string | null) | null = null
+): Promise<ElevationStatus> {
+  if (busy) throw new Error('Something is already waiting for approval.');
+  busy = true;
+  NoteChanged();
+  let Failure: string | null;
+  try {
+    Failure = await Step();
+  } catch (Err) {
+    Failure = ErrorMessage(Err, 'It did not work');
+  } finally {
+    // Whatever happened, what the system says now is what counts.
+    probing = null;
+    await Probe();
+    busy = false;
+    NoteChanged();
+  }
+  if (!Failure && Settled) Failure = Settled();
+  if (Failure) throw new Error(Failure);
+  return StatusNow();
+}
+
+export const Manager = {
+  /** How things stand, for the config window. */
+  Status(): ElevationStatus {
+    return StatusNow();
+  },
+
+  /**
+   * The app has started: find out how things stand. Everybody who wants to
+   * know is told when the answer is in (the `ElevationChanged` broadcast).
+   */
+  Start(): void {
+    if (!probe && !probing) void Probe();
+  },
+
+  /** Ask the system again: something may have changed outside this app. */
+  async Refresh(): Promise<ElevationStatus> {
+    probing = null;
+    await Probe();
+    return StatusNow();
+  },
+
+  /** `native`, `helper`, or null when nothing here runs as administrator. */
+  Mode(): 'native' | 'helper' | null {
+    const Mode = StatusNow().Mode;
+    return Mode === 'none' ? null : Mode;
+  },
+
+  /** What to tell the server this machine can do on this connection. */
+  Availability(Encrypted: boolean): ElevationAvailability {
+    const Status = StatusNow();
+    if (Status.Mode === 'native') return { Available: true, Reason: null, Mode: 'native' };
+    if (!Encrypted) return { Available: false, Reason: 'unencrypted', Mode: null };
+    if (Status.Mode === 'helper') return { Available: true, Reason: null, Mode: 'helper' };
+    const Current = Known();
+    const Installable = !Current || Current.CanInstall || Current.ManualCommand !== null;
+    return {
+      Available: false,
+      Reason: Installable ? 'not-installed' : 'unsupported',
+      Mode: null,
+    };
+  },
+
+  /** Install the helper. Whoever is at the machine is asked to approve. */
+  Install(): Promise<ElevationStatus> {
+    return Change(
+      async () => {
+        const Result = await InstallHelper(Facts());
+        if (!Result.Ok) return Result.Error || 'The helper was not installed.';
+        return null;
+      },
+      // The installing went through, and the system still will not start the
+      // helper: said, instead of a section that quietly stays off.
+      () => {
+        if (Known()?.Installed) {
+          Logger.log('Administrator helper installed');
+          return null;
+        }
+        Logger.warn('The administrator helper was installed, but the system will not start it');
+        return 'It was installed, but this machine still does not let ShowTrak Client start the helper.';
+      }
+    );
+  },
+
+  /**
+   * Remove the helper. Done by the helper itself, which has the rights to: so
+   * taking them away asks nobody.
+   */
+  Remove(): Promise<ElevationStatus> {
+    return Change(async () => {
+      const Command = await RemovalCommand(Facts());
+      if (!Command) return 'There is nothing of ShowTrak Client to remove.';
+      const Code = await new Promise<number | null>((Resolve, Reject) => {
+        const Child = GetBroker().SpawnPipe({
+          File: Command.File,
+          Args: Command.Args,
+          Cwd: null,
+          Env: {},
+        });
+        Child.on('error', Reject);
+        Child.on('close', (ExitCode: number | null) => Resolve(ExitCode));
+      });
+      // It has just given up what let it start: let it go.
+      GetBroker().Close();
+      if (Code !== 0) return 'The helper could not be removed.';
+      Logger.log('Administrator helper removed');
+      return null;
+    });
+  },
+
+  /** Start a program as administrator, through the helper. */
+  SpawnPipe(Request: SpawnRequest): ElevatedProcess {
+    return GetBroker().SpawnPipe(Request);
+  },
+
+  /** Start a shell on a pseudo-terminal as administrator, through the helper. */
+  SpawnPty(Request: PtyRequest): ElevatedPty {
+    return GetBroker().SpawnPty(Request);
+  },
+
+  /** The app is quitting: the helper is let go. */
+  Shutdown(): void {
+    broker?.Close();
+  },
+
+  /** For tests: a machine of their own, and nothing remembered. */
+  ResetForTesting(Override: SystemFacts | null = null): void {
+    factsOverride = Override;
+    probe = null;
+    probing = null;
+    busy = false;
+    broker = null;
+  },
+};

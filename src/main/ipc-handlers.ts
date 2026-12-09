@@ -9,6 +9,7 @@
 import { Manager as ServerTrust } from '../Modules/ServerTrust';
 import { Manager as UpdateChannel } from '../Modules/UpdateChannel';
 import { Manager as Terminal } from '../Modules/Terminal';
+import { Manager as Elevation } from '../Modules/Elevation';
 import { app } from 'electron';
 
 import { CreateLogger } from '../Modules/Logger';
@@ -33,6 +34,10 @@ function registerIpcHandlers(): void {
   Handle('Loaded', async (args) => {
     assertNoArgs('Loaded', args);
     const Profile = await ProfileManager.GetProfile();
+    // The window is opening: ask the system again whether the administrator
+    // helper is installed, since that can change outside this app. Answered
+    // with what is known now; the window is told if the answer differs.
+    void Elevation.Refresh();
     return [
       null,
       {
@@ -43,6 +48,7 @@ function registerIpcHandlers(): void {
         AppUpdateStatus: getAppUpdateStatus(),
         UpdateChannel: UpdateChannel.Get(),
         TerminalAllowed: Terminal.IsAllowed(),
+        Elevation: Elevation.Status(),
       },
     ];
   });
@@ -159,6 +165,26 @@ function registerIpcHandlers(): void {
       return [null, Terminal.SetAllowed(Allowed)];
     },
     { errorLog: 'Failed to change the Live Terminal preference' }
+  );
+
+  // Whoever is at the machine is asked to approve (an administrator's
+  // password, or a Windows prompt); the answer is how things stand afterwards.
+  Handle(
+    'Elevation:Install',
+    async (args) => {
+      assertNoArgs('Elevation:Install', args);
+      return [null, await Elevation.Install()];
+    },
+    { errorLog: 'Could not install the administrator helper' }
+  );
+
+  Handle(
+    'Elevation:Remove',
+    async (args) => {
+      assertNoArgs('Elevation:Remove', args);
+      return [null, await Elevation.Remove()];
+    },
+    { errorLog: 'Could not remove the administrator helper' }
   );
 
   Handle('AppUpdate:Check', async (args) => {

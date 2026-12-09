@@ -151,6 +151,30 @@
         <div id="TERMINAL_HINT" class="text-muted mt-1"></div>
       </div>
 
+      <div id="ELEVATION_SECTION" class="bg-ghost rounded text-white px-3 py-2 small">
+        <div class="d-flex align-items-center justify-content-between gap-2">
+          <div class="fw-semibold">
+            Run as Administrator
+            <span id="ELEVATION_BADGE" class="badge bg-ghost ms-1">Checking</span>
+          </div>
+          <div class="d-flex gap-2">
+            <button id="BTN_ELEVATION_INSTALL" type="button" class="btn btn-sm btn-primary d-none">
+              Install Helper
+            </button>
+            <button id="BTN_ELEVATION_REMOVE" type="button" class="btn btn-sm btn-light d-none">
+              Remove Helper
+            </button>
+          </div>
+        </div>
+        <div id="ELEVATION_HINT" class="text-muted mt-1"></div>
+        <div id="ELEVATION_CONSEQUENCE" class="text-warning mt-1 d-none"></div>
+        <div id="ELEVATION_MANUAL" class="mt-1 d-none">
+          <div class="text-muted">Or run this as administrator on this machine:</div>
+          <code id="ELEVATION_MANUAL_COMMAND" class="elevation-command"></code>
+        </div>
+        <div id="ELEVATION_ERROR" class="text-danger mt-1 d-none"></div>
+      </div>
+
       <div class="d-grid">
         <a id="BTN_CHECK_UPDATES" class="btn btn-secondary"> Check for Updates </a>
       </div>

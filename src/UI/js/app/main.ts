@@ -14,6 +14,7 @@
 import type {
   AppUpdateStatus,
   ClientProfile,
+  ElevationStatus,
   ProcessMonitorStatus,
   ServerLinkStatus,
   ServerRecoveryStatus,
@@ -21,11 +22,13 @@ import type {
 } from '@showtrak/protocol/client';
 import {
   ADOPTION_BADGE_CLASSES,
+  ELEVATION_BADGE_CLASSES,
   SERVER_LINK_BADGE_CLASSES,
   GetServerLinkBadgeModel,
   DEFAULT_SERVER_PORT,
   GetAdoptionBadgeModel,
   GetAppUpdateStatusText,
+  GetElevationModel,
   GetManualServerModel,
   GetProcessMonitorWarningModel,
   GetProfileServerModel,
@@ -77,6 +80,50 @@ function RenderTerminalAllowed(): void {
     );
   }
   setText(byId('TERMINAL_HINT'), TERMINAL_HINTS[TerminalAllowedState ? 'allowed' : 'off']);
+}
+
+// Whether things can be run as administrator here, and the last thing that
+// went wrong installing or removing the helper that allows it.
+let ElevationState: ElevationStatus | null = null;
+let ElevationError: string | null = null;
+
+function RenderElevation(): void {
+  const Model = GetElevationModel(ElevationState);
+  const Badge = byId('ELEVATION_BADGE');
+  removeClass(Badge, ELEVATION_BADGE_CLASSES);
+  addClass(Badge, Model.badge.className);
+  setText(Badge, Model.badge.label);
+  setText(byId('ELEVATION_HINT'), Model.hint);
+  const Consequence = byId('ELEVATION_CONSEQUENCE');
+  toggleClass(Consequence, 'd-none', Model.consequence === null);
+  setText(Consequence, Model.consequence ?? '');
+  const Install = byId<HTMLButtonElement>('BTN_ELEVATION_INSTALL');
+  const Remove = byId<HTMLButtonElement>('BTN_ELEVATION_REMOVE');
+  toggleClass(Install, 'd-none', !Model.showInstall);
+  toggleClass(Remove, 'd-none', !Model.showRemove);
+  if (Install) Install.disabled = Model.busy;
+  if (Remove) Remove.disabled = Model.busy;
+  toggleClass(byId('ELEVATION_MANUAL'), 'd-none', Model.manualCommand === null);
+  setText(byId('ELEVATION_MANUAL_COMMAND'), Model.manualCommand ?? '');
+  const ErrorBox = byId('ELEVATION_ERROR');
+  toggleClass(ErrorBox, 'd-none', ElevationError === null);
+  setText(ErrorBox, ElevationError ?? '');
+}
+
+/** Install or remove the helper, and show how things stand afterwards. */
+async function ChangeElevation(
+  Step: () => ReturnType<typeof window.API.InstallAdministratorHelper>
+): Promise<void> {
+  ElevationError = null;
+  RenderElevation();
+  try {
+    const [Err, Status] = (await Step()) || [];
+    if (Err) ElevationError = String(Err);
+    else if (Status) ElevationState = Status;
+  } catch (error) {
+    ElevationError = String(error && (error as Error).message ? (error as Error).message : error);
+  }
+  RenderElevation();
 }
 let Version = '0.0.0';
 let ProcessMonitorStatusState: ProcessMonitorStatus = {
@@ -207,6 +254,10 @@ async function Main(): Promise<void> {
     ServerLinkStatusState = status || { Connected: false, Encrypted: false };
     ApplyProfile(Profile);
   });
+  window.API.OnElevationStatus((status) => {
+    if (status && typeof status === 'object') ElevationState = status;
+    RenderElevation();
+  });
   // Pushed by the main process on every ProfileUpdated broadcast - adoption,
   // unadoption, a recovered endpoint, a manual server change. Registered here with
   // the other subscriptions rather than at module top level, so all renderer wiring
@@ -237,6 +288,7 @@ async function Main(): Promise<void> {
     ApplyAppUpdateStatus(LoadedSnapshot.AppUpdateStatus || null);
     UpdateChannelState = LoadedSnapshot.UpdateChannel === 'beta' ? 'beta' : 'stable';
     TerminalAllowedState = LoadedSnapshot.TerminalAllowed !== false;
+    ElevationState = LoadedSnapshot.Elevation || null;
   }
   Version = await window.API.GetVersion();
   setText(byId('APPLICATION_NAVBAR_TITLE'), `ShowTrak Client v${Version}`);
@@ -267,6 +319,13 @@ async function Main(): Promise<void> {
       RenderTerminalAllowed();
     });
   }
+  RenderElevation();
+  onOnly(byId('BTN_ELEVATION_INSTALL'), 'click', async () => {
+    await ChangeElevation(() => window.API.InstallAdministratorHelper());
+  });
+  onOnly(byId('BTN_ELEVATION_REMOVE'), 'click', async () => {
+    await ChangeElevation(() => window.API.RemoveAdministratorHelper());
+  });
   // Bind updater UI
   onOnly(byId('BTN_CHECK_UPDATES'), 'click', async () => {
     try {

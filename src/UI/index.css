@@ -191,3 +191,17 @@ body {
 .update-channel-toggle .btn[data-terminal-allowed='false'][aria-checked='true'] {
   background: rgba(220, 53, 69, 0.45);
 }
+
+/* The command that installs the administrator helper by hand: something to
+   select and copy, and long enough that it has to wrap. */
+.elevation-command {
+  display: block;
+  padding: 0.25rem 0.4rem;
+  border-radius: 0.25rem;
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}

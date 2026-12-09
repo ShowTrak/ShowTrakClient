@@ -25,11 +25,12 @@ import { ReplaceFileSync } from '@showtrak/protocol/runtime';
 import { Manager as AppDataManager } from '../AppData';
 import { Manager as BroadcastManager } from '../Broadcast';
 import { Config } from '../Config';
+import { Manager as Elevation } from '../Elevation';
 import { CreateLogger } from '../Logger';
 import { ErrorMessage, type Unverified } from '../Utils';
 import { GetMachineFacts } from './machine';
 import { LoadPty } from './pty-loader';
-import { CreateSession, NormalizeSize, type Session } from './session';
+import { CreateSession, NormalizeSize, type PtyLike, type Session } from './session';
 import {
   DescribeShell,
   ListShells,
@@ -60,6 +61,10 @@ interface ActiveSession {
 }
 
 let active: ActiveSession | null = null;
+// A session the administrator helper is still starting: the helper is an app
+// of its own, and takes a moment to come up. Dropped (and what it started,
+// ended) if the session is closed or replaced before it has.
+let opening: { ID: string } | null = null;
 
 function PreferencePath(): string {
   return path.join(AppDataManager.GetProfileDirectory(), 'Terminal.json');
@@ -131,6 +136,7 @@ function Shells(): ShellSpec[] {
     Wsl: Facts.Wsl,
     Elevated: process.platform === 'win32' ? Facts.Elevated : IsRoot(),
     SudoInline: Facts.SudoInline,
+    Helper: Elevation.Mode() === 'helper',
   });
 }
 
@@ -149,6 +155,48 @@ function HomeDirectory(): string {
 
 function NoteSessions(): void {
   BroadcastManager.emit('TerminalSessionsChanged', active ? 1 : 0);
+}
+
+// A shell is running, here or in the administrator helper: it becomes the
+// session, and the server is told what it got.
+function Begin(
+  SessionID: string,
+  Shell: ShellSpec,
+  Process: PtyLike,
+  Sink: TerminalSink
+): TerminalOpenResult {
+  const Entry: ActiveSession = {
+    ID: SessionID,
+    Shell,
+    StartedAt: Date.now(),
+    Session: CreateSession(
+      Process,
+      {
+        Output: (Data) => Sink.Output(SessionID, Data),
+        Exit: (Info) => {
+          if (active === Entry) {
+            active = null;
+            NoteSessions();
+          }
+          const Seconds = Math.round((Date.now() - Entry.StartedAt) / 1000);
+          Logger.log(
+            `Live Terminal session ended after ${Seconds}s` +
+              (Info.Reason ? ` (${Info.Reason})` : '')
+          );
+          Sink.Exit(SessionID, Info);
+        },
+      },
+      { Signals: process.platform !== 'win32' }
+    ),
+  };
+  active = Entry;
+  NoteSessions();
+  Logger.log(
+    `Live Terminal session opened by the server (${Shell.Label})` +
+      (Shell.Elevated ? ', with administrator rights' : '') +
+      (Shell.Helper ? ', through the administrator helper' : '')
+  );
+  return { Ok: true, Shell: DescribeShell(Shell) };
 }
 
 export const Manager = {
@@ -203,8 +251,15 @@ export const Manager = {
    * Start a shell. `Encrypted` is the connection the request arrived on: asked
    * again here, so a request is refused on its own merits whatever the server
    * was told earlier.
+   *
+   * Answers at once, except for a shell the administrator helper starts: that
+   * answer is a promise, kept once the helper has the shell running.
    */
-  Open(Request: TerminalOpenRequest, Encrypted: boolean, Sink: TerminalSink): TerminalOpenResult {
+  Open(
+    Request: TerminalOpenRequest,
+    Encrypted: boolean,
+    Sink: TerminalSink
+  ): TerminalOpenResult | Promise<TerminalOpenResult> {
     const SessionID = Request && typeof Request === 'object' ? Request.SessionID : null;
     if (typeof SessionID !== 'string' || !SESSION_ID.test(SessionID)) {
       return { Ok: false, Error: 'The request did not name a session' };
@@ -223,55 +278,66 @@ export const Manager = {
     const Shell = PickShell(Shells(), Request.Shell);
     if (!Pty || !Shell) return { Ok: false, Error: 'That shell is not available on this client' };
 
-    if (active) Manager.CloseAll('replaced');
+    // One at a time: whatever is open, or still being started, makes way.
+    Manager.CloseAll('replaced');
 
     const Size = NormalizeSize(Request.Cols, Request.Rows);
+    const Environment = ShellEnvironmentFor(process.platform, process.env, {
+      ...Account(),
+      Version: Config.Application.Version,
+    });
+    const Failed = (Err: unknown): TerminalOpenResult => {
+      const Message = ErrorMessage(Err, 'The shell did not start');
+      Logger.warn(`Live Terminal could not start ${Shell.Label}: ${Message}`);
+      return { Ok: false, Error: `Could not start ${Shell.Label}: ${Message}` };
+    };
+
+    if (Shell.Helper) {
+      // Started by the administrator helper, in the home of the account it
+      // runs as. The helper may have to be started first, so the answer comes
+      // once the shell is known to be running.
+      const Mine = { ID: SessionID };
+      opening = Mine;
+      const Process = Elevation.SpawnPty({
+        File: Shell.Helper === 'login' ? null : Shell.File,
+        Args: Shell.Helper === 'login' ? [] : Shell.Args,
+        Cwd: null,
+        Env: Environment,
+        Cols: Size.Cols,
+        Rows: Size.Rows,
+      });
+      return Process.Started.then(
+        (): TerminalOpenResult => {
+          if (opening !== Mine) {
+            // Closed, or replaced, while it was starting.
+            try {
+              Process.kill();
+            } catch {
+              // Already gone.
+            }
+            return { Ok: false, Error: 'The session was closed before it started' };
+          }
+          opening = null;
+          return Begin(SessionID, Shell, Process, Sink);
+        },
+        (Err: unknown): TerminalOpenResult => {
+          if (opening === Mine) opening = null;
+          return Failed(Err);
+        }
+      );
+    }
+
     try {
       const Process = Pty.spawn(Shell.File, Shell.Args, {
         name: 'xterm-256color',
         cols: Size.Cols,
         rows: Size.Rows,
         cwd: HomeDirectory(),
-        env: ShellEnvironmentFor(process.platform, process.env, {
-          ...Account(),
-          Version: Config.Application.Version,
-        }),
+        env: Environment,
       });
-      const Entry: ActiveSession = {
-        ID: SessionID,
-        Shell,
-        StartedAt: Date.now(),
-        Session: CreateSession(
-          Process,
-          {
-            Output: (Data) => Sink.Output(SessionID, Data),
-            Exit: (Info) => {
-              if (active === Entry) {
-                active = null;
-                NoteSessions();
-              }
-              const Seconds = Math.round((Date.now() - Entry.StartedAt) / 1000);
-              Logger.log(
-                `Live Terminal session ended after ${Seconds}s` +
-                  (Info.Reason ? ` (${Info.Reason})` : '')
-              );
-              Sink.Exit(SessionID, Info);
-            },
-          },
-          { Signals: process.platform !== 'win32' }
-        ),
-      };
-      active = Entry;
-      NoteSessions();
-      Logger.log(
-        `Live Terminal session opened by the server (${Shell.Label})` +
-          (Shell.Elevated ? ', with administrator rights' : '')
-      );
-      return { Ok: true, Shell: DescribeShell(Shell) };
+      return Begin(SessionID, Shell, Process, Sink);
     } catch (Err) {
-      const Message = ErrorMessage(Err, 'The shell did not start');
-      Logger.warn(`Live Terminal could not start ${Shell.Label}: ${Message}`);
-      return { Ok: false, Error: `Could not start ${Shell.Label}: ${Message}` };
+      return Failed(Err);
     }
   },
 
@@ -293,12 +359,14 @@ export const Manager = {
   },
 
   Close(SessionID: unknown, Reason = 'closed'): void {
+    if (opening && opening.ID === SessionID) opening = null;
     if (!active || active.ID !== SessionID) return;
     active.Session.Close(Reason);
   },
 
   /** End whatever is open: the connection dropped, or the feature was switched off. */
   CloseAll(Reason: string): void {
+    opening = null;
     if (!active) return;
     const Entry = active;
     // Forgotten at once, so a new session can start while this one winds down.

@@ -9,6 +9,7 @@ const {
   DescribeShell,
   ELEVATED_SHELL_ID,
   ListShells,
+  LoginArgsFor,
   ParseRegisteredShells,
   PickShell,
   ShellEnvironmentFor,
@@ -348,6 +349,99 @@ test('a Windows app running as administrator says so of every shell', () => {
       ['cmd', true],
     ]
   );
+});
+
+// --- With the administrator helper installed (Modules/Elevation) ----------------
+
+test('with the helper installed, the root shell comes from it and sudo is not offered', () => {
+  const Shells = ListShells(
+    machine({
+      LoginShell: '/bin/bash',
+      Helper: true,
+      ...having('/bin/bash', '/bin/sh', '/usr/bin/sudo'),
+    })
+  );
+  assert.deepEqual(ids(Shells), ['bash', 'sh', 'administrator']);
+  assert.deepEqual(Shells.at(-1), {
+    ID: 'administrator',
+    Label: 'Administrator',
+    // No program of its own: root's own login shell, whatever that is, which
+    // only the helper (running as root) can know.
+    File: '',
+    Args: [],
+    Elevated: true,
+    Helper: 'login',
+  });
+  assert.ok(Shells.slice(0, -1).every((Shell) => !('Helper' in Shell)));
+  // The helper needs no sudo on the path of whoever is logged in to list it.
+  const Bare = ListShells(machine({ LoginShell: '/bin/sh', Helper: true, ...having('/bin/sh') }));
+  assert.deepEqual(ids(Bare), ['sh', 'administrator']);
+  // It is still never what a request that names no shell gets.
+  assert.equal(PickShell(Shells, undefined).ID, 'bash');
+  assert.equal(PickShell(Shells, 'administrator').Helper, 'login');
+  // And an app that already runs as root has no use for it.
+  const Root = ListShells(
+    machine({ LoginShell: '/bin/bash', Helper: true, Elevated: true, ...having('/bin/bash') })
+  );
+  assert.deepEqual(ids(Root), ['bash']);
+});
+
+test('with the helper installed, Windows offers PowerShell and the Command Prompt as administrator', () => {
+  const Env = { SystemRoot: 'C:\\Windows' };
+  const Sudo = 'C:\\Windows\\System32\\sudo.exe';
+  const PowerShell = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+  const Cmd = 'C:\\Windows\\System32\\cmd.exe';
+  const windows = (overrides) =>
+    ListShells(machine({ Platform: 'win32', Env, ...having(Sudo, PowerShell), ...overrides }));
+
+  const Shells = windows({ Helper: true });
+  assert.deepEqual(ids(Shells), ['powershell', 'cmd', 'administrator', 'administrator-cmd']);
+  assert.deepEqual(Shells.slice(-2), [
+    {
+      ID: 'administrator',
+      Label: 'PowerShell (administrator)',
+      File: PowerShell,
+      Args: ['-NoLogo'],
+      Elevated: true,
+      Helper: 'program',
+    },
+    {
+      ID: 'administrator-cmd',
+      Label: 'Command Prompt (administrator)',
+      File: Cmd,
+      Args: [],
+      Elevated: true,
+      Helper: 'program',
+    },
+  ]);
+  // In place of Windows' own sudo, which may still ask at the machine's screen.
+  const Both = windows({ Helper: true, SudoInline: true });
+  assert.deepEqual(ids(Both), ['powershell', 'cmd', 'administrator', 'administrator-cmd']);
+  assert.ok(Both.every((Shell) => Shell.File !== Sudo));
+  // An app already running as administrator: every shell is one already.
+  assert.deepEqual(ids(windows({ Helper: true, Elevated: true })), ['powershell', 'cmd']);
+  // The arguments are the shell's own list, not one shared with it.
+  assert.notEqual(Shells[2].Args, Shells[0].Args);
+});
+
+test('how a shell is started by the helper stays on this machine', () => {
+  const Shells = ListShells(
+    machine({ LoginShell: '/bin/bash', Helper: true, ...having('/bin/bash') })
+  );
+  assert.deepEqual(Shells.map(DescribeShell), [
+    { ID: 'bash', Label: 'bash' },
+    { ID: 'administrator', Label: 'Administrator', Elevated: true },
+  ]);
+});
+
+test('a shell is started as a login shell the way that shell wants it', () => {
+  assert.deepEqual(LoginArgsFor('/bin/zsh'), ['-l']);
+  assert.deepEqual(LoginArgsFor('/usr/local/bin/bash'), ['-l']);
+  // One not known here is started as it is.
+  assert.deepEqual(LoginArgsFor('/opt/odd/shell'), []);
+  // A list of its own each time: nothing a caller does to it lasts.
+  LoginArgsFor('/bin/zsh').push('-x');
+  assert.deepEqual(LoginArgsFor('/bin/zsh'), ['-l']);
 });
 
 test('the server is told what a shell is called and whether it is an administrator one, no more', () => {
