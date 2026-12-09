@@ -31,10 +31,13 @@ jobs:
           cache: npm
 
       # `usb` builds a native addon via node-gyp; libudev is its Linux header dep.
+      # node-pty (the Live Terminal) has no prebuilt Linux binary: `npm ci`
+      # compiles it (scripts/prepare-node-pty.js), which needs Python, make and
+      # a C++ compiler. The images have them; they are named so that stays true.
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libudev-dev
+          sudo apt-get install -y libudev-dev build-essential python3
 
       - name: Install dependencies
         run: npm ci
@@ -83,10 +86,11 @@ jobs:
           node-version: 24
           cache: npm
 
+      # build-essential and python3: node-pty is compiled by `npm ci` (see above).
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libudev-dev
+          sudo apt-get install -y libudev-dev build-essential python3
 
       - name: Install dependencies
         run: npm ci

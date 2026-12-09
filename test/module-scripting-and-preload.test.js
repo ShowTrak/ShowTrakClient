@@ -437,7 +437,9 @@ test('preload exposes safe API wrappers and subscriptions', async () => {
   await exposedAPI.ResetClientFactoryDefaults();
   await exposedAPI.CheckForAppUpdates();
   await exposedAPI.InstallAppUpdate();
-  assert.equal(invoked.length, 7);
+  await exposedAPI.SetTerminalAllowed(false);
+  assert.equal(invoked.length, 8);
+  assert.deepEqual(invoked.at(-1), ['Terminal:SetAllowed', [false]]);
 
   let profilePayload = null;
   const unsubscribeProfile = exposedAPI.SetProfile((profile) => {

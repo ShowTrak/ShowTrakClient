@@ -49,6 +49,11 @@ export interface ClientBroadcastEvents {
   /** Run-on-launch handoff: main shows the countdown and executes. */
   RunLaunchAction: (config: LaunchConfigPayload) => void;
 
+  /** The Live Terminal preference changed in the config window. */
+  TerminalPreferenceChanged: (allowed: boolean) => void;
+  /** A Live Terminal session opened or ended; the tray shows when one is open. */
+  TerminalSessionsChanged: (count: number) => void;
+
   /** Running-applications monitor health. */
   ProcessMonitorStatus: (status: ProcessMonitorStatus) => void;
 

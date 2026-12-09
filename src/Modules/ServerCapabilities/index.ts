@@ -1,3 +1,4 @@
+import type { ServerCapabilities } from '@showtrak/protocol';
 import type { ShowTrakSocket } from '../../types/socket';
 import { CreateLogger } from '../Logger';
 
@@ -28,17 +29,29 @@ export const Manager = {
   /**
    * Ask the connected server what it supports.
    *
+   * `OnAnswer` is called with the reply if one comes, and never for an older
+   * server.
+   *
    * Resolves as soon as the probe has been sent, not when it is answered: the
    * reply may never come, and nothing should wait on it. Callers carry on with
    * full-list reporting and pick up deltas from whenever the answer lands.
    */
-  Probe(Socket: ShowTrakSocket): void {
+  Probe(Socket: ShowTrakSocket, OnAnswer?: (Capabilities: ServerCapabilities) => void): void {
     supportsDeltas = false;
     supportsExecutionOutput = false;
     try {
       Socket.emit('GetServerCapabilities', (Capabilities) => {
         supportsDeltas = !!(Capabilities && Capabilities.Deltas);
         supportsExecutionOutput = !!(Capabilities && Capabilities.ExecutionOutput);
+        // Whoever asked gets the whole answer (the encryption offer rides in
+        // it). Guarded: nothing a listener does may undo the flags above.
+        if (OnAnswer && Capabilities && typeof Capabilities === 'object') {
+          try {
+            OnAnswer(Capabilities);
+          } catch (error) {
+            Logger.warn('Capability listener failed', error);
+          }
+        }
         Logger.log(
           supportsDeltas
             ? 'Server supports incremental telemetry; enabling deltas'

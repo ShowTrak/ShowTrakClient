@@ -177,11 +177,13 @@ jobs:
       # rpm for the rpm maker, zip for the zip maker (it runs the zip command),
       # binutils for readelf in the package check. The x64 image already has
       # the last two; the ARM64 image carries fewer tools, so they are named.
+      # build-essential and python3 compile node-pty (the Live Terminal) during
+      # `npm ci`: it has no prebuilt Linux binary, and packaging stops without it.
       - name: Install Linux packaging tools
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y rpm libudev-dev zip binutils
+          sudo apt-get install -y rpm libudev-dev zip binutils build-essential python3
 
       - name: Install dependencies
         run: npm ci

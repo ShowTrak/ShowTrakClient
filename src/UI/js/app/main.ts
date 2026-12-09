@@ -15,11 +15,14 @@ import type {
   AppUpdateStatus,
   ClientProfile,
   ProcessMonitorStatus,
+  ServerLinkStatus,
   ServerRecoveryStatus,
   UpdateChannel,
 } from '@showtrak/protocol/client';
 import {
   ADOPTION_BADGE_CLASSES,
+  SERVER_LINK_BADGE_CLASSES,
+  GetServerLinkBadgeModel,
   DEFAULT_SERVER_PORT,
   GetAdoptionBadgeModel,
   GetAppUpdateStatusText,
@@ -57,6 +60,24 @@ function RenderUpdateChannel(): void {
   }
   setText(byId('UPDATE_CHANNEL_HINT'), UPDATE_CHANNEL_HINTS[UpdateChannelState]);
 }
+
+let TerminalAllowedState = true;
+
+const TERMINAL_HINTS = {
+  allowed:
+    'ShowTrak Server can open a terminal on this machine, over an encrypted connection only.',
+  off: 'ShowTrak Server cannot open a terminal on this machine.',
+} as const;
+
+function RenderTerminalAllowed(): void {
+  for (const Button of document.querySelectorAll<HTMLElement>('[data-terminal-allowed]')) {
+    Button.setAttribute(
+      'aria-checked',
+      String((Button.getAttribute('data-terminal-allowed') === 'true') === TerminalAllowedState)
+    );
+  }
+  setText(byId('TERMINAL_HINT'), TERMINAL_HINTS[TerminalAllowedState ? 'allowed' : 'off']);
+}
 let Version = '0.0.0';
 let ProcessMonitorStatusState: ProcessMonitorStatus = {
   State: 'unknown',
@@ -64,6 +85,7 @@ let ProcessMonitorStatusState: ProcessMonitorStatus = {
   Platform: '',
 };
 let ServerRecoveryStatusState: ServerRecoveryStatus = { State: 'idle', Message: '' };
+let ServerLinkStatusState: ServerLinkStatus = { Connected: false, Encrypted: false };
 
 // Paint the profile panel.
 //
@@ -88,6 +110,12 @@ function ApplyProfile(NewProfile: ClientProfile | null | undefined): void {
   toggleClass(ServerPort, 'd-none', !ServerModel.hasServer);
   setText(ServerPort, ServerModel.port);
   toggleClass(byId('PROFILE_SERVER_NONE'), 'd-none', ServerModel.hasServer);
+  const LinkModel = GetServerLinkBadgeModel(Profile, ServerLinkStatusState);
+  const LinkBadge = byId('PROFILE_SERVER_LINK');
+  toggleClass(LinkBadge, 'd-none', !LinkModel.visible);
+  removeClass(LinkBadge, SERVER_LINK_BADGE_CLASSES);
+  addClass(LinkBadge, LinkModel.className);
+  setText(LinkBadge, LinkModel.label);
   setText(byId('PROFILE_UUID'), ServerModel.uuid);
 
   RenderManualServer();
@@ -175,6 +203,10 @@ async function Main(): Promise<void> {
     RenderServerRecoveryStatus();
     ApplyProfile(Profile);
   });
+  window.API.OnServerLinkStatus((status) => {
+    ServerLinkStatusState = status || { Connected: false, Encrypted: false };
+    ApplyProfile(Profile);
+  });
   // Pushed by the main process on every ProfileUpdated broadcast - adoption,
   // unadoption, a recovered endpoint, a manual server change. Registered here with
   // the other subscriptions rather than at module top level, so all renderer wiring
@@ -186,6 +218,10 @@ async function Main(): Promise<void> {
 
   const [LoadedErr, LoadedSnapshot] = (await window.API.Loaded()) || [];
   if (!LoadedErr && LoadedSnapshot && typeof LoadedSnapshot === 'object') {
+    ServerLinkStatusState = LoadedSnapshot.ServerLinkStatus || {
+      Connected: false,
+      Encrypted: false,
+    };
     if (LoadedSnapshot.Profile) {
       ApplyProfile(LoadedSnapshot.Profile);
     }
@@ -200,6 +236,7 @@ async function Main(): Promise<void> {
     };
     ApplyAppUpdateStatus(LoadedSnapshot.AppUpdateStatus || null);
     UpdateChannelState = LoadedSnapshot.UpdateChannel === 'beta' ? 'beta' : 'stable';
+    TerminalAllowedState = LoadedSnapshot.TerminalAllowed !== false;
   }
   Version = await window.API.GetVersion();
   setText(byId('APPLICATION_NAVBAR_TITLE'), `ShowTrak Client v${Version}`);
@@ -216,6 +253,18 @@ async function Main(): Promise<void> {
         if (!Err && Saved) UpdateChannelState = Saved;
       } catch {}
       RenderUpdateChannel();
+    });
+  }
+  RenderTerminalAllowed();
+  for (const Button of document.querySelectorAll<HTMLElement>('[data-terminal-allowed]')) {
+    onOnly(Button, 'click', async () => {
+      const Next = Button.getAttribute('data-terminal-allowed') === 'true';
+      if (Next === TerminalAllowedState) return;
+      try {
+        const [Err, Saved] = (await window.API.SetTerminalAllowed(Next)) || [];
+        if (!Err && typeof Saved === 'boolean') TerminalAllowedState = Saved;
+      } catch {}
+      RenderTerminalAllowed();
     });
   }
   // Bind updater UI

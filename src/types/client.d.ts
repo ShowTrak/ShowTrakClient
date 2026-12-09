@@ -47,6 +47,8 @@ export interface MainClientConnectionStatus {
   State: 'connected' | 'disconnected' | 'connect_error';
   IP: string | null;
   Port: number | null;
+  /** With 'connected': whether the connection is encrypted (TLS). */
+  Encrypted?: boolean;
   Error?: string;
   ConsecutiveErrors?: number;
 }

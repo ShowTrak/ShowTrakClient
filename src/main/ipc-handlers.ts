@@ -6,7 +6,9 @@
 //
 // Registered once, from main.ts, after app.whenReady().
 
+import { Manager as ServerTrust } from '../Modules/ServerTrust';
 import { Manager as UpdateChannel } from '../Modules/UpdateChannel';
+import { Manager as Terminal } from '../Modules/Terminal';
 import { app } from 'electron';
 
 import { CreateLogger } from '../Modules/Logger';
@@ -20,6 +22,7 @@ import { Manager as LaunchCountdownOverlay } from '../Modules/LaunchCountdownOve
 import { Handle, assertNoArgs } from './rpc';
 import { dismissMainWindow, getMainWindow, hasMainWindow } from './app-window';
 import { getRecoveryStatus } from './recovery-status';
+import { getServerLinkStatus } from './server-link-status';
 import { getAppUpdateStatus, checkForUpdatesFromRenderer, installUpdate } from './app-updater';
 import { restartService } from './service-lifecycle';
 
@@ -36,8 +39,10 @@ function registerIpcHandlers(): void {
         Profile,
         ProcessMonitorStatus: ProcessMonitor.GetStatus(),
         ServerRecoveryStatus: getRecoveryStatus(),
+        ServerLinkStatus: getServerLinkStatus(),
         AppUpdateStatus: getAppUpdateStatus(),
         UpdateChannel: UpdateChannel.Get(),
+        TerminalAllowed: Terminal.IsAllowed(),
       },
     ];
   });
@@ -86,6 +91,11 @@ function registerIpcHandlers(): void {
       assertNoArgs('Profile:FactoryReset', args);
       await ProfileManager.ResetProfileToFactoryDefaults();
       UpdateChannel.Reset();
+      // Back to the default (allowed), and nothing left running from before.
+      Terminal.CloseAll('disabled');
+      Terminal.ResetPreference();
+      // The pinned server and this client's key go with the profile.
+      ServerTrust.Clear();
       await ScriptManager.DeleteScripts();
       // Take the show's variables with it, including anything exported to the
       // Windows user environment - a factory-reset machine must not keep the
@@ -137,6 +147,18 @@ function registerIpcHandlers(): void {
       return [null, UpdateChannel.Set(Channel)];
     },
     { errorLog: 'Failed to set the update channel' }
+  );
+
+  Handle(
+    'Terminal:SetAllowed',
+    (args) => {
+      const [Allowed] = args;
+      if (typeof Allowed !== 'boolean') {
+        throw new Error('Live Terminal must be either allowed or not.');
+      }
+      return [null, Terminal.SetAllowed(Allowed)];
+    },
+    { errorLog: 'Failed to change the Live Terminal preference' }
   );
 
   Handle('AppUpdate:Check', async (args) => {

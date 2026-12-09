@@ -31,6 +31,7 @@
           <span id="PROFILE_SERVER_IP" class="badge bg-ghost d-none"></span>
           <span id="PROFILE_SERVER_PORT" class="badge bg-ghost d-none"></span>
           <span id="PROFILE_SERVER_NONE" class="badge bg-ghost">No Server Set</span>
+          <span id="PROFILE_SERVER_LINK" class="badge bg-ghost d-none"></span>
         </div>
         <div class="text-center text-white">
           <span id="PROFILE_UUID" class="badge bg-ghost"></span>
@@ -133,6 +134,21 @@
           </div>
         </div>
         <div id="UPDATE_CHANNEL_HINT" class="text-muted mt-1"></div>
+      </div>
+
+      <div id="TERMINAL_SECTION" class="bg-ghost rounded text-white px-3 py-2 small">
+        <div class="d-flex align-items-center justify-content-between gap-2">
+          <div class="fw-semibold">Live Terminal</div>
+          <div class="update-channel-toggle" role="radiogroup" aria-label="Live Terminal">
+            <button type="button" class="btn btn-sm" data-terminal-allowed="true" role="radio">
+              Allowed
+            </button>
+            <button type="button" class="btn btn-sm" data-terminal-allowed="false" role="radio">
+              Off
+            </button>
+          </div>
+        </div>
+        <div id="TERMINAL_HINT" class="text-muted mt-1"></div>
       </div>
 
       <div class="d-grid">

@@ -140,7 +140,11 @@ test('Forge loads forge.config.ts and resolves its makers', async () => {
     },
   ]);
   assert.deepEqual(Config.publishers, []);
-  assert.deepEqual(JSON.parse(JSON.stringify(Config.rebuildConfig)), {});
+  // node-pty ships as installed (a prebuilt N-API binary, or the one npm ci
+  // built on Linux); nothing else is a native module that needs rebuilding.
+  assert.deepEqual(JSON.parse(JSON.stringify(Config.rebuildConfig)), {
+    ignoreModules: ['node-pty'],
+  });
 });
 
 test('the plugins load, and the fuses are the ones this app ships with', async () => {
@@ -170,7 +174,9 @@ test('the packager options survive the load, including the plugin rewrite of asa
 
   // `asar: true` in the file; auto-unpack-natives' resolveForgeConfig hook turns
   // it into an unpack glob for native modules. Seeing it proves the plugin ran.
-  assert.match(Packager.asar.unpack, /\*\.node$/);
+  assert.match(Packager.asar.unpack, /\*\.node\}$/);
+  // ...and node-pty is unpacked whole: it starts programs from its own folder.
+  assert.match(Packager.asar.unpack, /\*\*\/node_modules\/node-pty\/\*\*/);
   assert.equal(Packager.derefSymlinks, true);
   assert.equal(Packager.executableName, 'showtrak-client');
   assert.equal(Packager.icon, './src/images/icon');
@@ -337,12 +343,45 @@ function stageProtocol(Build, { packageJson = true, runtime = true } = {}) {
   return Pkg;
 }
 
+// node-pty as it sits in a staged app: binaries for the platform being
+// packaged and one other, plus sources that must not ship.
+function stageNodePty(Build, Platform, Arch) {
+  const Pty = path.join(Build, 'node_modules', 'node-pty');
+  touch(path.join(Pty, 'package.json'), '{"name":"node-pty"}');
+  touch(path.join(Pty, 'lib', 'index.js'), 'module.exports = {};');
+  touch(path.join(Pty, 'src', 'unix', 'pty.cc'), '');
+  const Binary = Platform === 'win32' ? 'conpty.node' : 'pty.node';
+  touch(path.join(Pty, 'prebuilds', `${Platform}-${Arch}`, Binary), '');
+  if (Platform !== 'win32')
+    touch(path.join(Pty, 'prebuilds', `${Platform}-${Arch}`, 'spawn-helper'), '');
+  touch(path.join(Pty, 'prebuilds', 'darwin-arm64', 'pty.node'), '');
+  touch(path.join(Pty, 'prebuilds', 'darwin-arm64', 'spawn-helper'), '');
+  return Pty;
+}
+
+test('packageAfterCopy aborts when node-pty has no binary for the platform', async () => {
+  const { hooks } = await forgeConfig();
+  const Build = tempDir('showtrak-forge-copy-nopty-');
+  stageProtocol(Build);
+  stageNodePty(Build, 'darwin', 'arm64');
+  await assert.rejects(
+    hooks.packageAfterCopy(null, Build, '45.0.0', 'linux', 'x64'),
+    /Packaging aborted: node-pty has no pty\.node for linux-x64/
+  );
+});
+
 test('packageAfterCopy accepts a staged app with the protocol package as real files', async () => {
   const { hooks } = await forgeConfig();
   const Build = tempDir('showtrak-forge-copy-ok-');
   stageProtocol(Build);
+  stageNodePty(Build, 'win32', 'x64');
 
   await hooks.packageAfterCopy(null, Build, '45.0.0', 'win32', 'x64');
+  // Trimmed to what the platform runs (test/stage-node-pty.test.js has the detail).
+  const Pty = path.join(Build, 'node_modules', 'node-pty');
+  assert.ok(fs.existsSync(path.join(Pty, 'prebuilds', 'win32-x64', 'conpty.node')));
+  assert.equal(fs.existsSync(path.join(Pty, 'prebuilds', 'darwin-arm64')), false);
+  assert.equal(fs.existsSync(path.join(Pty, 'src')), false);
 });
 
 test('packageAfterCopy aborts when the protocol package is missing', async () => {

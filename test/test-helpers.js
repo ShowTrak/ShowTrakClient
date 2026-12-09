@@ -198,10 +198,72 @@ function createSilentLogger(overrides = {}) {
   });
 }
 
+// A ServerTrust with nothing pinned, for tests of modules that consult it but
+// are not about encryption. Without it the real module loads and reads - and on
+// an Adopt, DELETES - ServerTrust.json in the developer's own profile folder.
+function createNoServerTrust(overrides = {}) {
+  return {
+    Manager: {
+      Get: () => null,
+      IsCertificate: () => false,
+      SameCertificate: () => false,
+      Fingerprint: () => '',
+      Prepare: () => null,
+      Save: (State) => State,
+      Pin: () => null,
+      SetRequired: () => {},
+      Suspend: () => {},
+      Clear: () => {},
+      TlsOptions: () => ({}),
+      Probe: async () => false,
+      Download: async () => {
+        throw new Error('no pinned server in this test');
+      },
+      ...overrides,
+    },
+  };
+}
+
+// A Terminal that offers nothing and records what it is asked, for tests of
+// modules that are wired to it but are not about the Live Terminal. Without it
+// the real module loads, and with it the real preference file.
+function createNoTerminal(overrides = {}) {
+  const Calls = [];
+  const Record =
+    (Name, Result) =>
+    (...Args) => {
+      Calls.push([Name, ...Args]);
+      return typeof Result === 'function' ? Result(...Args) : Result;
+    };
+  return {
+    Calls,
+    Manager: {
+      IsAllowed: () => true,
+      SetAllowed: Record('SetAllowed', true),
+      ResetPreference: Record('ResetPreference'),
+      Availability: Record('Availability', (Encrypted) => ({
+        Available: false,
+        Reason: Encrypted ? 'unsupported' : 'unencrypted',
+        Shells: [],
+      })),
+      Open: Record('Open', { Ok: false, Error: 'no terminal in this test' }),
+      Input: Record('Input'),
+      Resize: Record('Resize'),
+      Ack: Record('Ack'),
+      Close: Record('Close'),
+      CloseAll: Record('CloseAll'),
+      ActiveCount: () => 0,
+      ...overrides,
+    },
+  };
+}
+
 module.exports = {
   withMocks,
   loadWithMocks,
   trackLoadTimeListeners,
   normalizeRequest,
   createSilentLogger,
+  createNoServerTrust,
+  createNoTerminal,
 };

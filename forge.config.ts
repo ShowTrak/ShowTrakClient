@@ -64,7 +64,11 @@ const osxNotarize: OsxNotarizeOptions | undefined =
 
 const config: ForgeConfig = {
   packagerConfig: {
-    asar: true,
+    // node-pty (the Live Terminal) is unpacked whole, next to the archive: it
+    // starts programs of its own from its folder (a spawn helper on macOS and
+    // Linux; a console host and a worker thread on Windows), and those need
+    // real files. The auto-unpack plugin below adds every other `.node` file.
+    asar: { unpack: '**/node_modules/node-pty/**' },
     // Copy the *contents* of symlinks rather than the links themselves.
     //
     // node_modules/@showtrak/protocol is npm's link for the `file:./shared`
@@ -149,7 +153,11 @@ const config: ForgeConfig = {
     ...(osxSign ? { osxSign } : {}),
     ...(osxNotarize ? { osxNotarize } : {}),
   },
-  rebuildConfig: {},
+  // node-pty is not rebuilt against Electron: it is an N-API addon, so the
+  // prebuilt binary (macOS, Windows) or the one `npm ci` built (Linux, see
+  // scripts/prepare-node-pty.js) is the one to ship. Rebuilding would also need
+  // a compiler toolchain on every release runner.
+  rebuildConfig: { ignoreModules: ['node-pty'] },
   makers: [
     {
       name: '@electron-forge/maker-squirrel',
@@ -228,7 +236,7 @@ const config: ForgeConfig = {
     // to boot on a user's machine. The dependency resolves by bare specifier, so
     // a broken copy is invisible until runtime - assert the real files are in
     // the staged tree, on every platform, before it gets sealed into the asar.
-    packageAfterCopy: async (_forgeConfig, buildPath) => {
+    packageAfterCopy: async (_forgeConfig, buildPath, _electronVersion, platform, arch) => {
       const pkgDir = path.join(buildPath, 'node_modules', '@showtrak', 'protocol');
       // lstat, not stat: a surviving symlink is the failure we are guarding
       // against, and it would follow through to the real file on the build host.
@@ -248,6 +256,13 @@ const config: ForgeConfig = {
           );
         }
       }
+      // node-pty: keep what this platform runs, and prove its binary is there
+      // (scripts/stage-node-pty.js says why).
+      const { stageNodePty } = require('./scripts/stage-node-pty') as {
+        stageNodePty: (buildPath: string, platform: string, arch: string) => string;
+      };
+      const ptyBinaries = stageNodePty(buildPath, platform, arch);
+      console.log(`[forge] node-pty staged for ${platform}-${arch} (${ptyBinaries})`);
     },
   },
 };

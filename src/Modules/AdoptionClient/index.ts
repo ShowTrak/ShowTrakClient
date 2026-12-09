@@ -6,6 +6,7 @@ import { Config } from '../Config';
 import { Manager as OSManager } from '../OS';
 import { Manager as BroadcastManager } from '../Broadcast';
 import { Manager as ProfileManager } from '../ProfileManager';
+import { Manager as ServerTrust } from '../ServerTrust';
 import { HandleIdentifyRequests } from '../IdentifyOverlay/requests';
 import { ReadIdentityToken } from '../Utils';
 
@@ -93,8 +94,15 @@ export const Manager = {
       BroadcastManager.emit('HideIdentifyOverlay');
     });
 
-    Socket.on('Adopt', async () => {
+    Socket.on('Adopt', async (Info) => {
       Logger.log('Adopt command received');
+      // A server that encrypts sends its certificate with the adoption, so the
+      // first adopted connection is already over TLS. Anything left from a
+      // previous adoption goes first: this may be a different server.
+      ServerTrust.Clear();
+      if (Info && Info.Secure && ServerTrust.Pin(Info.Secure, { ServerIdentity })) {
+        Logger.log("Pinned the adopting server's certificate");
+      }
       await ProfileManager.Adopt(IP, Port, { ServerIdentity });
       BroadcastManager.emit('ReinitializeService');
     });

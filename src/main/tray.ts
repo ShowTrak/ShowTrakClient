@@ -18,6 +18,7 @@ import path from 'path';
 import { CreateLogger } from '../Modules/Logger';
 import { Manager as AppDataManager } from '../Modules/AppData';
 import { Manager as ScriptManager } from '../Modules/ScriptManager';
+import { Manager as Terminal } from '../Modules/Terminal';
 import { openConfigureWindow } from './app-window';
 
 const Logger = CreateLogger('Tray');
@@ -114,8 +115,25 @@ function buildTrayScriptMenuItems(): MenuItemConstructorOptions[] {
   });
 }
 
+// While the server has a terminal open on this machine, the menu says so and
+// lets whoever is sitting at it end the session.
+function buildTrayTerminalMenuItems(): MenuItemConstructorOptions[] {
+  if (Terminal.ActiveCount() === 0) return [];
+  return [
+    { label: 'Live Terminal session open', enabled: false },
+    {
+      label: 'End Terminal Session',
+      click: () => {
+        Terminal.CloseAll('ended-on-client');
+      },
+    },
+    { type: 'separator' },
+  ];
+}
+
 function buildTrayContextMenuTemplate(): MenuItemConstructorOptions[] {
   return [
+    ...buildTrayTerminalMenuItems(),
     {
       label: 'Configure',
       click: async () => {
@@ -183,7 +201,7 @@ function createTray(): boolean {
     return false;
   }
 
-  tray.setToolTip('ShowTrak Client Service');
+  tray.setToolTip(TRAY_TOOLTIP);
   if (process.platform === 'darwin') {
     // Keep a visible fallback label in the menu bar in case the icon remains
     // hidden by OS rendering rules.
@@ -192,6 +210,18 @@ function createTray(): boolean {
   refreshTrayContextMenu();
   tray.setIgnoreDoubleClickEvents(true);
   return true;
+}
+
+const TRAY_TOOLTIP = 'ShowTrak Client Service';
+
+// The tooltip says so while the server has a terminal open here.
+function setTrayTerminalActive(Active: boolean): void {
+  if (!tray) return;
+  try {
+    tray.setToolTip(Active ? `${TRAY_TOOLTIP} - Live Terminal session open` : TRAY_TOOLTIP);
+  } catch (Err) {
+    Logger.warn('Failed to update the tray tooltip', String(Err));
+  }
 }
 
 function hasTray(): boolean {
@@ -215,4 +245,5 @@ export {
   getTrayImage,
   hasTray,
   refreshTrayContextMenu,
+  setTrayTerminalActive,
 };

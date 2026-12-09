@@ -18,9 +18,10 @@ import { Manager as IdentifyOverlay } from '../Modules/IdentifyOverlay';
 import { Manager as ProfileManager } from '../Modules/ProfileManager';
 import { ReadIdentityToken } from '../Modules/Utils';
 import { PushToRenderer } from './renderer-bus';
-import { refreshTrayContextMenu } from './tray';
+import { refreshTrayContextMenu, setTrayTerminalActive } from './tray';
 import { RunLaunchActions } from './launch-actions';
 import { sendRecoveryStatus } from './recovery-status';
+import { noteServerLink } from './server-link-status';
 import {
   getPendingRecoveryCandidate,
   handlePrimaryFailure,
@@ -118,6 +119,7 @@ function registerBroadcastBridge(): void {
   });
 
   BroadcastManager.on('MainClientConnectionStatus', (Info) => {
+    noteServerLink(Info);
     if (!Info || Info.State !== 'connected') return;
     const Candidate = getPendingRecoveryCandidate();
     if (!isRecoveryInProgress() || !Candidate) {
@@ -144,6 +146,11 @@ function registerBroadcastBridge(): void {
 
   BroadcastManager.on('ScriptsUpdated', () => {
     refreshTrayContextMenu();
+  });
+
+  BroadcastManager.on('TerminalSessionsChanged', (Count) => {
+    refreshTrayContextMenu();
+    setTrayTerminalActive(Count > 0);
   });
 
   BroadcastManager.on('UpdateSoftware', async (Callback) => {

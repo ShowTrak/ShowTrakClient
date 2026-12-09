@@ -13,6 +13,7 @@ import type {
   AppUpdateStatus,
   ClientProfile,
   ProcessMonitorStatus,
+  ServerLinkStatus,
   ServerRecoveryStatus,
 } from '@showtrak/protocol/client';
 
@@ -68,6 +69,34 @@ export function GetAdoptionBadgeModel(
   return isConnected
     ? { label: 'Adopted, Connected', className: 'bg-success' }
     : { label: 'Adopted, Disconnected', className: 'bg-danger' };
+}
+
+/** Every className GetServerLinkBadgeModel can return (see ADOPTION_BADGE_CLASSES). */
+export const SERVER_LINK_BADGE_CLASSES = 'bg-success bg-ghost';
+
+export interface ServerLinkBadgeModel {
+  /** Hidden unless adopted and connected: there is no link to describe otherwise. */
+  visible: boolean;
+  label: string;
+  className: string;
+}
+
+/**
+ * The badge beside the server endpoint saying whether the connection to it is
+ * encrypted. Shown only for an adopted client with a live connection; a server
+ * that predates encryption simply reads "Not encrypted".
+ */
+export function GetServerLinkBadgeModel(
+  Profile: ClientProfile | null | undefined,
+  Link: ServerLinkStatus | null | undefined
+): ServerLinkBadgeModel {
+  const Adopted = !!(Profile && Profile.Adopted && Profile.Server);
+  if (!Adopted || !Link || Link.Connected !== true) {
+    return { visible: false, label: '', className: 'bg-ghost' };
+  }
+  return Link.Encrypted === true
+    ? { visible: true, label: 'Encrypted', className: 'bg-success' }
+    : { visible: true, label: 'Not encrypted', className: 'bg-ghost' };
 }
 
 export interface ProfileServerModel {

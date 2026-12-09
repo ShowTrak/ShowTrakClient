@@ -1,0 +1,243 @@
+// Live Terminal: lets the adopted ShowTrak Server open an interactive shell on
+// this machine (Server 3.38.0+).
+//
+// The server drives it over the main client connection (MainClient wires the
+// events to this module). What this module owns:
+//   - the preference that allows it (on unless switched off in the config
+//     window; kept in its own small file, like the update channel);
+//   - what this machine can offer: nothing on an unencrypted connection,
+//     because everything typed - passwords included - crosses that wire;
+//   - the session itself. One at a time: opening another ends the first.
+//
+// A session never outlives the connection it was opened on.
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+
+import type {
+  TerminalAvailability,
+  TerminalExitInfo,
+  TerminalOpenRequest,
+  TerminalOpenResult,
+} from '@showtrak/protocol';
+import type { TerminalPreferenceState } from '@showtrak/protocol/client';
+import { ReplaceFileSync } from '@showtrak/protocol/runtime';
+import { Manager as AppDataManager } from '../AppData';
+import { Manager as BroadcastManager } from '../Broadcast';
+import { CreateLogger } from '../Logger';
+import { ErrorMessage, type Unverified } from '../Utils';
+import { LoadPty } from './pty-loader';
+import { CreateSession, NormalizeSize, type Session } from './session';
+import { ListShells, PickShell, ShellEnvironmentFor, type ShellSpec } from './shells';
+
+const Logger = CreateLogger('Terminal');
+
+// The most one input message may carry. A paste larger than this is split by
+// the server's UI; anything bigger is not something a keyboard produced.
+export const MAX_INPUT_CHARS = 64 * 1024;
+
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+
+export interface TerminalSink {
+  Output(SessionID: string, Data: string): void;
+  Exit(SessionID: string, Info: TerminalExitInfo): void;
+}
+
+interface ActiveSession {
+  ID: string;
+  Shell: ShellSpec;
+  StartedAt: number;
+  Session: Session;
+}
+
+let active: ActiveSession | null = null;
+
+function PreferencePath(): string {
+  return path.join(AppDataManager.GetProfileDirectory(), 'Terminal.json');
+}
+
+function LoginShell(): string | null {
+  try {
+    return os.userInfo().shell || null;
+  } catch {
+    return null;
+  }
+}
+
+function Shells(): ShellSpec[] {
+  return ListShells({
+    Platform: process.platform,
+    Env: process.env,
+    LoginShell: LoginShell(),
+    Exists: (File) => fs.existsSync(File),
+  });
+}
+
+function HomeDirectory(): string {
+  try {
+    const Home = os.homedir();
+    if (Home && fs.existsSync(Home)) return Home;
+  } catch {
+    // Fall through.
+  }
+  return process.cwd();
+}
+
+function NoteSessions(): void {
+  BroadcastManager.emit('TerminalSessionsChanged', active ? 1 : 0);
+}
+
+export const Manager = {
+  /** Whether the server may open a terminal here. On unless switched off. */
+  IsAllowed(): boolean {
+    try {
+      const Raw = JSON.parse(
+        fs.readFileSync(PreferencePath(), 'utf8')
+      ) as Unverified<TerminalPreferenceState> | null;
+      return !(Raw && Raw.Allowed === false);
+    } catch {
+      return true;
+    }
+  },
+
+  /** Allow or refuse. Refusing ends the session that is open, if any. */
+  SetAllowed(Value: boolean): boolean {
+    const Allowed = Value === true;
+    const State: TerminalPreferenceState = { Allowed };
+    ReplaceFileSync(PreferencePath(), JSON.stringify(State, null, 2));
+    Logger.log(`Live Terminal ${Allowed ? 'allowed' : 'switched off'} on this machine`);
+    if (!Allowed) Manager.CloseAll('disabled');
+    BroadcastManager.emit('TerminalPreferenceChanged', Allowed);
+    return Allowed;
+  },
+
+  /** Back to allowed (factory reset). */
+  ResetPreference(): void {
+    try {
+      fs.rmSync(PreferencePath(), { force: true });
+    } catch (Err) {
+      Logger.warn('Failed to reset the Live Terminal preference', Err);
+    }
+  },
+
+  /** What to tell the server this machine can offer on this connection. */
+  Availability(Encrypted: boolean): TerminalAvailability {
+    if (!Manager.IsAllowed()) return { Available: false, Reason: 'disabled', Shells: [] };
+    if (!Encrypted) return { Available: false, Reason: 'unencrypted', Shells: [] };
+    const Offered = Shells();
+    if (!LoadPty().Module || Offered.length === 0) {
+      return { Available: false, Reason: 'unsupported', Shells: [] };
+    }
+    return {
+      Available: true,
+      Reason: null,
+      Shells: Offered.map(({ ID, Label }) => ({ ID, Label })),
+    };
+  },
+
+  /**
+   * Start a shell. `Encrypted` is the connection the request arrived on: asked
+   * again here, so a request is refused on its own merits whatever the server
+   * was told earlier.
+   */
+  Open(Request: TerminalOpenRequest, Encrypted: boolean, Sink: TerminalSink): TerminalOpenResult {
+    const SessionID = Request && typeof Request === 'object' ? Request.SessionID : null;
+    if (typeof SessionID !== 'string' || !SESSION_ID.test(SessionID)) {
+      return { Ok: false, Error: 'The request did not name a session' };
+    }
+    const Offer = Manager.Availability(Encrypted);
+    if (!Offer.Available) {
+      const Why =
+        Offer.Reason === 'disabled'
+          ? 'Live Terminal is switched off on this client'
+          : Offer.Reason === 'unencrypted'
+            ? 'Live Terminal needs an encrypted connection'
+            : 'Live Terminal is not available on this client';
+      return { Ok: false, Error: Why };
+    }
+    const Pty = LoadPty().Module;
+    const Shell = PickShell(Shells(), Request.Shell);
+    if (!Pty || !Shell) return { Ok: false, Error: 'That shell is not available on this client' };
+
+    if (active) Manager.CloseAll('replaced');
+
+    const Size = NormalizeSize(Request.Cols, Request.Rows);
+    try {
+      const Process = Pty.spawn(Shell.File, Shell.Args, {
+        name: 'xterm-256color',
+        cols: Size.Cols,
+        rows: Size.Rows,
+        cwd: HomeDirectory(),
+        env: ShellEnvironmentFor(process.platform, process.env),
+      });
+      const Entry: ActiveSession = {
+        ID: SessionID,
+        Shell,
+        StartedAt: Date.now(),
+        Session: CreateSession(
+          Process,
+          {
+            Output: (Data) => Sink.Output(SessionID, Data),
+            Exit: (Info) => {
+              if (active === Entry) {
+                active = null;
+                NoteSessions();
+              }
+              const Seconds = Math.round((Date.now() - Entry.StartedAt) / 1000);
+              Logger.log(
+                `Live Terminal session ended after ${Seconds}s` +
+                  (Info.Reason ? ` (${Info.Reason})` : '')
+              );
+              Sink.Exit(SessionID, Info);
+            },
+          },
+          { Signals: process.platform !== 'win32' }
+        ),
+      };
+      active = Entry;
+      NoteSessions();
+      Logger.log(`Live Terminal session opened by the server (${Shell.Label})`);
+      return { Ok: true, Shell: { ID: Shell.ID, Label: Shell.Label } };
+    } catch (Err) {
+      const Message = ErrorMessage(Err, 'The shell did not start');
+      Logger.warn(`Live Terminal could not start ${Shell.Label}: ${Message}`);
+      return { Ok: false, Error: `Could not start ${Shell.Label}: ${Message}` };
+    }
+  },
+
+  Input(SessionID: unknown, Data: unknown): void {
+    if (!active || active.ID !== SessionID) return;
+    if (typeof Data !== 'string' || Data.length === 0 || Data.length > MAX_INPUT_CHARS) return;
+    active.Session.Write(Data);
+  },
+
+  Resize(SessionID: unknown, Cols: unknown, Rows: unknown): void {
+    if (!active || active.ID !== SessionID) return;
+    const Size = NormalizeSize(Cols, Rows);
+    active.Session.Resize(Size.Cols, Size.Rows);
+  },
+
+  Ack(SessionID: unknown, Chars: unknown): void {
+    if (!active || active.ID !== SessionID) return;
+    active.Session.Ack(Number(Chars));
+  },
+
+  Close(SessionID: unknown, Reason = 'closed'): void {
+    if (!active || active.ID !== SessionID) return;
+    active.Session.Close(Reason);
+  },
+
+  /** End whatever is open: the connection dropped, or the feature was switched off. */
+  CloseAll(Reason: string): void {
+    if (!active) return;
+    const Entry = active;
+    // Forgotten at once, so a new session can start while this one winds down.
+    active = null;
+    NoteSessions();
+    Entry.Session.Close(Reason);
+  },
+
+  ActiveCount(): number {
+    return active ? 1 : 0;
+  },
+};

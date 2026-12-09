@@ -2,7 +2,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
-const { loadWithMocks, createSilentLogger } = require('./test-helpers');
+const {
+  loadWithMocks,
+  createSilentLogger,
+  createNoServerTrust,
+  createNoTerminal,
+} = require('./test-helpers');
 
 // How MainClient reports USB and display telemetry.
 //
@@ -95,6 +100,8 @@ function createHarness({ displays = [], deltas = false } = {}) {
         GetLastAppliedDeploymentFingerprint: async () => null,
       },
     },
+    '../ServerTrust': createNoServerTrust(),
+    '../Terminal': createNoTerminal(),
     '../ProfileManager': { Manager: { GetProfile: async () => ({ Server: {} }) } },
     '../LaunchConfig': { Manager: { Normalize: () => ({ ScriptID: null }) } },
     '../ServerCapabilities': {

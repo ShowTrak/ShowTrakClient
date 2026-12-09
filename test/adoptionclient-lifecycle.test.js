@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const Module = require('node:module');
 const path = require('node:path');
-const { createSilentLogger } = require('./test-helpers');
+const { createSilentLogger, createNoServerTrust } = require('./test-helpers');
 
 function loadWithMocks(modulePath, mocks) {
   const resolved = require.resolve(modulePath);
@@ -79,6 +79,7 @@ test('AdoptionClient reinit/terminate clears adoption heartbeat intervals', asyn
     '../Config': { Config: { Application: { Version: 'test' } } },
     '../OS': { Manager: { Hostname: 'test-host' } },
     '../Broadcast': { Manager: { emit: () => {} } },
+    '../ServerTrust': createNoServerTrust(),
     '../ProfileManager': { Manager: { Adopt: async () => {} } },
   });
 

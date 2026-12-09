@@ -187,3 +187,7 @@ body {
 .update-channel-toggle .btn[data-update-channel='beta'][aria-checked='true'] {
   background: rgba(255, 193, 7, 0.35);
 }
+/* Live Terminal: off is the state worth noticing. */
+.update-channel-toggle .btn[data-terminal-allowed='false'][aria-checked='true'] {
+  background: rgba(220, 53, 69, 0.45);
+}

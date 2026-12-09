@@ -2,7 +2,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
-const { loadWithMocks, createSilentLogger } = require('./test-helpers');
+const {
+  loadWithMocks,
+  createSilentLogger,
+  createNoServerTrust,
+  createNoTerminal,
+} = require('./test-helpers');
 
 // Utils is pure and side-effect free, so the real module is spread in and only
 // Wait is overridden (to avoid real delays). Stubbing Utils wholesale meant that
@@ -182,6 +187,8 @@ async function boot({
       },
       '../NetworkMonitor': { Manager: { Start: async () => {}, Stop: async () => {} } },
       '../Utils': { ...REAL_UTILS, Wait: async () => {} },
+      '../ServerTrust': createNoServerTrust(),
+      '../Terminal': createNoTerminal(),
       '../ProfileManager': {
         Manager: { GetProfile: async () => ({ Server: { ServerIdentity: 'token' } }) },
       },

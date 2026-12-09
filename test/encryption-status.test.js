@@ -1,0 +1,330 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+const { createNoTerminal, loadWithMocks, createSilentLogger } = require('./test-helpers');
+
+// What the client shows and keeps about its encrypted connection, outside the
+// connection itself: the "Encrypted" badge in the config window, the status the
+// main process holds for it, pinning at adoption, and what a factory reset
+// leaves behind (nothing).
+
+const dist = (...p) => path.join(__dirname, '..', 'dist', ...p);
+
+// --- The badge ---------------------------------------------------------------------
+
+const { GetServerLinkBadgeModel, SERVER_LINK_BADGE_CLASSES } = require(
+  path.join(__dirname, '..', 'dist-test', 'UI', 'js', 'app', 'lib', 'status-models.js')
+);
+
+const adopted = { Adopted: true, Server: { IP: '10.0.0.10', Port: 3000 } };
+
+test('the badge says whether a live connection is encrypted', () => {
+  assert.deepEqual(GetServerLinkBadgeModel(adopted, { Connected: true, Encrypted: true }), {
+    visible: true,
+    label: 'Encrypted',
+    className: 'bg-success',
+  });
+  assert.deepEqual(GetServerLinkBadgeModel(adopted, { Connected: true, Encrypted: false }), {
+    visible: true,
+    label: 'Not encrypted',
+    className: 'bg-ghost',
+  });
+});
+
+test('the badge is hidden when there is no connection to describe', () => {
+  for (const [Profile, Link] of [
+    [adopted, { Connected: false, Encrypted: false }],
+    // Stale "encrypted" from the last connection must not outlive it.
+    [adopted, { Connected: false, Encrypted: true }],
+    [adopted, null],
+    [adopted, undefined],
+    [
+      { Adopted: false, Server: null },
+      { Connected: true, Encrypted: true },
+    ],
+    [
+      { Adopted: true, Server: null },
+      { Connected: true, Encrypted: true },
+    ],
+    [null, { Connected: true, Encrypted: true }],
+  ]) {
+    assert.equal(GetServerLinkBadgeModel(Profile, Link).visible, false);
+  }
+});
+
+test('only exactly true reads as encrypted, and every class is in the clear list', () => {
+  assert.equal(
+    GetServerLinkBadgeModel(adopted, { Connected: true, Encrypted: 'yes' }).label,
+    'Not encrypted'
+  );
+  const Listed = SERVER_LINK_BADGE_CLASSES.split(' ');
+  for (const Link of [
+    { Connected: true, Encrypted: true },
+    { Connected: true, Encrypted: false },
+    null,
+  ]) {
+    assert.ok(Listed.includes(GetServerLinkBadgeModel(adopted, Link).className));
+  }
+});
+
+// --- The status the main process keeps ---------------------------------------------
+
+test('connection events fold into the link status, pushed only when it changes', () => {
+  const Pushed = [];
+  const { getServerLinkStatus, noteServerLink } = loadWithMocks(
+    dist('main', 'server-link-status.js'),
+    { './renderer-bus': { PushToRenderer: (Channel, Value) => Pushed.push([Channel, Value]) } }
+  );
+  assert.deepEqual(getServerLinkStatus(), { Connected: false, Encrypted: false });
+
+  noteServerLink({ State: 'connected', IP: 'x', Port: 1, Encrypted: true });
+  assert.deepEqual(getServerLinkStatus(), { Connected: true, Encrypted: true });
+  noteServerLink({ State: 'connected', IP: 'x', Port: 1, Encrypted: true });
+  assert.equal(Pushed.length, 1, 'the same status again is not pushed');
+
+  // A connection error is not a connection, and is never "encrypted".
+  noteServerLink({ State: 'connect_error', IP: 'x', Port: 1, Encrypted: true });
+  assert.deepEqual(getServerLinkStatus(), { Connected: false, Encrypted: false });
+
+  // An older shape with no Encrypted field reads as not encrypted.
+  noteServerLink({ State: 'connected', IP: 'x', Port: 1 });
+  assert.deepEqual(getServerLinkStatus(), { Connected: true, Encrypted: false });
+  noteServerLink({ State: 'disconnected', IP: 'x', Port: 1 });
+  noteServerLink(null);
+  assert.deepEqual(
+    Pushed.map((P) => [P[0], P[1].Connected, P[1].Encrypted]),
+    [
+      ['ServerLinkStatus', true, true],
+      ['ServerLinkStatus', false, false],
+      ['ServerLinkStatus', true, false],
+      ['ServerLinkStatus', false, false],
+    ]
+  );
+});
+
+// --- Adoption ----------------------------------------------------------------------
+
+async function adoptWith(Info, { pinResult = { Certificate: 'PEM' } } = {}) {
+  const Order = [];
+  let socket;
+  const Handlers = new Map();
+  const OriginalSetInterval = global.setInterval;
+  global.setInterval = () => ({});
+  try {
+    const { Manager } = loadWithMocks(dist('Modules', 'AdoptionClient', 'index.js'), {
+      '../Logger': { CreateLogger: () => createSilentLogger() },
+      'socket.io-client': {
+        io: (url, options) => {
+          socket = { url, options, connected: true, emit: () => {}, disconnect: () => {} };
+          socket.on = (Event, Callback) => Handlers.set(Event, Callback);
+          return socket;
+        },
+      },
+      '../Config': { Config: { Application: { Version: 'test' } } },
+      '../OS': { Manager: { Hostname: 'test-host' } },
+      '../Broadcast': { Manager: { emit: (Event) => Order.push(['Broadcast', Event]) } },
+      '../ServerTrust': {
+        Manager: {
+          Clear: () => Order.push(['Clear']),
+          Pin: (Offer, Options) => {
+            Order.push(['Pin', Offer, Options]);
+            return pinResult;
+          },
+        },
+      },
+      '../ProfileManager': {
+        Manager: { Adopt: async (...Args) => Order.push(['Adopt', ...Args]) },
+      },
+    });
+    await Manager.Init('uuid-1', '10.0.0.10', 3000, { ServerIdentity: 'server-token' });
+    await Handlers.get('Adopt')(Info);
+    await Manager.Terminate();
+  } finally {
+    global.setInterval = OriginalSetInterval;
+  }
+  return { Order, socket };
+}
+
+test('a client waiting for adoption always connects over plain HTTP', async () => {
+  // Adoption is the first contact: there is nothing to pin yet, and older
+  // servers must still be able to adopt.
+  const { socket } = await adoptWith(undefined);
+  assert.equal(socket.url, 'http://10.0.0.10:3000');
+  assert.equal(socket.options.ca, undefined);
+  assert.equal(socket.options.auth, undefined);
+});
+
+test('adoption by a server that encrypts pins its certificate before the profile is saved', async () => {
+  const Offer = { Certificate: 'PEM', Required: false };
+  const { Order } = await adoptWith({ Secure: Offer });
+  assert.deepEqual(
+    Order.map((O) => O[0]),
+    ['Clear', 'Pin', 'Adopt', 'Broadcast']
+  );
+  assert.deepEqual(Order[1], ['Pin', Offer, { ServerIdentity: 'server-token' }]);
+});
+
+test('adoption by an older server pins nothing, and drops any earlier pin', async () => {
+  // The Adopt event from a server before 3.38.0 carries no payload. Whatever
+  // was pinned belonged to a previous adoption, possibly of another server.
+  for (const Info of [undefined, null, {}, { Secure: null }]) {
+    const { Order } = await adoptWith(Info);
+    assert.deepEqual(
+      Order.map((O) => O[0]),
+      ['Clear', 'Adopt', 'Broadcast'],
+      JSON.stringify(Info)
+    );
+  }
+});
+
+test('an offer that cannot be pinned does not stop the adoption', async () => {
+  const { Order } = await adoptWith({ Secure: { Certificate: 'junk' } }, { pinResult: null });
+  assert.deepEqual(
+    Order.map((O) => O[0]),
+    ['Clear', 'Pin', 'Adopt', 'Broadcast']
+  );
+});
+
+// --- Factory reset -----------------------------------------------------------------
+
+function loadIpcHandlers(Calls) {
+  const Registered = new Map();
+  const note = (Name) => async () => {
+    Calls.push(Name);
+  };
+  const { registerIpcHandlers } = loadWithMocks(dist('main', 'ipc-handlers.js'), {
+    electron: { app: { quit: () => {} } },
+    '../Modules/Logger': { CreateLogger: () => createSilentLogger() },
+    '../Modules/Config': { Config: { Application: { Version: '3.32.0' } } },
+    '../Modules/ServerTrust': { Manager: { Clear: () => Calls.push('ServerTrust.Clear') } },
+    '../Modules/UpdateChannel': {
+      Manager: { Reset: () => Calls.push('UpdateChannel.Reset'), Get: () => 'Stable' },
+    },
+    '../Modules/Terminal': createNoTerminal(),
+    '../Modules/ProcessMonitor': { Manager: { GetStatus: () => ({ Supported: true }) } },
+    '../Modules/ProfileManager': {
+      Manager: {
+        ResetProfileToFactoryDefaults: note('Profile.Reset'),
+        GetProfile: async () => ({ Adopted: false }),
+      },
+    },
+    '../Modules/ScriptManager': { Manager: { DeleteScripts: note('Scripts.Delete') } },
+    '../Modules/Variables': { Manager: { Clear: note('Variables.Clear') } },
+    '../Modules/IdentifyOverlay': { Manager: {} },
+    '../Modules/LaunchCountdownOverlay': { Manager: {} },
+    './rpc': {
+      Handle: (Channel, Handler) => Registered.set(Channel, Handler),
+      assertNoArgs: () => {},
+    },
+    './app-window': {
+      dismissMainWindow: () => {},
+      getMainWindow: () => null,
+      hasMainWindow: () => false,
+    },
+    './recovery-status': { getRecoveryStatus: () => ({ State: 'idle', Message: '' }) },
+    './server-link-status': {
+      getServerLinkStatus: () => ({ Connected: true, Encrypted: true }),
+    },
+    './app-updater': {
+      getAppUpdateStatus: () => ({}),
+      checkForUpdatesFromRenderer: async () => {},
+      installUpdate: async () => {},
+    },
+    './service-lifecycle': { restartService: note('Service.Restart') },
+  });
+  registerIpcHandlers();
+  return Registered;
+}
+
+test('a factory reset forgets the pinned server and this client key', async () => {
+  const Calls = [];
+  const Registered = loadIpcHandlers(Calls);
+  assert.deepEqual(await Registered.get('Profile:FactoryReset')([]), [null, true]);
+  assert.ok(Calls.includes('ServerTrust.Clear'));
+  // Before the service restarts and connects again.
+  assert.ok(Calls.indexOf('ServerTrust.Clear') < Calls.indexOf('Service.Restart'));
+});
+
+test('the config window is told the link status in its first frame', async () => {
+  const Registered = loadIpcHandlers([]);
+  const [Err, Snapshot] = await Registered.get('Loaded')([]);
+  assert.equal(Err, null);
+  assert.deepEqual(Snapshot.ServerLinkStatus, { Connected: true, Encrypted: true });
+});
+
+// --- Live Terminal preference ------------------------------------------------------
+
+function loadIpcHandlersWithTerminal(Terminal) {
+  const Registered = new Map();
+  const { registerIpcHandlers } = loadWithMocks(dist('main', 'ipc-handlers.js'), {
+    electron: { app: { quit: () => {} } },
+    '../Modules/Logger': { CreateLogger: () => createSilentLogger() },
+    '../Modules/Config': { Config: { Application: { Version: '3.32.0' } } },
+    '../Modules/ServerTrust': { Manager: { Clear: () => {} } },
+    '../Modules/UpdateChannel': { Manager: { Reset: () => {}, Get: () => 'stable' } },
+    '../Modules/Terminal': Terminal,
+    '../Modules/ProcessMonitor': { Manager: { GetStatus: () => ({ Supported: true }) } },
+    '../Modules/ProfileManager': {
+      Manager: {
+        ResetProfileToFactoryDefaults: async () => {},
+        GetProfile: async () => ({ Adopted: false }),
+      },
+    },
+    '../Modules/ScriptManager': { Manager: { DeleteScripts: async () => {} } },
+    '../Modules/Variables': { Manager: { Clear: async () => {} } },
+    '../Modules/IdentifyOverlay': { Manager: {} },
+    '../Modules/LaunchCountdownOverlay': { Manager: {} },
+    './rpc': {
+      Handle: (Channel, Handler) => Registered.set(Channel, Handler),
+      assertNoArgs: () => {},
+    },
+    './app-window': {
+      dismissMainWindow: () => {},
+      getMainWindow: () => null,
+      hasMainWindow: () => false,
+    },
+    './recovery-status': { getRecoveryStatus: () => ({ State: 'idle', Message: '' }) },
+    './server-link-status': { getServerLinkStatus: () => ({ Connected: false, Encrypted: false }) },
+    './app-updater': {
+      getAppUpdateStatus: () => ({}),
+      checkForUpdatesFromRenderer: async () => {},
+      installUpdate: async () => {},
+    },
+    './service-lifecycle': { restartService: async () => {} },
+  });
+  registerIpcHandlers();
+  return Registered;
+}
+
+test('the config window is told whether a Live Terminal is allowed, and can change it', async () => {
+  const Terminal = createNoTerminal({ IsAllowed: () => false });
+  const Registered = loadIpcHandlersWithTerminal(Terminal);
+  const [, Snapshot] = await Registered.get('Loaded')([]);
+  assert.equal(Snapshot.TerminalAllowed, false);
+
+  assert.deepEqual(await Registered.get('Terminal:SetAllowed')([true]), [null, true]);
+  await Registered.get('Terminal:SetAllowed')([false]);
+  assert.deepEqual(
+    Terminal.Calls.filter((Call) => Call[0] === 'SetAllowed'),
+    [
+      ['SetAllowed', true],
+      ['SetAllowed', false],
+    ]
+  );
+  // Only a plain yes or no: nothing truthy is taken for consent.
+  for (const Bad of ['true', 1, null, undefined, {}]) {
+    assert.throws(() => Registered.get('Terminal:SetAllowed')([Bad]), /allowed or not/);
+  }
+  assert.equal(Terminal.Calls.filter((Call) => Call[0] === 'SetAllowed').length, 2);
+});
+
+test('a factory reset ends any terminal session and goes back to the default', async () => {
+  const Terminal = createNoTerminal();
+  const Registered = loadIpcHandlersWithTerminal(Terminal);
+  await Registered.get('Profile:FactoryReset')([]);
+  assert.deepEqual(
+    Terminal.Calls.map((Call) => Call[0]),
+    ['CloseAll', 'ResetPreference']
+  );
+});

@@ -14,6 +14,8 @@ import { CreateLogger } from '../Logger';
 import { Manager as BroadcastManager } from '../Broadcast';
 import { Manager as AppDataManager } from '../AppData';
 import { Manager as VariableStore } from '../Variables';
+import { Manager as ServerTrust } from '../ServerTrust';
+import type { ServerTrustState } from '@showtrak/protocol/client';
 import { ErrorMessage, type Unverified } from '../Utils';
 import {
   ChecksumBuffer,
@@ -28,6 +30,28 @@ import {
 import { IsRecord, ParseArgumentString } from '@showtrak/protocol/common';
 
 const Logger = CreateLogger('ScriptManager');
+
+/**
+ * GET one script file from the server: over TLS held to the pinned certificate
+ * when there is one, with fetch() over plain HTTP otherwise.
+ */
+async function FetchScriptFile(
+  Url: string,
+  Trust: ServerTrustState | null
+): Promise<{ Ok: boolean; Status: number; StatusText: string; Body: Buffer }> {
+  if (Trust) {
+    const Response = await ServerTrust.Download(Url, Trust);
+    return { Ok: Response.Status >= 200 && Response.Status < 300, ...Response };
+  }
+  const Response = await fetch(Url);
+  return {
+    Ok: Response.ok,
+    Status: Response.status,
+    StatusText: Response.statusText,
+    // Not read when the request failed: the caller reports the status instead.
+    Body: Response.ok ? Buffer.from(await Response.arrayBuffer()) : Buffer.alloc(0),
+  };
+}
 
 /** Progress reporter passed through to the server's execution modal. */
 export type ProgressReporter = (progress: number, statusText: string) => void;
@@ -753,8 +777,12 @@ export const Manager = {
   async DownloadScripts(
     IP: string,
     Port: number,
-    Scripts: ScriptCatalogWireEntry[] | null | undefined
+    Scripts: ScriptCatalogWireEntry[] | null | undefined,
+    // The pinned server, when the connection that asked for this is encrypted:
+    // the files are then fetched over TLS and held to the same certificate.
+    Options: { Trust?: ServerTrustState | null } = {}
   ): Promise<void> {
+    const Trust = Options.Trust || null;
     ScriptCache = Scripts || [];
 
     Logger.log(`Updating scripts from server ${IP}:${Port}`);
@@ -820,16 +848,16 @@ export const Manager = {
             Logger.success(`File does not exist: ${Path}, downloading`);
           }
           if (ShouldDownload) {
-            const fileUrl = `http://${IP}:${Port}/${Script.ID}/${Path.replaceAll('\\', '/')}`;
+            const fileUrl = `${Trust ? 'https' : 'http'}://${IP}:${Port}/${Script.ID}/${Path.replaceAll('\\', '/')}`;
             try {
-              const response = await fetch(fileUrl);
-              if (!response.ok) {
-                const Message = `Failed to download ${Path} from ${fileUrl}: ${response.status} ${response.statusText}`;
+              const response = await FetchScriptFile(fileUrl, Trust);
+              if (!response.Ok) {
+                const Message = `Failed to download ${Path} from ${fileUrl}: ${response.Status} ${response.StatusText}`;
                 Logger.error(Message);
                 Failures.push(Message);
                 continue;
               }
-              const Contents = Buffer.from(await response.arrayBuffer());
+              const Contents = response.Body;
 
               // Verify what actually arrived before it lands on disk, because
               // everything under the scripts directory is later handed to

@@ -1,6 +1,11 @@
 import { io } from 'socket.io-client';
 
-import type { ClientDisplay, ScriptCatalogWireEntry } from '@showtrak/protocol';
+import type {
+  ClientDisplay,
+  ScriptCatalogWireEntry,
+  SecureTransportOffer,
+} from '@showtrak/protocol';
+import type { ServerTrustState } from '@showtrak/protocol/client';
 import type { ShowTrakSocket } from '../../types/socket';
 import { CreateLogger } from '../Logger';
 import { Manager as BroadcastManager } from '../Broadcast';
@@ -21,6 +26,16 @@ import { Manager as LaunchConfigManager } from '../LaunchConfig';
 import { HandleIdentifyRequests } from '../IdentifyOverlay/requests';
 import { CreateOutputStreamer } from '../ScriptManager/output-stream';
 import { Manager as ServerCapabilities } from '../ServerCapabilities';
+import { Manager as ServerTrust } from '../ServerTrust';
+import { Manager as Terminal } from '../Terminal';
+import {
+  DecideOnOffer,
+  InitialTransport,
+  IsUnreachableError,
+  NextUpgradeBackoffMs,
+  TransportAfterFailures,
+  type Transport,
+} from './transport';
 import { DiffByKey, ErrorMessage, IsEmptyDiff, ReadIdentityToken, Wait } from '../Utils';
 
 const Logger = CreateLogger('MainClient');
@@ -58,10 +73,67 @@ let lastDisplaySignature: string | null = null;
 let lastDisplayList: ClientDisplay[] = [];
 let consecutiveConnectErrors = 0;
 let connectFailureReported = false;
+
+// --- Transport (TLS or plain HTTP; see ./transport for the rules) ---------------
+// Failures on the current transport while the server was reachable. Separate
+// from consecutiveConnectErrors, which counts every failure and drives recovery.
+let transportFailures = 0;
+// After a switch to TLS did not work out, when the next one may be tried.
+let upgradeBackoffMs = 0;
+let upgradeNotBefore = 0;
+let upgradeRetryTimer: NodeJS.Timeout | null = null;
+let upgradeInFlight = false;
+// Work that must not be cut off by swapping the connection underneath it: a
+// script run, a deployment, the run-on-launch sequence. Each answers the server
+// on the socket it started on.
+let busyWork = 0;
+
+/** Mark work in progress. Returns the (idempotent) release; MaxMs releases it regardless. */
+function HoldBusy(MaxMs = 0): () => void {
+  busyWork += 1;
+  let Released = false;
+  let Timer: NodeJS.Timeout | null = null;
+  const Release = () => {
+    if (Released) return;
+    Released = true;
+    if (Timer) clearTimeout(Timer);
+    busyWork = Math.max(0, busyWork - 1);
+  };
+  if (MaxMs > 0) {
+    Timer = setTimeout(Release, MaxMs);
+    if (typeof Timer.unref === 'function') Timer.unref();
+  }
+  return Release;
+}
+
+function clearUpgradeRetry(): void {
+  if (upgradeRetryTimer) {
+    clearTimeout(upgradeRetryTimer);
+    upgradeRetryTimer = null;
+  }
+}
+
+function noteUpgradeFailure(): void {
+  upgradeBackoffMs = NextUpgradeBackoffMs(upgradeBackoffMs);
+  upgradeNotBefore = Date.now() + upgradeBackoffMs;
+}
 // Run-on-launch fires at most once per client process, on the first successful
 // connection. This module-level flag survives reconnects/service restarts (the
 // module instance is cached for the process lifetime), so it never re-runs.
 let launchSequenceStarted = false;
+
+// Tells the connected server what Live Terminal this machine offers. Set by the
+// live connection once the server has said it has the feature, and cleared when
+// that connection drops.
+let reportTerminalAvailability: (() => void) | null = null;
+
+// The preference changed in the config window: tell the server now, rather
+// than leaving it to offer a terminal that would be refused.
+if (BroadcastManager && typeof BroadcastManager.on === 'function') {
+  BroadcastManager.on('TerminalPreferenceChanged', () => {
+    if (reportTerminalAvailability) reportTerminalAvailability();
+  });
+}
 
 // When the identify overlay is dismissed locally (esc/click), tell the server
 // so it can clear identify state and stop the tile pulsing. Guarded for unit
@@ -108,13 +180,14 @@ export function shouldWarnConnectError(ConsecutiveErrors: number): boolean {
   return ConsecutiveErrors <= 1 || ConsecutiveErrors % 12 === 0;
 }
 
-function markConnected(IP: string, Port: number): void {
+function markConnected(IP: string, Port: number, Encrypted: boolean): void {
   consecutiveConnectErrors = 0;
   connectFailureReported = false;
   BroadcastManager.emit('MainClientConnectionStatus', {
     State: 'connected',
     IP,
     Port,
+    Encrypted,
   });
 }
 
@@ -325,7 +398,8 @@ function registerDisplayListeners(): void {
 async function RunLaunchSequence(
   ActiveSocket: ShowTrakSocket,
   IP: string,
-  Port: number
+  Port: number,
+  Trust: ServerTrustState | null
 ): Promise<void> {
   try {
     // 1. Fetch the auto-start settings fresh from the server (single source of
@@ -343,7 +417,9 @@ async function RunLaunchSequence(
       ActiveSocket.emit('GetScripts', (Result) => resolve(CatalogOrEmpty(Result)));
     });
     try {
-      await ScriptManager.DownloadScripts(IP, Port, Scripts);
+      // The pinned server only on an encrypted connection; a plain one calls
+      // this exactly as it always has.
+      await ScriptManager.DownloadScripts(IP, Port, Scripts, ...(Trust ? [{ Trust }] : []));
     } catch (Err) {
       // A partial deployment failure shouldn't abort launch; the main-side
       // runnable check will skip the specific script if its file is missing.
@@ -413,6 +489,12 @@ export const Manager = {
     Quietly(() => StorageMonitor.Stop(), 'Failed to stop storage monitor during termination');
     disposeDisplayIdentity();
     stopUSBWatcher();
+    clearUpgradeRetry();
+    reportTerminalAvailability = null;
+    Quietly(
+      () => Terminal.CloseAll('client-disconnected'),
+      'Failed to end the Live Terminal session during termination'
+    );
     if (Socket) {
       Socket.disconnect();
       Socket = null;
@@ -422,13 +504,32 @@ export const Manager = {
     }
   },
 
+  /**
+   * Connect to the adopted server: over TLS when its certificate is pinned,
+   * over plain HTTP otherwise (see ./transport).
+   */
   async Init(UUID: string, IP: string, Port: number): Promise<void> {
-    clearIntervals();
     consecutiveConnectErrors = 0;
     connectFailureReported = false;
+    transportFailures = 0;
+    return Manager.ConnectVia(UUID, IP, Port, InitialTransport(ServerTrust.Get()));
+  },
+
+  /**
+   * Open the connection on a given transport, replacing the current one. Init
+   * picks the transport to start on; the connection itself asks for this again
+   * when it has reason to change (an offer from the server, or TLS failing).
+   */
+  async ConnectVia(UUID: string, IP: string, Port: number, Requested: Transport): Promise<void> {
+    clearIntervals();
+    clearUpgradeRetry();
 
     const Profile = await ProfileManager.GetProfile();
     const ExpectedServerIdentity = ReadIdentityToken(Profile && Profile.Server);
+    // TLS needs a pin to hold the server to; without one there is only plain.
+    const Trust = Requested === 'secure' ? ServerTrust.Get() : null;
+    const Secure = !!Trust;
+    const Current: Transport = Secure ? 'secure' : 'plain';
 
     if (Socket) {
       Socket.disconnect();
@@ -439,7 +540,7 @@ export const Manager = {
     startUSBWatcher();
 
     // Create a Socket.IO client instance
-    Socket = io(`http://${IP}:${Port}`, {
+    Socket = io(`${Secure ? 'https' : 'http'}://${IP}:${Port}`, {
       autoConnect: true,
       transports: ['websocket'],
       query: {
@@ -447,6 +548,10 @@ export const Manager = {
         Adopted: true,
         ...(ExpectedServerIdentity ? { ExpectedServerIdentity } : {}),
       },
+      // Over TLS: accept the pinned certificate only, and present this client's
+      // key (in `auth`, which travels inside the encrypted connection, unlike
+      // the query string of the opening request).
+      ...(Trust ? { ...ServerTrust.TlsOptions(Trust), auth: { ClientKey: Trust.ClientKey } } : {}),
     });
 
     // Handlers below are bound to THIS socket instance. Capturing it locally
@@ -454,13 +559,163 @@ export const Manager = {
     // have replaced) keeps each handler emitting on the connection it belongs
     // to, and gives the compiler a non-null value to work with inside closures.
     const ActiveSocket: ShowTrakSocket = Socket;
+    const IsCurrent = () => ActiveSocket === Socket;
+
+    // Replace this connection with one on the other transport.
+    const SwitchTransport = (Next: Transport, Why: string) => {
+      if (!IsCurrent()) return;
+      Logger.log(`Reconnecting over ${Next === 'secure' ? 'TLS' : 'plain HTTP'}: ${Why}`);
+      transportFailures = 0;
+      Manager.ConnectVia(UUID, IP, Port, Next).catch((Err) =>
+        Logger.error('Failed to change transport', Err)
+      );
+    };
+
+    // Wait for anything that answers the server on this socket to finish, so a
+    // script result or the launch sequence is not lost in the changeover.
+    // False if the connection was replaced in the meantime.
+    const WaitUntilIdle = async (): Promise<boolean> => {
+      while (busyWork > 0) {
+        await Wait(1000);
+        if (!IsCurrent()) return false;
+      }
+      return IsCurrent();
+    };
+
+    // Tell the server the gap that follows is a changeover, not an outage, and
+    // give the message a moment to be acknowledged before the socket closes.
+    const AnnounceHandoff = (): Promise<void> =>
+      new Promise((resolve) => {
+        if (!ActiveSocket.connected) return resolve();
+        const Timer = setTimeout(resolve, 1000);
+        ActiveSocket.emit('SecureHandoff', () => {
+          clearTimeout(Timer);
+          resolve();
+        });
+      });
+
+    // Pin what the server offered (if it is not pinned already), check that it
+    // really answers TLS with it, and only then give up this connection.
+    const TryUpgrade = async (Offer: SecureTransportOffer) => {
+      if (upgradeInFlight || !IsCurrent()) return;
+      const WaitMs = upgradeNotBefore - Date.now();
+      if (WaitMs > 0) {
+        clearUpgradeRetry();
+        upgradeRetryTimer = setTimeout(() => {
+          upgradeRetryTimer = null;
+          TryUpgrade(Offer).catch(() => {});
+        }, WaitMs);
+        if (typeof upgradeRetryTimer.unref === 'function') upgradeRetryTimer.unref();
+        return;
+      }
+      upgradeInFlight = true;
+      try {
+        const Candidate = ServerTrust.Prepare(Offer, { ServerIdentity: ExpectedServerIdentity });
+        if (!Candidate) return;
+        const Answers = await ServerTrust.Probe(IP, Port, Candidate);
+        if (!IsCurrent()) return;
+        if (!Answers) {
+          noteUpgradeFailure();
+          Logger.warn(
+            `The server offered an encrypted connection but did not answer one; staying on plain HTTP and retrying in ${Math.round(upgradeBackoffMs / 1000)}s`
+          );
+          upgradeInFlight = false;
+          TryUpgrade(Offer).catch(() => {});
+          return;
+        }
+        ServerTrust.Save(Candidate);
+        if (!(await WaitUntilIdle())) return;
+        await AnnounceHandoff();
+        SwitchTransport('secure', 'the server offered an encrypted connection');
+      } finally {
+        upgradeInFlight = false;
+      }
+    };
+
+    // An encryption offer from the server: the capability reply's `Secure`, or
+    // a `SecurePolicy` push when the operator changes the setting.
+    const HandleSecureOffer = (Offer: SecureTransportOffer | null | undefined) => {
+      if (!IsCurrent()) return;
+      const Action = DecideOnOffer(Current, ServerTrust.Get(), Offer);
+      switch (Action.Kind) {
+        case 'none':
+          return;
+        case 'refuse':
+          Logger.warn(`Ignoring an encryption offer: ${Action.Reason}`);
+          return;
+        case 'policy':
+          ServerTrust.SetRequired(Action.Required);
+          return;
+        case 'repin':
+          // Takes effect from the next connection; this one is already verified.
+          ServerTrust.Pin(Offer, { KeepKey: true });
+          ServerTrust.SetRequired(Action.Required);
+          return;
+        case 'step-down':
+          ServerTrust.Suspend();
+          WaitUntilIdle()
+            .then(async (Idle) => {
+              if (!Idle) return;
+              await AnnounceHandoff();
+              SwitchTransport('plain', 'the server switched client encryption off');
+            })
+            .catch(() => {});
+          return;
+        case 'upgrade':
+          // `Offer` is non-null here: DecideOnOffer only upgrades on a certificate.
+          if (Offer) TryUpgrade(Offer).catch((Err) => Logger.warn('Upgrade to TLS failed', Err));
+          return;
+      }
+    };
+
+    ActiveSocket.on('SecurePolicy', (Offer) => HandleSecureOffer(Offer));
+
+    // --- Live Terminal (see ../Terminal) -------------------------------------
+    const ReportTerminal = () => {
+      if (!IsCurrent() || !ActiveSocket.connected) return;
+      ActiveSocket.emit('TerminalAvailability', Terminal.Availability(Secure));
+    };
+
+    ActiveSocket.on('TerminalOpen', (Request, Callback) => {
+      const Result = Terminal.Open(Request, Secure, {
+        Output: (SessionID, Data) => {
+          if (ActiveSocket.connected) ActiveSocket.emit('TerminalOutput', SessionID, Data);
+        },
+        Exit: (SessionID, Info) => {
+          if (ActiveSocket.connected) ActiveSocket.emit('TerminalExit', SessionID, Info);
+        },
+      });
+      if (typeof Callback === 'function') Callback(Result);
+    });
+    ActiveSocket.on('TerminalInput', (SessionID, Data) => Terminal.Input(SessionID, Data));
+    ActiveSocket.on('TerminalResize', (SessionID, Cols, Rows) =>
+      Terminal.Resize(SessionID, Cols, Rows)
+    );
+    ActiveSocket.on('TerminalAck', (SessionID, Chars) => Terminal.Ack(SessionID, Chars));
+    ActiveSocket.on('TerminalClose', (SessionID) => Terminal.Close(SessionID));
 
     ActiveSocket.on('connect', async () => {
-      Logger.success('Connected to server successfully');
-      markConnected(IP, Port);
+      Logger.success(
+        `Connected to server successfully (${Secure ? 'encrypted' : 'not encrypted'})`
+      );
+      markConnected(IP, Port, Secure);
+      transportFailures = 0;
+      if (Secure) {
+        upgradeBackoffMs = 0;
+        upgradeNotBefore = 0;
+      }
       // Ask what this server understands before any telemetry goes out. An
-      // older server never answers, and everything stays on full lists.
-      ServerCapabilities.Probe(ActiveSocket);
+      // older server never answers, and everything stays on full lists. The
+      // reply also carries the server's encryption offer, if it has one.
+      ServerCapabilities.Probe(ActiveSocket, (Capabilities) => {
+        HandleSecureOffer(Capabilities.Secure);
+        // A server with the Live Terminal is told what this machine offers. An
+        // older one never hears of it.
+        if (Capabilities.Terminal && IsCurrent()) {
+          reportTerminalAvailability = ReportTerminal;
+          ReportTerminal();
+        }
+      });
       ActiveSocket.emit('GetScripts', async (Scripts) => {
         await ScriptManager.SetScripts(CatalogOrEmpty(Scripts));
       });
@@ -476,7 +731,11 @@ export const Manager = {
       // Guarded so reconnects never re-trigger it.
       if (!launchSequenceStarted) {
         launchSequenceStarted = true;
-        RunLaunchSequence(ActiveSocket, IP, Port);
+        // Held as busy so a switch to TLS waits for it, but not for ever: the
+        // sequence waits on the server's answers and would never finish if
+        // this connection dropped in the middle of it.
+        const Release = HoldBusy(60000);
+        RunLaunchSequence(ActiveSocket, IP, Port, Trust).finally(Release);
       }
       Heartbeat();
       await Wait(1000);
@@ -527,6 +786,13 @@ export const Manager = {
       lastDisplaySignature = null;
       lastDisplayList = [];
       ServerCapabilities.Reset();
+      // A shell never outlives the connection it was opened on: with nobody
+      // watching it, it is an unattended open door.
+      if (reportTerminalAvailability === ReportTerminal) reportTerminalAvailability = null;
+      Quietly(
+        () => Terminal.CloseAll('client-disconnected'),
+        'Failed to end the Live Terminal session on disconnect'
+      );
       BroadcastManager.emit('MainClientConnectionStatus', {
         State: 'disconnected',
         IP,
@@ -559,6 +825,21 @@ export const Manager = {
         `Connection error to ${IP}:${Port} (attempt ${consecutiveConnectErrors})`,
         Error && Error.message ? Error.message : Error
       );
+
+      // A server that is not there says nothing about which transport to use.
+      if (!IsCurrent() || IsUnreachableError(Error)) return;
+      transportFailures += 1;
+      const Next = TransportAfterFailures(Current, ServerTrust.Get(), transportFailures);
+      if (Next === Current) return;
+      if (Current === 'secure') {
+        // Do not bounce straight back to TLS from the plain connection's offer.
+        noteUpgradeFailure();
+        Logger.warn(
+          `The encrypted connection to ${IP}:${Port} keeps failing while the server is reachable ` +
+            '(it may have been downgraded); falling back to plain HTTP'
+        );
+      }
+      SwitchTransport(Next, Current === 'secure' ? 'TLS is failing' : 'plain HTTP is failing');
     });
 
     ActiveSocket.on('UpdateSoftware', async (RequestID) => {
@@ -590,19 +871,32 @@ export const Manager = {
     });
 
     ActiveSocket.on('DeleteScripts', async (RequestID) => {
-      await ScriptManager.DeleteScripts();
-      // The server only sends this when tearing the client's deployment down, so
-      // the show's variables go too - otherwise an unadopted machine keeps them
-      // in its Windows environment forever.
-      await VariableStore.Clear();
-      ActiveSocket.emit('ScriptExecutionResponse', RequestID, null);
+      const Release = HoldBusy();
+      try {
+        await ScriptManager.DeleteScripts();
+        // The server only sends this when tearing the client's deployment down, so
+        // the show's variables go too - otherwise an unadopted machine keeps them
+        // in its Windows environment forever.
+        await VariableStore.Clear();
+        ActiveSocket.emit('ScriptExecutionResponse', RequestID, null);
+      } finally {
+        Release();
+      }
     });
 
     ActiveSocket.on('UpdateScripts', async (RequestID) => {
+      // Capped: the catalog is waited for, and would never come if this
+      // connection dropped first.
+      const Release = HoldBusy(120000);
       try {
         ActiveSocket.emit('GetScripts', async (Scripts) => {
           try {
-            await ScriptManager.DownloadScripts(IP, Port, CatalogOrEmpty(Scripts));
+            await ScriptManager.DownloadScripts(
+              IP,
+              Port,
+              CatalogOrEmpty(Scripts),
+              ...(Trust ? [{ Trust }] : [])
+            );
             ActiveSocket.emit('ScriptExecutionResponse', RequestID, null);
           } catch (Err) {
             const Message =
@@ -611,9 +905,12 @@ export const Manager = {
                 : String(Err || 'Failed to deploy scripts');
             Logger.error('UpdateScripts failed during download', Message);
             ActiveSocket.emit('ScriptExecutionResponse', RequestID, Message);
+          } finally {
+            Release();
           }
         });
       } catch (Err) {
+        Release();
         const Message =
           Err && (Err as Error).message
             ? (Err as Error).message
@@ -654,13 +951,21 @@ export const Manager = {
             ActiveSocket.emit('ScriptExecutionOutput', RequestID, Chunks, Truncated);
           })
         : null;
-      const [Err, Success] = await ScriptManager.Execute(
-        RequestID,
-        ScriptID,
-        ReportProgress,
-        VariableStore.Adopt(Variables),
-        Output ? (Stream, Text) => Output.Write(Stream, Text) : null
-      );
+      const Release = HoldBusy();
+      let Err: Awaited<ReturnType<typeof ScriptManager.Execute>>[0];
+      let Success: Awaited<ReturnType<typeof ScriptManager.Execute>>[1];
+      try {
+        [Err, Success] = await ScriptManager.Execute(
+          RequestID,
+          ScriptID,
+          ReportProgress,
+          VariableStore.Adopt(Variables),
+          Output ? (Stream, Text) => Output.Write(Stream, Text) : null
+        );
+      } finally {
+        // Released before the result goes out: by then nothing else is owed.
+        Release();
+      }
       if (Output) Output.Close();
       if (Err) {
         Logger.error(`Error executing script: ${Err}`);
