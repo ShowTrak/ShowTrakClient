@@ -107,30 +107,59 @@ export function IsSudoRs(VersionOutput: unknown): boolean {
   return typeof VersionOutput === 'string' && /^\s*sudo-rs\b/i.test(VersionOutput);
 }
 
-// What sudo's rule syntax gives a meaning to. A command's own path also has
-// its spaces escaped; in the arguments a space is what separates them.
+// How a command is written into a rule.
+//
+// sudo's rule syntax gives a meaning to `, : = #` and to a space; each is
+// written with a backslash before it, and that is all a backslash can be put
+// before. The rest of what it gives a meaning to cannot be written down as
+// itself at all: `* ? [ ]` are wildcards in a command's path, with no way to
+// say "this very character", and a backslash is only ever an escape. So a
+// command with one of those is not something a rule can name exactly, and no
+// rule is offered for it (IsSafeForSudoers). Quotes, `!` and the like are
+// ordinary characters in a path and are written as they are: escaped, the rule
+// would not parse.
+const ESCAPED_IN_RULE = /[,:=#]/g;
+const NOT_IN_A_RULE_PATH = /[*?[\]\\]/;
+// An argument is matched as text, with wildcards of its own, and one that
+// starts `^` is a regular expression. Everything this app ever passes is a
+// plain flag or a folder, so anything out of the ordinary is simply refused.
+const NOT_IN_A_RULE_ARGUMENT = /[*?[\]\\!'"^$]/;
+// Nothing a rule's one line could not hold, and nothing invisible.
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
+
 function EscapeForSudoers(Text: string, IsPath: boolean, SpaceAsWildcard = false): string {
-  const Escaped = Text.replace(/[\\,:=*?[\]!"'#]/g, (Character) => `\\${Character}`);
+  const Escaped = Text.replace(ESCAPED_IN_RULE, (Character) => `\\${Character}`);
   return IsPath ? Escaped.replace(/ /g, SpaceAsWildcard ? '?' : '\\ ') : Escaped;
 }
 
 /** True when the command can be written into a rule and mean what it says. */
 export function IsSafeForSudoers(Command: HelperCommand): boolean {
   const Plain = (Text: string): boolean =>
-    Text.length > 0 && !/[\r\n\0]/.test(Text) && Text.trim() === Text;
+    Text.length > 0 && !CONTROL_CHARACTER.test(Text) && Text.trim() === Text;
   if (!Plain(Command.File) || !path.posix.isAbsolute(Command.File)) return false;
   // In the path a space can be written down; a tab or the like cannot.
   if (/[^\S ]/.test(Command.File)) return false;
+  if (NOT_IN_A_RULE_PATH.test(Command.File)) return false;
   // An argument with a space in it would read as two.
-  return Command.Args.every((Argument) => Plain(Argument) && !/\s/.test(Argument));
+  return Command.Args.every(
+    (Argument) => Plain(Argument) && !/\s/.test(Argument) && !NOT_IN_A_RULE_ARGUMENT.test(Argument)
+  );
 }
 
-/** The rule itself: this account, this command, as root, no password. */
+/**
+ * The rule itself: this account, this command, as root, no password. Throws
+ * for a command a rule cannot name exactly (see IsSafeForSudoers): a rule that
+ * meant something else would be worse than none.
+ */
 export function SudoersRule(
   Uid: number,
   Command: HelperCommand,
   Options: SudoersOptions = {}
 ): string {
+  if (!IsSafeForSudoers(Command)) {
+    throw new Error('This command cannot be written into a sudo rule');
+  }
   const Line = [
     EscapeForSudoers(Command.File, true, Options.SpaceAsWildcard === true),
     ...Command.Args.map((Argument) => EscapeForSudoers(Argument, false)),
@@ -151,8 +180,9 @@ function ShellQuote(Text: string): string {
 
 /**
  * What an administrator runs to put the rule in place: copied from a file this
- * app wrote, checked by sudo's own checker before it is trusted, and moved in
- * whole so sudo never reads half of it. Plain `sh`, for any of the three ways
+ * app wrote, checked by sudo's own checker before it is trusted (and not put in
+ * place at all where there is no checker), and moved in whole so sudo never
+ * reads half of it. Plain `sh`, for any of the three ways
  * it gets run (the system's prompt, pkexec, or by hand).
  */
 export function InstallScript(RuleFile: string, Uid: number): string {
@@ -167,8 +197,11 @@ export function InstallScript(RuleFile: string, Uid: number): string {
     'chown 0:0 "$T"',
     'chmod 0440 "$T"',
     'V=""',
-    'for P in /usr/sbin/visudo /usr/bin/visudo /sbin/visudo /usr/local/sbin/visudo; do if [ -x "$P" ]; then V="$P"; break; fi; done',
-    'if [ -n "$V" ] && ! "$V" -cf "$T" >/dev/null 2>&1; then rm -f "$T"; echo "sudo did not accept the rule." >&2; exit 4; fi',
+    'for P in /usr/sbin/visudo /usr/bin/visudo /sbin/visudo /usr/local/sbin/visudo /run/wrappers/bin/visudo /run/current-system/sw/bin/visudo; do if [ -x "$P" ]; then V="$P"; break; fi; done',
+    // Never put in place unchecked: a rule sudo cannot read can stop sudo
+    // working for everybody on the machine.
+    'if [ -z "$V" ]; then rm -f "$T"; echo "This machine has no visudo to check the rule with, so it was not installed." >&2; exit 5; fi',
+    'if ! "$V" -cf "$T" >/dev/null 2>&1; then rm -f "$T"; echo "sudo did not accept the rule." >&2; exit 4; fi',
     `mv -f "$T" ${ShellQuote(Target)}`,
     '',
   ].join('\n');
@@ -307,13 +340,31 @@ export function TaskMatches(Task: RegisteredTask | null, Command: HelperCommand)
   return (Task.Arguments ?? '') === Command.Args.map(QuoteWindowsArgument).join(' ');
 }
 
-/** `whoami /user /fo csv /nh`: "machine\name","S-1-5-21-..." */
-export function ParseWhoAmI(Output: unknown): { Name: string; Sid: string } | null {
+/**
+ * `whoami /user /fo csv /nh`: "machine\name","S-1-5-21-..."
+ * `Domain` is where the name is said to be from: this machine's own name for a
+ * local account, a domain's for one of its accounts; null when none is given.
+ */
+export function ParseWhoAmI(
+  Output: unknown
+): { Name: string; Domain: string | null; Sid: string } | null {
   if (typeof Output !== 'string') return null;
   const Match = /"([^"]+)"\s*,\s*"(S-1-[0-9-]+)"/.exec(Output);
   if (!Match || !Match[1] || !Match[2]) return null;
-  const Name = Match[1].includes('\\') ? Match[1].slice(Match[1].lastIndexOf('\\') + 1) : Match[1];
-  return { Name, Sid: Match[2] };
+  const Cut = Match[1].lastIndexOf('\\');
+  const Name = Cut === -1 ? Match[1] : Match[1].slice(Cut + 1);
+  const Domain = Cut > 0 ? Match[1].slice(0, Cut) : null;
+  return { Name, Domain, Sid: Match[2] };
+}
+
+/**
+ * What an account is called in its task's name. A local account goes by its
+ * name alone; one from anywhere else carries where it is from, so that a
+ * domain's `sam` and this machine's own `sam` each have a task of their own.
+ */
+export function AccountLabel(Name: string, Domain: string | null, Machine: string | null): string {
+  if (!Domain || (Machine && Domain.toLowerCase() === Machine.toLowerCase())) return Name;
+  return `${Name}@${Domain}`;
 }
 
 // The local Administrators group, by number: in the token of every member,

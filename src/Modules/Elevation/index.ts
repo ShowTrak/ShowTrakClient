@@ -68,6 +68,10 @@ const TEST_DIRECT = 'SHOWTRAK_ELEVATION_TEST';
 
 let probe: HelperProbe | null = null;
 let probing: Promise<HelperProbe> | null = null;
+// Counts the looks taken at the system. An answer is only kept when it is from
+// the latest: one asked for earlier (and since asked again, because something
+// was changed) describes the machine as it was before.
+let looks = 0;
 let busy = false;
 let broker: Broker | null = null;
 let factsOverride: SystemFacts | null = null;
@@ -119,6 +123,7 @@ function NoteChanged(): void {
 
 function Probe(): Promise<HelperProbe> {
   if (!probing) {
+    const Look = ++looks;
     const Asking: Promise<HelperProbe> = (
       IsDirectTest()
         ? Promise.resolve<HelperProbe>({
@@ -138,9 +143,11 @@ function Probe(): Promise<HelperProbe> {
         ManualCommand: null,
       }))
       .then((Result) => {
+        if (probing === Asking) probing = null;
+        // Asked again since: that answer is the one that counts.
+        if (Look !== looks) return Result;
         const Changed = JSON.stringify(Result) !== JSON.stringify(probe);
         probe = Result;
-        if (probing === Asking) probing = null;
         if (Changed) NoteChanged();
         return Result;
       });
@@ -264,6 +271,30 @@ async function Change(
   return StatusNow();
 }
 
+/**
+ * Take away what lets the helper start. Done by the helper itself, which has
+ * the rights to: so taking them away asks nobody. Answers what went wrong, or
+ * null.
+ */
+async function RemoveStep(): Promise<string | null> {
+  const Command = await RemovalCommand(Facts());
+  if (!Command) return 'There is nothing of ShowTrak Client to remove.';
+  const Code = await new Promise<number | null>((Resolve, Reject) => {
+    const Child = GetBroker().SpawnPipe({
+      File: Command.File,
+      Args: Command.Args,
+      Cwd: null,
+      Env: {},
+    });
+    Child.on('error', Reject);
+    Child.on('close', (ExitCode: number | null) => Resolve(ExitCode));
+  });
+  // It has just given up what let it start: let it go.
+  GetBroker().Close();
+  if (Code !== 0) return 'The helper could not be removed.';
+  return null;
+}
+
 export const Manager = {
   /** How things stand, for the config window. */
   Status(): ElevationStatus {
@@ -332,24 +363,16 @@ export const Manager = {
    * taking them away asks nobody.
    */
   Remove(): Promise<ElevationStatus> {
-    return Change(async () => {
-      const Command = await RemovalCommand(Facts());
-      if (!Command) return 'There is nothing of ShowTrak Client to remove.';
-      const Code = await new Promise<number | null>((Resolve, Reject) => {
-        const Child = GetBroker().SpawnPipe({
-          File: Command.File,
-          Args: Command.Args,
-          Cwd: null,
-          Env: {},
-        });
-        Child.on('error', Reject);
-        Child.on('close', (ExitCode: number | null) => Resolve(ExitCode));
-      });
-      // It has just given up what let it start: let it go.
-      GetBroker().Close();
-      if (Code !== 0) return 'The helper could not be removed.';
-      Logger.log('Administrator helper removed');
-      return null;
+    return Change(RemoveStep, () => {
+      if (!Known()?.Installed) {
+        Logger.log('Administrator helper removed');
+        return null;
+      }
+      // What this app installed is gone, and the system still starts the
+      // helper: something that is not this app's lets it (a sudo rule an
+      // administrator wrote, say). Said, instead of a "removed" that is not so.
+      Logger.warn('The administrator helper was removed, but the system still starts it');
+      return 'What ShowTrak Client installed has been removed, but something else on this machine still lets this account start the helper as administrator.';
     });
   },
 

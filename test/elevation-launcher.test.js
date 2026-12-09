@@ -16,6 +16,7 @@ const {
   IsSudoRs,
   ParseIsAdministrator,
   ParseTaskXml,
+  AccountLabel,
   ParseWhoAmI,
   QuoteWindowsArgument,
   RemoveScript,
@@ -368,15 +369,70 @@ test('what sudo gives a meaning to in a path is escaped', () => {
   );
 });
 
-test('what sudo gives a meaning to in an argument is escaped, wildcards included', () => {
-  // Unescaped, "*" in a rule would let any argument through.
+test('what sudo gives a meaning to in an argument is escaped', () => {
   assert.equal(
     allowedBy({
       File: '/usr/bin/showtrak-client',
-      Args: ['/src/a,b:c=d#e', '/src/*?[x]!\\', FLAG],
+      Args: ['/src/a,b:c=d#e', '/src/x@y%z+w~v(1)', FLAG],
     }),
-    `/usr/bin/showtrak-client /src/a\\,b\\:c\\=d\\#e /src/\\*\\?\\[x\\]\\!\\\\ ${FLAG}`
+    `/usr/bin/showtrak-client /src/a\\,b\\:c\\=d\\#e /src/x@y%z+w~v(1) ${FLAG}`
   );
+});
+
+test('a quote, a bang and the like in the path are written as they are', () => {
+  // Checked against sudo 1.9.17 and sudo-rs 0.2.13: escaped, the rule does not
+  // parse ("expected a fully-qualified path name"); as they are, it matches.
+  assert.equal(
+    allowedBy({ File: `/home/op/Tom's "big" (2) apps!/client`, Args: [FLAG] }),
+    `/home/op/Tom's\\ "big"\\ (2)\\ apps!/client ${FLAG}`
+  );
+  for (const File of ['/opt/a&b/client', '/opt/a;b/client', '/opt/a$b/client', '/opt/ünï/client']) {
+    assert.equal(IsSafeForSudoers({ File, Args: [FLAG] }), true, File);
+    assert.equal(allowedBy({ File, Args: [FLAG] }), `${File} ${FLAG}`);
+  }
+});
+
+test('a path with a wildcard or a backslash in it is not one a rule can name exactly', () => {
+  // In a command's path sudo reads * ? [ ] as wildcards and has no way to say
+  // "this very character"; a backslash is only ever an escape. A rule for one
+  // would either not parse or let in more than this one program.
+  for (const File of [
+    '/opt/Show*Trak/client',
+    '/opt/what?/client',
+    '/opt/[beta]/client',
+    '/opt/a]b/client',
+    '/opt/back\\slash/client',
+  ]) {
+    assert.equal(IsSafeForSudoers({ File, Args: [FLAG] }), false, File);
+    assert.throws(() => SudoersRule(1000, { File, Args: [FLAG] }), /cannot be written/, File);
+  }
+});
+
+test('an argument with anything sudo would not take as plain text is refused', () => {
+  // Unescaped, "*" in a rule would let any argument through; "^...$" is a
+  // regular expression; an escaped quote does not parse.
+  for (const Argument of [
+    '/src/*',
+    '/src/a?',
+    '/src/[x]',
+    '/src/a\\b',
+    '/src/a!',
+    "/src/it's",
+    '/src/"q"',
+    '^/src/.*$',
+    '/src/$HOME',
+  ]) {
+    assert.equal(
+      IsSafeForSudoers({ File: '/usr/bin/showtrak-client', Args: [Argument, FLAG] }),
+      false,
+      Argument
+    );
+    assert.throws(
+      () => SudoersRule(1000, { File: '/usr/bin/showtrak-client', Args: [Argument, FLAG] }),
+      /cannot be written/,
+      Argument
+    );
+  }
 });
 
 test("the rule's file is this account's alone, with a name sudo will read", () => {
@@ -414,6 +470,19 @@ test('the install script has sudo check the rule before it is moved into place',
   // A rule sudo does not accept is thrown away, and the script fails.
   assert.match(Lines[Check], /rm -f "\$T"/);
   assert.match(Lines[Check], /exit [1-9]/);
+  // So is one nothing could check: it is never put in place on trust. A rule
+  // sudo cannot read can stop sudo working for everybody on the machine.
+  const NoChecker = Lines.findIndex((Line) => Line.startsWith('if [ -z "$V" ]'));
+  assert.notEqual(NoChecker, -1);
+  assert.ok(NoChecker < Check && NoChecker < Move);
+  assert.match(Lines[NoChecker], /rm -f "\$T"/);
+  assert.match(Lines[NoChecker], /exit [1-9]/);
+  assert.match(Lines[NoChecker], /no visudo/);
+  assert.doesNotMatch(
+    Lines[Check],
+    /-n "\$V"/,
+    'the check is not skipped when there is no checker'
+  );
 
   // The move is the last thing done, and the only thing that names the target.
   assert.equal(Lines.at(-1), '');
@@ -774,15 +843,39 @@ test('a task that is switched off, or would not run with full rights, does not c
   assert.equal(TaskMatches(NoEnabled, Command), true);
 });
 
-test('the account is read from what whoami prints, name and number', () => {
-  assert.deepEqual(ParseWhoAmI(`"desktop-7f3k2\\op","${SID}"\r\n`), { Name: 'op', Sid: SID });
-  assert.deepEqual(ParseWhoAmI(`"CORP\\jo.bloggs","${SID}"`), { Name: 'jo.bloggs', Sid: SID });
+test('the account is read from what whoami prints: name, where it is from, and number', () => {
+  assert.deepEqual(ParseWhoAmI(`"desktop-7f3k2\\op","${SID}"\r\n`), {
+    Name: 'op',
+    Domain: 'desktop-7f3k2',
+    Sid: SID,
+  });
+  assert.deepEqual(ParseWhoAmI(`"CORP\\jo.bloggs","${SID}"`), {
+    Name: 'jo.bloggs',
+    Domain: 'CORP',
+    Sid: SID,
+  });
   assert.deepEqual(ParseWhoAmI(`"stage pc\\Front Of House" , "${SID}"\n`), {
     Name: 'Front Of House',
+    Domain: 'stage pc',
     Sid: SID,
   });
   // No machine or domain in front of it.
-  assert.deepEqual(ParseWhoAmI(`"op","${SID}"`), { Name: 'op', Sid: SID });
+  assert.deepEqual(ParseWhoAmI(`"op","${SID}"`), { Name: 'op', Domain: null, Sid: SID });
+});
+
+test('a local account goes by its name; one from elsewhere carries where it is from', () => {
+  // The machine's own accounts, however the machine's name is cased.
+  assert.equal(AccountLabel('op', 'DESKTOP-7F3K2', 'desktop-7f3k2'), 'op');
+  assert.equal(AccountLabel('op', null, 'DESKTOP-7F3K2'), 'op');
+  // A domain's "sam" and this machine's own "sam" are two accounts: each has a
+  // task of its own, and neither registers over the other's.
+  assert.equal(AccountLabel('sam', 'CORP', 'STAGE-PC'), 'sam@CORP');
+  assert.notEqual(
+    TaskNameFor(AccountLabel('sam', 'CORP', 'STAGE-PC'), NOTE, NOTE),
+    TaskNameFor(AccountLabel('sam', 'STAGE-PC', 'STAGE-PC'), NOTE, NOTE)
+  );
+  // Windows not saying what the machine is called: the name still carries it.
+  assert.equal(AccountLabel('op', 'STAGE-PC', null), 'op@STAGE-PC');
 });
 
 test('anything else whoami might print reads as no account', () => {
@@ -853,20 +946,23 @@ test('sudo-rs is known by the first word of its version', () => {
   }
 });
 
-test('for sudo-rs a space in the path is any one character; one typed as ? stays a ?', () => {
-  const Command = { File: '/opt/Show Trak/what? client', Args: ['--no-sandbox', FLAG] };
+test('for sudo-rs a space in the path is written as any one character', () => {
+  const Command = { File: "/opt/Show Trak/Tom's client", Args: ['--no-sandbox', FLAG] };
   const lineOf = (Rule) => Rule.split('\n').find((Line) => Line.startsWith('#1000 '));
   assert.equal(
     lineOf(SudoersRule(1000, Command, { SpaceAsWildcard: true })),
-    '#1000 ALL=(root) NOPASSWD: /opt/Show?Trak/what\\??client --no-sandbox --administrator-helper'
+    "#1000 ALL=(root) NOPASSWD: /opt/Show?Trak/Tom's?client --no-sandbox --administrator-helper"
   );
   for (const Options of [undefined, {}, { SpaceAsWildcard: false }]) {
     assert.equal(
       lineOf(SudoersRule(1000, Command, Options)),
-      '#1000 ALL=(root) NOPASSWD: /opt/Show\\ Trak/what\\?\\ client --no-sandbox --administrator-helper',
+      "#1000 ALL=(root) NOPASSWD: /opt/Show\\ Trak/Tom's\\ client --no-sandbox --administrator-helper",
       JSON.stringify(Options)
     );
   }
+  // The only wildcard a rule from here ever has is one written for a space: a
+  // path with a ? of its own is not offered a rule at all.
+  assert.equal(IsSafeForSudoers({ File: '/opt/what? client', Args: [FLAG] }), false);
 });
 
 test('a path with a tab in it is not one a rule can hold', () => {

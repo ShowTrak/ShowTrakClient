@@ -128,6 +128,9 @@ async function boot({ secure = true, terminal = {}, elevation = {}, scripts = {}
             Scripts.executed.push(Args);
             return [null, true];
           },
+          UseConnection: (Probe) => {
+            Scripts.probe = Probe;
+          },
           ...scripts,
         },
       },
@@ -235,6 +238,44 @@ test('the catalog is trusted to say what runs as administrator only when it arri
 // --- A run --------------------------------------------------------------------------
 
 const optionsOf = (Scripts) => Scripts.executed.map((Args) => Args[5]);
+
+test('the script runner can ask whether the connection is encrypted, as it is at that moment', async () => {
+  // Nothing is run as administrator unless it is: asked for every run,
+  // whoever started it (the server, the tray, run on launch).
+  const { Manager, socket, sockets, Scripts } = await boot();
+  assert.equal(typeof Scripts.probe, 'function');
+  assert.equal(Scripts.probe(), true);
+  assert.equal(Manager.IsEncrypted(), true);
+
+  // Down is not encrypted.
+  socket.connected = false;
+  assert.equal(Scripts.probe(), false);
+  socket.connected = true;
+  assert.equal(Scripts.probe(), true);
+
+  // Replaced by a plain connection (TLS failing, or encryption switched off
+  // at the server): what was true of the old one is not true of this one.
+  await Manager.ConnectVia('client-uuid', '10.0.0.10', 3000, 'plain');
+  assert.equal(sockets.length, 2);
+  assert.match(sockets[1].url, /^http:/);
+  assert.equal(Scripts.probe(), false);
+  assert.equal(Manager.IsEncrypted(), false);
+
+  // And back.
+  await Manager.ConnectVia('client-uuid', '10.0.0.10', 3000, 'secure');
+  assert.match(sockets[2].url, /^https:/);
+  assert.equal(Scripts.probe(), true);
+
+  await Manager.Terminate();
+  assert.equal(Scripts.probe(), false);
+});
+
+test('a plain connection is never an encrypted one, connected or not', async () => {
+  const { Manager, socket, Scripts } = await boot({ secure: false });
+  assert.match(socket.url, /^http:/);
+  assert.equal(Scripts.probe(), false);
+  assert.equal(Manager.IsEncrypted(), false);
+});
 
 test("a run is passed the server's word on administrator rights, and how it arrived", async () => {
   const { socket, Scripts } = await boot();

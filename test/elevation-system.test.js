@@ -52,7 +52,8 @@ const LINUX = {
 const WINDOWS_STUB = 'C:\\Users\\op\\AppData\\Local\\ShowTrakClient\\ShowTrak Client.exe';
 const WINDOWS = {
   Platform: 'win32',
-  Env: { SystemRoot: 'C:\\Windows' },
+  // The machine's own name, as `whoami` puts it before the account's (WHO).
+  Env: { SystemRoot: 'C:\\Windows', COMPUTERNAME: 'STAGE-PC' },
   ExecPath: 'C:\\Users\\op\\AppData\\Local\\ShowTrakClient\\app-3.32.0\\ShowTrak Client.exe',
   Uid: null,
   HomeDirectory: 'C:\\Users\\op',
@@ -303,9 +304,12 @@ test('a rule that lets this account start the helper counts as installed, and is
   assert.deepEqual(Mac.Written, []);
   // Asked about exactly the command that would be started: this app, with the
   // flag that makes it the helper. Then about everything.
+  // Both as if no password had been typed lately (-k): sudo lets somebody who
+  // just used it in a terminal through for a few minutes, and that must not
+  // read as a rule that needs none.
   assert.deepEqual(argumentsOf(Mac.Calls), [
-    [SUDO, '-n', '-l', '--', MAC.ExecPath, '--administrator-helper'],
-    [SUDO, '-n', 'true'],
+    [SUDO, '-n', '-k', '-l', '--', MAC.ExecPath, '--administrator-helper'],
+    [SUDO, '-n', '-k', 'true'],
   ]);
 
   // Linux: with what lets the app start as root at all.
@@ -314,6 +318,7 @@ test('a rule that lets this account start the helper counts as installed, and is
   assert.deepEqual(argumentsOf(Linux.Calls)[0], [
     SUDO,
     '-n',
+    '-k',
     '-l',
     '--',
     LINUX.ExecPath,
@@ -378,7 +383,7 @@ test('run from source, the rule names the app folder as well as the program', as
     sudo()
   );
   assertProbe(await ProbeHelper(Facts), INSTALLABLE, /^Not installed\./);
-  assert.deepEqual(Calls[0].Args.slice(3), [
+  assert.deepEqual(Calls[0].Args.slice(Calls[0].Args.indexOf('--') + 1), [
     '/home/op/ShowTrakClient/node_modules/electron/dist/electron',
     '--no-sandbox',
     '--ozone-platform=headless',
@@ -731,7 +736,11 @@ test('Windows: a task for a copy of the client somewhere else is not this one, a
     WINDOWS,
     windows({ Tasks: { '/query': { Code: 0, Stdout: Registered } } })
   );
-  const Manual = assertProbe(await ProbeHelper(Facts), INSTALLABLE, /somewhere else/);
+  const Manual = assertProbe(
+    await ProbeHelper(Facts),
+    INSTALLABLE,
+    /not one that starts this copy of ShowTrak Client/
+  );
   assert.match(Manual, /^schtasks \/create /);
   assert.equal(Written.length, 1, 'the task to register is ready');
 });

@@ -12,6 +12,10 @@
 //   3. ONLY WHAT CAME ENCRYPTED. The request, the catalog and the files that
 //      will run must all be the pinned server's: on a plain connection anybody
 //      on the network could have written any of the three.
+//   4. ONLY WHILE ENCRYPTED. Whoever asks (the server, the tray, run on
+//      launch) and whatever the request says or leaves out, nothing is given
+//      administrator rights unless the client is on an encrypted connection to
+//      its server at that moment.
 //
 // The helper itself is a stand-in here (its own tests are elevation-*.test.js):
 // what is checked is what this module asks of it, and when it refuses to.
@@ -53,11 +57,19 @@ function helperChild() {
 /**
  * A ScriptManager holding one script, `script-1`, with its file on disk.
  *
- *   mode      what Elevation.Mode() answers: 'helper', 'native' or null
- *   trusted   whether the catalog arrived over an encrypted connection
- *   script    merged into the catalog entry (e.g. { Elevated: true })
+ *   mode       what Elevation.Mode() answers: 'helper', 'native' or null
+ *   trusted    whether the catalog arrived over an encrypted connection
+ *   encrypted  whether the client is on an encrypted connection right now;
+ *              null: nobody has told the module how to find out
+ *   script     merged into the catalog entry (e.g. { Elevated: true })
  */
-async function setup({ mode = 'helper', trusted = true, script = {}, variables = {} } = {}) {
+async function setup({
+  mode = 'helper',
+  trusted = true,
+  encrypted = true,
+  script = {},
+  variables = {},
+} = {}) {
   const scriptsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'showtrak-elevated-scripts-'));
   const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'showtrak-elevated-profile-'));
   const scriptFolder = path.join(scriptsDir, 'script-1');
@@ -65,7 +77,8 @@ async function setup({ mode = 'helper', trusted = true, script = {}, variables =
   const scriptFile = path.join(scriptFolder, FILE);
   fs.writeFileSync(scriptFile, BODY, 'utf8');
 
-  const state = { mode, spawned: [], children: [] };
+  // autoSpawn: whether the helper reports the program started, a moment later.
+  const state = { mode, encrypted, autoSpawn: true, spawned: [], children: [] };
   const mod = loadWithMocks(MODULE_PATH, {
     '../Logger': { CreateLogger: () => createSilentLogger() },
     '../Broadcast': { Manager: { emit: () => {} } },
@@ -84,7 +97,7 @@ async function setup({ mode = 'helper', trusted = true, script = {}, variables =
           state.spawned.push(Request);
           state.children.push(Child);
           // Started, as the helper reports it, a moment later.
-          setImmediate(() => Child.emit('spawn'));
+          if (state.autoSpawn) setImmediate(() => Child.emit('spawn'));
           return Child;
         },
       },
@@ -103,6 +116,7 @@ async function setup({ mode = 'helper', trusted = true, script = {}, variables =
     Files: [{ Path: FILE, Type: 'file', Checksum: Runtime.ChecksumBuffer(Buffer.from(BODY)) }],
     ...script,
   };
+  if (encrypted !== null) mod.Manager.UseConnection(() => state.encrypted === true);
   await mod.Manager.SetScripts([entry], { Trusted: trusted });
 
   /** Run it, and end the helper's child (if one was started) with `code`. */
@@ -197,6 +211,45 @@ test('its timeout stops it through the helper', async () => {
   assert.deepEqual(H.state.children[0].killed, ['SIGTERM']);
 });
 
+test("starting the helper is not counted against the script's own timeout", async () => {
+  // The helper may have to be started before it can start the script. A
+  // script given 60ms is not failed for that: its clock starts when it does.
+  const H = await setup({ script: { Timeout: 60 } });
+  H.state.autoSpawn = false;
+  let Ended = null;
+  const Running = H.Manager.Execute('r', 'script-1', undefined, null, null, SERVER_ELEVATED);
+  Running.then((Result) => (Ended = Result));
+  while (H.state.children.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(Ended, null, 'still waiting for the helper, well past the 60ms');
+  assert.deepEqual(H.state.children[0].killed, []);
+
+  // Now it is running: from here it has its 60ms.
+  H.state.children[0].emit('spawn');
+  const [Err, Ok] = await Running;
+  assert.equal(Ok, false);
+  assert.match(Err, /timed out after 0\.1s/);
+  assert.deepEqual(H.state.children[0].killed, ['SIGTERM']);
+});
+
+test('a helper that never starts the script is given up on', async (t) => {
+  const H = await setup();
+  H.state.autoSpawn = false;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const Running = H.Manager.Execute('r', 'script-1', undefined, null, null, SERVER_ELEVATED);
+  while (H.state.children.length === 0) await settle();
+  // Far longer than the script's own 5 seconds: that clock has not started.
+  t.mock.timers.tick(39000);
+  await settle();
+  assert.deepEqual(H.state.children[0].killed, []);
+  t.mock.timers.tick(2000);
+  const [Err, Ok] = await Running;
+  assert.equal(Ok, false);
+  assert.equal(Err, 'The administrator helper did not start the script in time.');
+  // Told to stop: the broker never starts what was stopped before it began.
+  assert.deepEqual(H.state.children[0].killed, ['SIGTERM']);
+});
+
 test('quitting the app stops it through the helper too', async () => {
   const H = await setup();
   const Running = H.Manager.Execute('r', 'script-1', undefined, null, null, SERVER_ELEVATED);
@@ -275,7 +328,35 @@ test('refused without the helper, saying so', async () => {
 test('refused over a connection that is not encrypted', async () => {
   const H = await setup();
   assert.match(await refused(H, { Elevated: true, Encrypted: false }), /encrypted connection/);
-  assert.match(await refused(H, { Elevated: true }), /encrypted connection/);
+});
+
+test('a request that leaves the word out is held to the same rule', async () => {
+  // Anybody on the network can send a run over a plain connection, and can
+  // leave out how it is to be run. The catalog held (from an encrypted
+  // connection, earlier) says as administrator: that is not enough.
+  for (const options of [{ Elevated: null, Encrypted: false }, { Encrypted: false }]) {
+    const H = await setup({ script: { Elevated: true } });
+    assert.match(await refused(H, options), /needs an encrypted connection/);
+  }
+});
+
+test('refused while the client is not on an encrypted connection, whoever asks', async () => {
+  // The catalog arrived encrypted, earlier. The connection since is plain, or
+  // down: what the request says of itself changes nothing.
+  for (const options of [undefined, {}, SERVER_ELEVATED, { Elevated: null, Encrypted: true }]) {
+    const H = await setup({ encrypted: false, script: { Elevated: true } });
+    assert.match(await refused(H, options), /needs an encrypted connection/);
+    // Encrypted again, with the catalog it had: it runs.
+    H.state.encrypted = true;
+    assert.deepEqual((await H.run(options)).result, [null, true]);
+    assert.equal(H.state.spawned.length, 1);
+  }
+});
+
+test('until it is told how to find out, the connection counts as not encrypted', async () => {
+  const H = await setup({ encrypted: null, script: { Elevated: true } });
+  assert.match(await refused(H, SERVER_ELEVATED), /needs an encrypted connection/);
+  assert.match(await refused(H, undefined), /needs an encrypted connection/);
 });
 
 test('refused when the catalog did not arrive encrypted', async () => {
@@ -363,6 +444,35 @@ test('a file nobody can vouch for is not run as administrator', async () => {
   assert.match(await refused(Escaping, SERVER_ELEVATED), /not the ones the server has/);
 });
 
+test('the file that is started has to be one the catalog vouches for', async () => {
+  // The manifest names a file the server no longer has; one of that name is
+  // still lying here from an earlier deployment.
+  const Other = 'echo something the server does have\n';
+  const H = await setup({
+    script: {
+      Files: [
+        { Path: 'other.txt', Type: 'file', Checksum: Runtime.ChecksumBuffer(Buffer.from(Other)) },
+      ],
+    },
+  });
+  fs.writeFileSync(path.join(H.scriptFolder, 'other.txt'), Other, 'utf8');
+  assert.match(await refused(H, SERVER_ELEVATED), /not the ones the server has/);
+});
+
+test(
+  "a deployed file that is no longer this account's to write is replaced",
+  { skip: !POSIX },
+  async () => {
+    // A script that ran as administrator rewrote one of its own files: it is
+    // root's now. Read-only stands in for that here.
+    const H = await setup();
+    fs.chmodSync(H.scriptFile, 0o444);
+    assert.throws(() => fs.writeFileSync(H.scriptFile, 'x'), /EACCES|EPERM/);
+    H._internal.WriteDeployedFile(H.scriptFile, Buffer.from('#!/bin/sh\necho new\n'));
+    assert.equal(fs.readFileSync(H.scriptFile, 'utf8'), '#!/bin/sh\necho new\n');
+  }
+);
+
 test('an ordinary run makes no such check, as it never has', { skip: !POSIX }, async () => {
   const H = await setup();
   fs.writeFileSync(H.scriptFile, '#!/bin/sh\necho edited-locally\n', 'utf8');
@@ -378,6 +488,10 @@ test('no refusal has an em dash in it', async () => {
     await refused(await setup({ trusted: false }), SERVER_ELEVATED),
     await refused(await setup({ script: { Files: [] } }), SERVER_ELEVATED),
   ];
+  assert.match(
+    await refused(await setup({ encrypted: false, script: { Elevated: true } }), undefined),
+    /needs an encrypted connection/
+  );
   assert.equal(new Set(Reasons).size, Reasons.length);
   for (const Reason of Reasons) assert.doesNotMatch(Reason, /—/);
 });

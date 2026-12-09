@@ -255,6 +255,19 @@ test('a proof with one digit changed is refused', () => {
   }
 });
 
+test('a proof with anything after it, or written another way, is refused', () => {
+  // Read as hex without a look at it first, what follows the digits would be
+  // dropped and the rest taken as a match.
+  const Valid = Prove(SECRET, 'helper', NONCE);
+  for (const Proof of [`${Valid}zz`, `${Valid}a`, `${Valid} `, `${Valid}\n`, ` ${Valid}`]) {
+    assert.equal(ProofIsValid(SECRET, 'helper', NONCE, Proof), false, JSON.stringify(Proof));
+  }
+  // Prove writes lower case: that is the one way a proof is written.
+  assert.notEqual(Valid.toUpperCase(), Valid);
+  assert.equal(ProofIsValid(SECRET, 'helper', NONCE, Valid.toUpperCase()), false);
+  assert.equal(ProofIsValid(SECRET, 'helper', NONCE, Valid), true);
+});
+
 // --- Secrets and nonces -----------------------------------------------------
 
 test('a secret is 32 random bytes as hex, and never the same twice', () => {

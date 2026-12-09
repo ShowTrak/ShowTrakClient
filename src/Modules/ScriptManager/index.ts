@@ -67,11 +67,23 @@ let ScriptCache: ScriptCatalogWireEntry[] = [];
 // as running as administrator is only run that way when it did: on a plain
 // connection anybody on the network could have marked it.
 let CatalogTrusted = false;
+// Whether this client is, at this moment, on an encrypted connection to its
+// server. Asked of whoever owns the connection (MainClient says how, see
+// UseConnection); until somebody has, the answer is no. Nothing is run as
+// administrator while it is no, whoever asked for the run.
+let ConnectionEncrypted: () => boolean = () => false;
 let LastAppliedDeploymentFingerprint: string | null = null;
 let DeploymentStateLoaded = false;
 
 /** Applied when a script carries no usable Timeout; matches the Server's default. */
 const DEFAULT_SCRIPT_TIMEOUT_MS = 15000;
+/**
+ * How long a script run through the administrator helper may take to start.
+ * The helper may have to be started first (the broker gives that 30 seconds and
+ * says so when it fails); this is for a helper that connects and then never
+ * starts the script. The script's own Timeout only counts once it is running.
+ */
+const HELPER_START_LIMIT_MS = 40000;
 /** How long a timed-out script gets to exit on SIGTERM before it is SIGKILLed. */
 const SCRIPT_KILL_GRACE_MS = 3000;
 /** How much of a failing script's stderr is surfaced as its error. */
@@ -116,7 +128,12 @@ export interface ExecuteOptions {
    * decides.
    */
   Elevated?: boolean | null;
-  /** Whether the request arrived over an encrypted connection. */
+  /**
+   * For a run the server asked for: whether that request arrived over an
+   * encrypted connection. Left out for a run this client starts itself. Either
+   * way the client must be on an encrypted connection at that moment for the
+   * run to have administrator rights (see ResolveElevation).
+   */
   Encrypted?: boolean;
 }
 const RunningScripts = new Set<RunningScript>();
@@ -491,13 +508,19 @@ const Internal = {
     Script: ScriptCatalogWireEntry,
     Options: ExecuteOptions
   ): [string, null] | [null, boolean] {
-    const FromServer = typeof Options.Elevated === 'boolean';
-    const Wanted = FromServer ? Options.Elevated === true : Script.Elevated === true;
+    const Said = typeof Options.Elevated === 'boolean';
+    const Wanted = Said ? Options.Elevated === true : Script.Elevated === true;
     if (!Wanted) return [null, false];
     const Mode = Elevation.Mode();
     // This app already has the rights: everything it starts does too.
     if (Mode === 'native') return [null, false];
-    if (FromServer && Options.Encrypted !== true) {
+    // Whoever asked - the server, somebody at the tray, the launch action -
+    // and whether or not the request said how the script is to run: the
+    // rights are only given while this client is on an encrypted connection to
+    // its server, and a request from the server has to have come over it. On a
+    // plain connection anybody on the network can send a request, with or
+    // without that word in it.
+    if (Options.Encrypted === false || !ConnectionEncrypted()) {
       return [
         'This script is set to run as administrator, which needs an encrypted connection to the server.',
         null,
@@ -507,9 +530,7 @@ const Internal = {
     // has to have come over an encrypted connection (see VerifyDeployedFiles).
     if (!CatalogTrusted) {
       return [
-        FromServer
-          ? 'This script is set to run as administrator, and its details have not arrived over the encrypted connection yet. Try again in a moment.'
-          : 'This script is set to run as administrator, which needs an encrypted connection to the server.',
+        'This script is set to run as administrator, and its details have not arrived over the encrypted connection yet. Try again in a moment.',
         null,
       ];
     }
@@ -522,6 +543,21 @@ const Internal = {
     return [null, true];
   },
 
+  // Write one deployed file. A script that ran as administrator may have
+  // rewritten one of its own files, which is then root's and cannot be opened
+  // for writing by this account; the folder is still this account's, so the
+  // file can be taken away and written afresh.
+  WriteDeployedFile(FilePath: string, Contents: Buffer): void {
+    try {
+      fs.writeFileSync(FilePath, Contents);
+    } catch (Err) {
+      const Code = (Err as NodeJS.ErrnoException).code;
+      if (Code !== 'EACCES' && Code !== 'EPERM') throw Err;
+      fs.rmSync(FilePath, { force: true });
+      fs.writeFileSync(FilePath, Contents);
+    }
+  },
+
   // Before a script is given administrator rights: are its files here the ones
   // the server has? The catalog names every file with a checksum, and arrived
   // encrypted from the pinned server (ResolveElevation saw to that), but the
@@ -530,12 +566,31 @@ const Internal = {
   //
   // An ordinary run makes no such check, as it never has: it runs whatever was
   // last deployed.
-  async VerifyDeployedFiles(Script: ScriptCatalogWireEntry): Promise<string | null> {
+  //
+  // `EntryPoint` is the file that will be started. It has to be one of the
+  // files the catalog vouches for: a manifest can name a file the server no
+  // longer has, and one of that name may still be lying here from before.
+  async VerifyDeployedFiles(
+    Script: ScriptCatalogWireEntry,
+    EntryPoint: string
+  ): Promise<string | null> {
     const Stale =
       'This script is set to run as administrator, and its files on this client are not the ones the server has. Deploy scripts to this client and try again.';
     const Folder = Internal.ResolveScriptFolder(Script.ID);
     const Files = Array.isArray(Script.Files) ? Script.Files : [];
     if (!Folder || Files.length === 0) return Stale;
+    // Compared as the files they are on disk, not as they are spelt: Windows
+    // and macOS take `Run.bat` for `run.bat`.
+    const OnDisk = (File: string): string | null => {
+      try {
+        return fs.realpathSync.native(File);
+      } catch {
+        return null;
+      }
+    };
+    const Started = OnDisk(EntryPoint);
+    if (!Started) return Stale;
+    let EntryPointChecked = false;
     for (const File of Files) {
       if (!File || File.Type === 'directory') continue;
       const FilePath = Internal.ResolveContained(Folder, File.Path);
@@ -543,8 +598,9 @@ const Internal = {
       if (!FilePath || !File.Checksum) return Stale;
       const Actual = await ChecksumFile(FilePath, (Message) => Logger.debug(Message));
       if (Actual !== File.Checksum) return Stale;
+      if (OnDisk(FilePath) === Started) EntryPointChecked = true;
     }
-    return null;
+    return EntryPointChecked ? null : Stale;
   },
 
   async RunScriptFile(
@@ -736,19 +792,51 @@ const Internal = {
       // (server dispatch, tray, run-on-launch). On expiry the run fails at once
       // rather than waiting for 'close': a process the script launched can hold
       // the output pipes open indefinitely, so 'close' may never come.
-      if (!Settled) {
-        const Limit = Math.max(1, Number(TimeoutMs) || DEFAULT_SCRIPT_TIMEOUT_MS);
+      const Arm = (Limit: number, Message: string, Note: string): void => {
+        if (TimeoutTimer) clearTimeout(TimeoutTimer);
         TimeoutTimer = setTimeout(() => {
-          Logger.warn(`Script timed out after ${Limit}ms; stopping it: ${ScriptPath}`);
-          Tracked.Abort(`Script timed out after ${Internal.FormatTimeout(Limit)}.`);
+          Logger.warn(`${Note} after ${Limit}ms; stopping it: ${ScriptPath}`);
+          Tracked.Abort(Message);
         }, Limit);
         if (typeof TimeoutTimer.unref === 'function') TimeoutTimer.unref();
+      };
+      const ArmScriptTimeout = (): void => {
+        const Limit = Math.max(1, Number(TimeoutMs) || DEFAULT_SCRIPT_TIMEOUT_MS);
+        Arm(Limit, `Script timed out after ${Internal.FormatTimeout(Limit)}.`, 'Script timed out');
+      };
+      if (!Settled) {
+        if (ThroughHelper) {
+          // The helper may have to be started before it can start the script,
+          // and that is not the script's time: a script given three seconds
+          // would otherwise fail whenever the helper was not already running.
+          // Its own clock starts when it does. (Stopped before then, it is
+          // never started at all: see the broker.)
+          Arm(
+            HELPER_START_LIMIT_MS,
+            'The administrator helper did not start the script in time.',
+            'The administrator helper had not started the script'
+          );
+          Child.on('spawn', () => {
+            if (!Settled) ArmScriptTimeout();
+          });
+        } else {
+          ArmScriptTimeout();
+        }
       }
     });
   },
 };
 
 export const Manager = {
+  /**
+   * How this module finds out whether the client is on an encrypted connection
+   * to its server right now. Called once, by the module that owns the
+   * connection.
+   */
+  UseConnection(IsEncrypted: () => boolean): void {
+    ConnectionEncrypted = IsEncrypted;
+  },
+
   async SetScripts(
     Scripts: ScriptCatalogWireEntry[] | null | undefined,
     // Whether the catalog arrived over an encrypted connection.
@@ -849,7 +937,7 @@ export const Manager = {
         return [Refusal, false];
       }
       if (ThroughHelper) {
-        const Stale = await Internal.VerifyDeployedFiles(Script);
+        const Stale = await Internal.VerifyDeployedFiles(Script, LaunchState.ScriptPath);
         if (Stale) {
           Logger.error(`Script will not be run as administrator: ${Stale}`);
           return [Stale, false];
@@ -1018,7 +1106,7 @@ export const Manager = {
                 );
               }
 
-              fs.writeFileSync(FilePath, Contents);
+              Internal.WriteDeployedFile(FilePath, Contents);
               Logger.success(`Downloaded ${FilePath}`);
             } catch (Err) {
               const Message = `Failed to deploy ${Script.ID}/${Path}: ${(Err as Error).message}`;

@@ -325,6 +325,31 @@ test('asking again answers with what the machine says now, and tells everybody o
   assert.ok(Broadcasts.every((Sent) => Sent.length === 1 && Sent[0] === 'ElevationChanged'));
 });
 
+test('an answer to an earlier question does not replace the answer to a later one', async (t) => {
+  // Asked at launch; asked again before that was answered (the config window
+  // opened, or something was installed). The later look is of the machine as
+  // it is now: the earlier one, arriving last, describes it as it was.
+  const { Manager, System, Broadcasts } = load(t);
+  Manager.Start();
+  const Refreshed = Manager.Refresh();
+  assert.equal(System.Probes.length, 2);
+
+  System.Probes[1].Resolve(INSTALLED);
+  assert.equal((await Refreshed).Mode, 'helper');
+  assert.equal(Broadcasts.length, 1);
+
+  System.Probes[0].Resolve(NOT_INSTALLED);
+  await settled();
+  assert.equal(Manager.Status().Mode, 'helper', 'still what the latest look found');
+  assert.equal(Broadcasts.length, 1, 'and nobody is told otherwise');
+
+  // The next look is believed as ever.
+  System.Probes.length = 0;
+  const Again = Manager.Refresh();
+  System.Probes[0].Resolve(NOT_INSTALLED);
+  assert.equal((await Again).Mode, 'none');
+});
+
 test('a machine that cannot be asked says so, instead of guessing', async (t) => {
   const { Manager, System, Broadcasts, answer } = load(t);
   Manager.Start();
@@ -603,6 +628,26 @@ test('removing has the helper undo what lets it start, then lets it go', async (
   });
   assert.equal(Broadcasts.length, 3);
   assert.ok(Logged.includes('Administrator helper removed'));
+});
+
+test('removed, and the machine still starts the helper: said, not reported as removed', async (t) => {
+  // Something that is not this app's lets the account start it: a sudo rule
+  // an administrator wrote by hand, say. What this app put there is gone, and
+  // the section would otherwise sit at "Installed" after a "removed".
+  const { Manager, System, Brokers, Logged, answer } = load(t);
+  await answer(INSTALLED);
+  const Outcome = assert.rejects(Manager.Remove(), {
+    message:
+      'What ShowTrak Client installed has been removed, but something else on this machine still lets this account start the helper as administrator.',
+  });
+  await settled();
+  Brokers[0].Pipes[0].emit('close', 0, null);
+  await settled();
+  System.Probes.at(-1).Resolve(INSTALLED);
+  await Outcome;
+  assert.equal(Manager.Status().Mode, 'helper');
+  assert.equal(Manager.Status().Busy, false);
+  assert.equal(Logged.includes('Administrator helper removed'), false);
 });
 
 test('removing that fails says so, and still asks the machine how things stand', async (t) => {

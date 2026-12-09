@@ -6,7 +6,9 @@
 // rights (src/helper-main.ts). The work itself is ./helper-core; this is the
 // connection around it, and when the helper stops:
 //   - at once, when it cannot reach the client or either proof is wrong;
-//   - once the client has gone AND nothing it started still holds output open;
+//   - once the client has gone AND nothing it started still holds output open
+//     (which is also how the client lets go of a helper it has no more use
+//     for);
 //   - after a while with nothing to do, connected or not: an idle program
 //     with administrator rights is not left running.
 import { spawn } from 'child_process';
@@ -30,8 +32,13 @@ import {
   type ToHelper,
 } from './wire';
 
-/** How long the helper stays with nothing running before it stops by itself. */
-export const IDLE_EXIT_MS = 2 * 60 * 1000;
+/**
+ * How long the helper stays with nothing running before it stops by itself.
+ * The client lets an idle helper go sooner than this (see the broker's
+ * IDLE_CLOSE_MS), so that the two never cross: this is for a client that has
+ * stopped paying attention.
+ */
+export const IDLE_EXIT_MS = 5 * 60 * 1000;
 const RENDEZVOUS_TIMEOUT_MS = 10 * 1000;
 const HANDSHAKE_TIMEOUT_MS = 10 * 1000;
 const IDLE_CHECK_MS = 2000;
@@ -129,9 +136,9 @@ export async function RunHelper(Options: HelperRunOptions): Promise<number> {
     let IdleSince = Date.now();
     let Connected = false;
 
-    const Send = (Message: FromHelper): void => {
-      if (Socket.writable) Socket.write(Encode(Message));
-    };
+    // False once what has been written is waiting for the client to read it.
+    const Send = (Message: FromHelper): boolean =>
+      Socket.writable ? Socket.write(Encode(Message)) : true;
 
     const Helper = CreateHelper({
       Platform: Options.Platform,
@@ -168,6 +175,9 @@ export async function RunHelper(Options: HelperRunOptions): Promise<number> {
           return;
         }
         if (!Connected) Finish(0, 'the client has gone and nothing is left running');
+        // What a program printed before it ended may still be on its way to
+        // the client: stopping now would throw the end of it away.
+        else if (Socket.writableLength > 0) IdleSince = Date.now();
         else if (Date.now() - IdleSince >= IdleExitMs) Finish(0, 'nothing to do');
       },
       Math.min(IDLE_CHECK_MS, IdleExitMs)
@@ -218,6 +228,7 @@ export async function RunHelper(Options: HelperRunOptions): Promise<number> {
       Connected = true;
     });
     Socket.on('data', Read);
+    Socket.on('drain', () => Helper.Drained());
     Socket.on('error', (Err) => {
       if (!Connected) Finish(2, `could not reach the client: ${Err.message}`);
     });

@@ -42,7 +42,12 @@ export interface HelperDependencies {
   ): HelperPty;
   /** How a shell is started as a login shell (see Terminal/shells). */
   LoginArgs(File: string): string[];
-  Send(Message: FromHelper): void;
+  /**
+   * Answers false when the client is not keeping up and what was sent is
+   * waiting in memory: nothing more is read from what is running until
+   * `Drained` is called.
+   */
+  Send(Message: FromHelper): boolean | void;
   Log(Message: string): void;
 }
 
@@ -54,6 +59,8 @@ export interface Helper {
    * show.
    */
   Disconnect(): void;
+  /** The client has caught up with what was sent (see `Send`). */
+  Drained(): void;
   /** Nothing running, and nothing still holding output open. */
   IsIdle(): boolean;
 }
@@ -66,6 +73,8 @@ interface PipeEntry {
 interface PtyEntry {
   Kind: 'pty';
   Pty: HelperPty;
+  /** The client asked for it to be held back (the Live Terminal's own flow control). */
+  Paused: boolean;
 }
 
 const SAFE_SIGNALS = new Set(['SIGTERM', 'SIGKILL', 'SIGINT', 'SIGHUP']);
@@ -85,6 +94,20 @@ const LOGIN_FROM_CLIENT = [
 ];
 // How long a shell gets to go once its terminal has gone, before it is killed.
 const PTY_KILL_GRACE_MS = 3000;
+// What a program started as another account is not handed from the client's
+// environment: each names somewhere that belongs to whoever uses the client (a
+// runtime folder, their settings and caches, their temporary folder, their
+// session bus). Told of them, a program running as root writes there, and
+// leaves files behind that their owner can no longer change or remove.
+const NOT_FOR_ANOTHER_ACCOUNT = [
+  'XDG_RUNTIME_DIR',
+  'XDG_CONFIG_HOME',
+  'XDG_CACHE_HOME',
+  'XDG_DATA_HOME',
+  'XDG_STATE_HOME',
+  'TMPDIR',
+  'DBUS_SESSION_BUS_ADDRESS',
+];
 
 function Reason(Err: unknown): string {
   return Err instanceof Error && Err.message ? Err.message : String(Err);
@@ -106,11 +129,45 @@ function CleanEnvironment(Value: unknown): Record<string, string> {
 export function CreateHelper(Deps: HelperDependencies): Helper {
   const Entries = new Map<number, PipeEntry | PtyEntry>();
   let Connected = true;
+  // The client is not keeping up: nothing is read from what is running, so
+  // what it writes waits in the system's own (small) buffers and not, without
+  // limit, in the memory of a process that runs as administrator.
+  let Congested = false;
+
+  const Quietly = (Step: () => void): void => {
+    try {
+      Step();
+    } catch {
+      // Already gone: there is nothing to do about it.
+    }
+  };
+
+  const Hold = (Entry: PipeEntry | PtyEntry): void => {
+    if (Entry.Kind === 'pty') {
+      Quietly(() => Entry.Pty.pause());
+      return;
+    }
+    Quietly(() => Entry.Child.stdout?.pause());
+    Quietly(() => Entry.Child.stderr?.pause());
+  };
+
+  const LetGo = (Entry: PipeEntry | PtyEntry): void => {
+    if (Entry.Kind === 'pty') {
+      // Unless the client itself asked for it to be held.
+      if (!Entry.Paused) Quietly(() => Entry.Pty.resume());
+      return;
+    }
+    Quietly(() => Entry.Child.stdout?.resume());
+    Quietly(() => Entry.Child.stderr?.resume());
+  };
 
   const Send = (Message: FromHelper): void => {
     if (!Connected) return;
     try {
-      Deps.Send(Message);
+      if (Deps.Send(Message) === false && !Congested) {
+        Congested = true;
+        for (const Entry of Entries.values()) Hold(Entry);
+      }
     } catch (Err) {
       Deps.Log(`Could not send to the client: ${Reason(Err)}`);
     }
@@ -119,12 +176,14 @@ export function CreateHelper(Deps: HelperDependencies): Helper {
   /**
    * The environment a program is started with: the one the client asked for
    * (its own, with the show's variables), and on macOS and Linux the identity
-   * of the account that will run it. A program told it is root while HOME
-   * names somebody else's folder leaves root-owned files there.
+   * of the account that will run it, without what points into the folders of
+   * whoever uses the client. A program told it is root while HOME names
+   * somebody else's folder leaves root-owned files there.
    */
   const EnvironmentFor = (Asked: Record<string, string>): Record<string, string> => {
     const Result: Record<string, string> = { ...Asked, SHOWTRAK_ELEVATED: '1' };
     if (Deps.Platform === 'win32') return Result;
+    for (const Name of NOT_FOR_ANOTHER_ACCOUNT) delete Result[Name];
     if (Deps.Identity.Home) Result.HOME = Deps.Identity.Home;
     if (Deps.Identity.User) {
       Result.USER = Deps.Identity.User;
@@ -171,6 +230,7 @@ export function CreateHelper(Deps: HelperDependencies): Helper {
     }
     const Entry: PipeEntry = { Kind: 'pipe', Child };
     Entries.set(ID, Entry);
+    if (Congested) Hold(Entry);
 
     Child.on('spawn', () => Send({ T: 'started', ID, Pid: Child.pid ?? null }));
     // Output is read for as long as anything holds it open, whether or not
@@ -198,15 +258,16 @@ export function CreateHelper(Deps: HelperDependencies): Helper {
     const { ID } = Message;
     // No program named: a login shell of the account this runs as, which is
     // what "sudo -i" gives.
-    const File =
-      typeof Message.File === 'string' && Message.File.length > 0
-        ? Message.File
-        : Deps.Identity.Shell || (Deps.Platform === 'win32' ? null : '/bin/sh');
+    // Named only by text: anything else in its place is no name at all, and
+    // gets the account's own shell started its own way, not that shell with
+    // whatever arguments and environment came along.
+    const Named = typeof Message.File === 'string' && Message.File.length > 0 ? Message.File : null;
+    const File = Named ?? (Deps.Identity.Shell || (Deps.Platform === 'win32' ? null : '/bin/sh'));
     if (!File) {
       Send({ T: 'error', ID, Message: 'No shell was named' });
       return;
     }
-    const OwnShell = !Message.File;
+    const OwnShell = Named === null;
     const Args = OwnShell ? Deps.LoginArgs(File) : Message.Args;
     const Asked = CleanEnvironment(Message.Env);
     // The account's own login shell starts the way "sudo -i" starts it: from
@@ -230,7 +291,9 @@ export function CreateHelper(Deps: HelperDependencies): Helper {
       Send({ T: 'error', ID, Message: Reason(Err) });
       return;
     }
-    Entries.set(ID, { Kind: 'pty', Pty });
+    const Entry: PtyEntry = { Kind: 'pty', Pty, Paused: false };
+    Entries.set(ID, Entry);
+    if (Congested) Hold(Entry);
     Pty.onData((Data) => {
       if (typeof Data === 'string' && Data.length > 0) Send({ T: 'data', ID, S: 't', D: Data });
     });
@@ -244,14 +307,6 @@ export function CreateHelper(Deps: HelperDependencies): Helper {
       });
     });
     Send({ T: 'started', ID, Pid: Pty.pid ?? null });
-  };
-
-  const Quietly = (Step: () => void): void => {
-    try {
-      Step();
-    } catch {
-      // Already gone: there is nothing to do about it.
-    }
   };
 
   const Kill = (Entry: PipeEntry | PtyEntry, Signal: unknown): void => {
@@ -268,6 +323,8 @@ export function CreateHelper(Deps: HelperDependencies): Helper {
     Handle(Message: ToHelper): void {
       if (!Message || typeof Message !== 'object') return;
       if (Message.T === 'spawn') {
+        // Nothing new is started for a client that has gone.
+        if (!Connected) return;
         if (!Number.isInteger(Message.ID) || Entries.has(Message.ID)) return;
         if (!IsStringArray(Message.Args)) {
           Send({ T: 'error', ID: Message.ID, Message: 'The arguments were not a list of text' });
@@ -293,15 +350,23 @@ export function CreateHelper(Deps: HelperDependencies): Helper {
           Quietly(() => Entry.Pty.resize(Message.Cols, Message.Rows));
         }
       } else if (Message.T === 'pause') {
+        Entry.Paused = true;
         Quietly(() => Entry.Pty.pause());
       } else if (Message.T === 'resume') {
-        Quietly(() => Entry.Pty.resume());
+        Entry.Paused = false;
+        if (!Congested) Quietly(() => Entry.Pty.resume());
       }
     },
 
     Disconnect(): void {
       if (!Connected) return;
       Connected = false;
+      // Nothing is sent any more, so nothing waits: programs are read to their
+      // end again, as they must be (see StartPipe).
+      Congested = false;
+      for (const Entry of Entries.values()) {
+        if (Entry.Kind === 'pipe') LetGo(Entry);
+      }
       const Terminals = [...Entries.values()].filter(
         (Entry): Entry is PtyEntry => Entry.Kind === 'pty'
       );
@@ -318,6 +383,12 @@ export function CreateHelper(Deps: HelperDependencies): Helper {
         }
       }, PTY_KILL_GRACE_MS);
       if (typeof Escalation.unref === 'function') Escalation.unref();
+    },
+
+    Drained(): void {
+      if (!Congested) return;
+      Congested = false;
+      for (const Entry of Entries.values()) LetGo(Entry);
     },
 
     IsIdle(): boolean {

@@ -151,14 +151,11 @@ export function ProofIsValid(
   Nonce: string,
   Proof: unknown
 ): boolean {
-  if (typeof Proof !== 'string') return false;
+  // Exactly what Prove makes. Read as hex without this, anything after the
+  // digits would simply be dropped and the rest taken as a match.
+  if (typeof Proof !== 'string' || !/^[0-9a-f]{64}$/.test(Proof)) return false;
   const Expected = Buffer.from(Prove(Secret, Role, Nonce), 'hex');
-  let Given: Buffer;
-  try {
-    Given = Buffer.from(Proof, 'hex');
-  } catch {
-    return false;
-  }
+  const Given = Buffer.from(Proof, 'hex');
   return Given.length === Expected.length && crypto.timingSafeEqual(Given, Expected);
 }
 

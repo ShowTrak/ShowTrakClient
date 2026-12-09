@@ -13,11 +13,15 @@ import path from 'path';
 export function PrepareHelperEnvironment(
   Platform: NodeJS.Platform = process.platform,
   Env: NodeJS.ProcessEnv = process.env,
-  HomeOf: () => string = () => os.userInfo().homedir
+  HomeOf: () => string = () => os.userInfo().homedir,
+  // Whether this is the app run from source (`electron <folder>`), which is
+  // the only place the try-out switch below means anything.
+  FromSource = false
 ): string {
   // Tried out from source as the same account: stay inside wherever that
-  // run has been told to keep its files.
-  if (Env.SHOWTRAK_ELEVATION_TEST === 'direct' && Env.APPDATA) {
+  // run has been told to keep its files. Never in an installed copy: there the
+  // environment is not something to take a folder from.
+  if (FromSource && Env.SHOWTRAK_ELEVATION_TEST === 'direct' && Env.APPDATA) {
     Env.APPDATA = path.join(Env.APPDATA, 'AdministratorHelper');
     return Env.APPDATA;
   }

@@ -12,6 +12,7 @@ import path from 'path';
 import { LowerChildPriority } from '../Utils/process-priority';
 import { ParseElevatedGroups } from '../Terminal/machine';
 import {
+  AccountLabel,
   AppleScriptQuote,
   HelperCommandFor,
   InstallScript,
@@ -179,10 +180,14 @@ async function ProbePosix(Facts: SystemFacts): Promise<HelperProbe> {
   }
   const Command = CommandFor(Facts);
   // -n: never ask. -l with a command: would this be allowed? Both answer from
-  // the rules alone, without running anything as root.
+  // the rules alone, without running anything as root. -k: as if no password
+  // had been typed lately. Somebody who has just used sudo in a terminal is
+  // let through for a few minutes on the strength of that, and it would look
+  // exactly like a rule that needs no password (their sign-in is left as it
+  // is: with a command, -k only looks past it).
   const [Allowed, Everything] = await Promise.all([
-    Facts.Run(Sudo, ['-n', '-l', '--', Command.File, ...Command.Args]),
-    Facts.Run(Sudo, ['-n', 'true']),
+    Facts.Run(Sudo, ['-n', '-k', '-l', '--', Command.File, ...Command.Args]),
+    Facts.Run(Sudo, ['-n', '-k', 'true']),
   ]);
   if (Everything.Code === 0) {
     return {
@@ -277,6 +282,7 @@ async function InstallPosix(Facts: SystemFacts): Promise<ChangeResult> {
 // --- Windows -------------------------------------------------------------------
 
 interface WindowsAccount {
+  /** As the task is named after it: see launcher.AccountLabel. */
   Name: string;
   Sid: string;
   Administrator: boolean;
@@ -297,7 +303,8 @@ async function WindowsAccountOf(Facts: SystemFacts): Promise<WindowsAccount | nu
   const Parsed = ParseWhoAmI(User.Stdout);
   if (!Parsed) return null;
   return {
-    ...Parsed,
+    Name: AccountLabel(Parsed.Name, Parsed.Domain, Facts.Env.COMPUTERNAME || null),
+    Sid: Parsed.Sid,
     Administrator: ParseIsAdministrator(Groups.Stdout),
     Elevated: ParseElevatedGroups(Groups.Stdout),
   };
@@ -381,8 +388,10 @@ async function ProbeWindows(Facts: SystemFacts): Promise<HelperProbe> {
     Installed: false,
     CanInstall: XmlFile !== null,
     CanRemove: false,
+    // Another copy's, or this one's from before something changed (the client
+    // moved, the task was switched off or lost its rights).
     Detail: Task
-      ? 'Installed for a copy of ShowTrak Client that is somewhere else. Install it again for this one.'
+      ? 'A helper task is registered, but not one that starts this copy of ShowTrak Client as administrator. Install it again for this one.'
       : NOT_INSTALLED_DETAIL,
     ManualCommand: XmlFile
       ? `schtasks ${CreateArguments(TaskName, XmlFile).map(QuoteWindowsArgument).join(' ')}`

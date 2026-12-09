@@ -9,13 +9,18 @@
 // The order below matters. Where this process keeps its files is settled
 // before anything that writes one is loaded: started as root, it must never
 // leave a root-owned file in the folder the client itself writes to.
-import { PrepareHelperEnvironment } from './Modules/Elevation/helper-environment';
-
-const HelperData = PrepareHelperEnvironment();
-
 import { app } from 'electron';
 import os from 'os';
 import path from 'path';
+
+import { PrepareHelperEnvironment } from './Modules/Elevation/helper-environment';
+
+const HelperData = PrepareHelperEnvironment(
+  process.platform,
+  process.env,
+  () => os.userInfo().homedir,
+  !app.isPackaged
+);
 
 app.setPath('userData', path.join(HelperData, 'Electron'));
 // No window is ever opened, so there is nothing for a GPU process to draw.

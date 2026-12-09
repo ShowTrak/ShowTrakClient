@@ -29,6 +29,21 @@ import {
 
 /** How long a helper gets to start and connect. An app is starting, as root. */
 const CONNECT_TIMEOUT_MS = 30 * 1000;
+/**
+ * How long a helper is kept with nothing asked of it before it is let go: an
+ * idle program with administrator rights is not left running. Decided at this
+ * end, which knows what it is about to ask: a helper that left by itself could
+ * do so just as a request was on its way to it (it does have a limit of its
+ * own, a longer one, should this end forget it: see helper-process).
+ */
+export const IDLE_CLOSE_MS = 2 * 60 * 1000;
+/**
+ * The longest a folder's path (with the `st-helper-` it starts with) may be
+ * for a socket inside it to be one the system accepts: macOS stops at 104
+ * characters for the whole path, Linux at 108, and after this come six made-up
+ * characters and `/s`.
+ */
+const SOCKET_PREFIX_LIMIT = 90;
 
 export interface BrokerDependencies {
   Platform: NodeJS.Platform;
@@ -48,6 +63,7 @@ export interface BrokerDependencies {
    */
   AllowUnelevated?(): boolean;
   ConnectTimeoutMs?: number;
+  IdleCloseMs?: number;
 }
 
 /** The part of a child process the script runner uses. */
@@ -91,6 +107,8 @@ export interface Broker {
 interface Connection {
   Socket: net.Socket;
   Handlers: Map<number, { Message(Message: FromHelper): void; Lost(Why: string): void }>;
+  /** Set while nothing is asked of it: lets it go when it runs out. */
+  IdleTimer: NodeJS.Timeout | null;
 }
 
 function CleanEnvironment(Env: NodeJS.ProcessEnv | Record<string, string>): Record<string, string> {
@@ -106,6 +124,26 @@ export function CreateBroker(Deps: BrokerDependencies): Broker {
   let connecting: Promise<Connection> | null = null;
   let nextID = 1;
 
+  // Called whenever what is asked of a helper changes. With nothing left, the
+  // clock starts; with something, it stops.
+  const NoteWork = (Current: Connection): void => {
+    if (Current.IdleTimer) {
+      clearTimeout(Current.IdleTimer);
+      Current.IdleTimer = null;
+    }
+    if (connection !== Current || Current.Handlers.size > 0) return;
+    Current.IdleTimer = setTimeout(() => {
+      Current.IdleTimer = null;
+      if (connection !== Current || Current.Handlers.size > 0) return;
+      // Not used for anything new from here on: what is asked next gets a
+      // helper of its own. This one ends once this end has gone.
+      connection = null;
+      Deps.Log('Administrator helper let go: nothing to do');
+      Current.Socket.end();
+    }, Deps.IdleCloseMs ?? IDLE_CLOSE_MS);
+    if (typeof Current.IdleTimer.unref === 'function') Current.IdleTimer.unref();
+  };
+
   const Listen = (): Promise<{ Server: net.Server; Address: string; Folder: string | null }> =>
     new Promise((Resolve, Reject) => {
       const Server = net.createServer();
@@ -115,13 +153,23 @@ export function CreateBroker(Deps: BrokerDependencies): Broker {
         Address = `\\\\.\\pipe\\showtrak-client-helper-${NewNonce()}`;
       } else {
         // A folder only this account can enter, so nobody else can reach the
-        // socket in it, or put one of their own in its place.
-        Folder = fs.mkdtempSync(path.join(Deps.TempDirectory, 'st-helper-'));
+        // socket in it, or put one of their own in its place. A socket's path
+        // can only be so long (about a hundred characters): where this
+        // account's temporary folder is deeper than that, the folder is made
+        // in /tmp instead, closed to everybody else just the same.
+        const Prefix = path.join(Deps.TempDirectory, 'st-helper-');
+        Folder = fs.mkdtempSync(
+          Prefix.length > SOCKET_PREFIX_LIMIT ? path.join('/tmp', 'st-helper-') : Prefix
+        );
         Address = path.join(Folder, 's');
       }
-      Server.once('error', Reject);
+      Server.once('error', (Err) => {
+        // Nothing will ever listen there: the folder made for it goes too.
+        if (Folder) fs.rm(Folder, { recursive: true, force: true }, () => {});
+        Reject(new Error(`The administrator helper has nowhere to connect to: ${Err.message}`));
+      });
       Server.listen(Address, () => {
-        Server.removeListener('error', Reject);
+        Server.removeAllListeners('error');
         Resolve({ Server, Address, Folder });
       });
     });
@@ -165,7 +213,7 @@ export function CreateBroker(Deps: BrokerDependencies): Broker {
         Candidate = Socket;
         const Nonce = NewNonce();
         let Ready = false;
-        const Current: Connection = { Socket, Handlers: new Map() };
+        const Current: Connection = { Socket, Handlers: new Map(), IdleTimer: null };
 
         const Read = CreateReader<FromHelper>(
           (Message) => {
@@ -192,6 +240,8 @@ export function CreateBroker(Deps: BrokerDependencies): Broker {
               connection = Current;
               Deps.Log(`Administrator helper connected (process ${Message.Pid})`);
               Resolve(Current);
+              // Whoever it was started for may have changed their mind.
+              NoteWork(Current);
               return;
             }
             if ('ID' in Message) Current.Handlers.get(Message.ID)?.Message(Message);
@@ -211,6 +261,8 @@ export function CreateBroker(Deps: BrokerDependencies): Broker {
             return;
           }
           if (connection === Current) connection = null;
+          if (Current.IdleTimer) clearTimeout(Current.IdleTimer);
+          Current.IdleTimer = null;
           const Open = [...Current.Handlers.values()];
           Current.Handlers.clear();
           for (const Handler of Open) Handler.Lost('The administrator helper stopped');
@@ -257,18 +309,28 @@ export function CreateBroker(Deps: BrokerDependencies): Broker {
       Child.signalCode = null;
       let Target: Connection | null = null;
       let Over = false;
-      // Asked to stop before it was even started: said as soon as it can be.
-      let PendingKill: NodeJS.Signals | 'default' | null = null;
 
       const Finish = (): void => {
         Over = true;
-        Target?.Handlers.delete(ID);
+        if (Target) {
+          Target.Handlers.delete(ID);
+          NoteWork(Target);
+        }
       };
 
       Child.kill = (Signal?: NodeJS.Signals): boolean => {
         if (Over) return false;
         if (!Target) {
-          PendingKill = Signal ?? 'default';
+          // Asked to stop before the helper had even been asked to start it
+          // (the helper itself may still be starting): it is never started.
+          // Whoever stopped it has moved on, and a run reported as stopped
+          // must not begin afterwards, as administrator, with nobody waiting.
+          Over = true;
+          Child.signalCode = Signal ?? 'SIGTERM';
+          setImmediate(() => {
+            Child.emit('exit', null, Child.signalCode);
+            Child.emit('close', null, Child.signalCode);
+          });
           return true;
         }
         Send(Target, { T: 'kill', ID, ...(Signal ? { Signal } : {}) });
@@ -277,6 +339,7 @@ export function CreateBroker(Deps: BrokerDependencies): Broker {
 
       Connected()
         .then((Current) => {
+          if (Over) return;
           Target = Current;
           Current.Handlers.set(ID, {
             Message(Message: FromHelper): void {
@@ -313,6 +376,7 @@ export function CreateBroker(Deps: BrokerDependencies): Broker {
               Child.emit('error', new Error(Why));
             },
           });
+          NoteWork(Current);
           Send(Current, {
             T: 'spawn',
             ID,
@@ -322,13 +386,6 @@ export function CreateBroker(Deps: BrokerDependencies): Broker {
             Cwd: Request.Cwd,
             Env: CleanEnvironment(Request.Env),
           });
-          if (PendingKill) {
-            Send(Current, {
-              T: 'kill',
-              ID,
-              ...(PendingKill === 'default' ? {} : { Signal: PendingKill }),
-            });
-          }
         })
         .catch((Err: unknown) => {
           if (Over) return;
@@ -353,10 +410,15 @@ export function CreateBroker(Deps: BrokerDependencies): Broker {
       const Tell = (Message: ToHelper): void => {
         if (Target && !Over) Send(Target, Message);
       };
+      const Forget = (): void => {
+        if (!Target) return;
+        Target.Handlers.delete(ID);
+        NoteWork(Target);
+      };
       const Exit = (Event: { exitCode: number; signal?: number }): void => {
         if (Over) return;
         Over = true;
-        Target?.Handlers.delete(ID);
+        Forget();
         if (ExitListener) ExitListener(Event);
         else EarlyExit = Event;
       };
@@ -385,7 +447,7 @@ export function CreateBroker(Deps: BrokerDependencies): Broker {
                     return;
                   case 'error':
                     Over = true;
-                    Current.Handlers.delete(ID);
+                    Forget();
                     Reject(new Error(Message.Message));
                     return;
                 }
@@ -399,6 +461,7 @@ export function CreateBroker(Deps: BrokerDependencies): Broker {
                 Exit({ exitCode: 1 });
               },
             });
+            NoteWork(Current);
             Send(Current, {
               T: 'spawn',
               ID,
@@ -447,6 +510,8 @@ export function CreateBroker(Deps: BrokerDependencies): Broker {
       // Not used for anything new from here on: what is asked next gets a
       // helper of its own. What has been said is still sent before it closes.
       connection = null;
+      if (Current.IdleTimer) clearTimeout(Current.IdleTimer);
+      Current.IdleTimer = null;
       Current.Socket.end();
     },
   };

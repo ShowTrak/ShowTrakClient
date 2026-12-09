@@ -21,6 +21,12 @@ function createFakeChild(Pid) {
   Child.pid = Pid;
   Child.stdout = new EventEmitter();
   Child.stderr = new EventEmitter();
+  // Held back and let go again, as a real stream is: recorded.
+  for (const Stream of [Child.stdout, Child.stderr]) {
+    Stream.flow = [];
+    Stream.pause = () => Stream.flow.push('pause');
+    Stream.resume = () => Stream.flow.push('resume');
+  }
   Child.killed = [];
   Child.kill = (Signal) => Child.killed.push(Signal);
   // There for the taking, so that leaving it alone is a choice.
@@ -359,6 +365,20 @@ test('an empty name is no name: still the login shell, started its own way', () 
   assert.equal(Ptys[0].File, '/bin/bash');
   // The client's arguments were for a program it did not name.
   assert.deepEqual(Ptys[0].Args, ['--login-for=/bin/bash']);
+});
+
+test('a name that is not text is no name either', () => {
+  // Only reachable with a message no client of ours sends: the account's own
+  // shell must not be started with arguments and an environment that came
+  // along for something else.
+  for (const File of [42, true, {}, ['sh']]) {
+    const { Helper, Ptys } = load();
+    Helper.Handle(pty({ File, Args: ['-c', 'id'], Env: { SECRET: 'x', TERM: 'xterm' } }));
+    assert.equal(Ptys[0].File, '/bin/bash', JSON.stringify(File));
+    assert.deepEqual(Ptys[0].Args, ['--login-for=/bin/bash'], JSON.stringify(File));
+    assert.equal(Ptys[0].Options.env.SECRET, undefined, JSON.stringify(File));
+    assert.equal(Ptys[0].Options.env.TERM, 'xterm', JSON.stringify(File));
+  }
 });
 
 test('an account with no shell of its own gets sh, and on Windows an error', () => {
@@ -966,6 +986,16 @@ test('nothing is sent once the client has gone', (t) => {
   assert.equal(Helper.IsIdle(), true);
 });
 
+test('nothing new is started once the client has gone', () => {
+  const { Helper, Children, Ptys } = load();
+  Helper.Disconnect();
+  Helper.Handle(pipe({ ID: 1 }));
+  Helper.Handle(pty({ ID: 2 }));
+  assert.equal(Children.length, 0);
+  assert.equal(Ptys.length, 0);
+  assert.equal(Helper.IsIdle(), true);
+});
+
 test('the client going twice is the client going once', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { Helper, Ptys } = load();
@@ -1010,4 +1040,149 @@ test('the helper is idle only when everything it started has ended', () => {
   assert.equal(Helper.IsIdle(), false);
   Children[1].emit('close', 1, null);
   assert.equal(Helper.IsIdle(), true);
+});
+
+// --- A client that is not keeping up ---------------------------------------------
+// What has been sent and not yet read waits in the helper's memory, and the
+// helper runs as administrator: a program that prints without end must wait
+// for the client, not fill that memory.
+
+// A helper whose client says, with every message, whether it is keeping up.
+function loadWithRoom() {
+  const State = { Room: true, Sent: [] };
+  const Loaded = load({
+    Send: (Message) => {
+      State.Sent.push(Message);
+      return State.Room;
+    },
+  });
+  return { ...Loaded, State };
+}
+
+test('when the client is not keeping up, nothing more is read until it has caught up', () => {
+  const { Helper, Children, Ptys, State } = loadWithRoom();
+  Helper.Handle(pipe({ ID: 1 }));
+  Helper.Handle(pty({ ID: 2 }));
+  Children[0].emit('spawn');
+  Children[0].stdout.emit('data', Buffer.from('fine so far\n'));
+  assert.deepEqual(Children[0].stdout.flow, []);
+  assert.deepEqual(Ptys[0].flow, []);
+
+  // This one is sent, and waits.
+  State.Room = false;
+  Children[0].stdout.emit('data', Buffer.from('too much\n'));
+  assert.deepEqual(Children[0].stdout.flow, ['pause']);
+  assert.deepEqual(Children[0].stderr.flow, ['pause']);
+  assert.deepEqual(Ptys[0].flow, ['pause']);
+  // What was already on its way out of the program still goes; nothing is
+  // held twice.
+  Children[0].stderr.emit('data', Buffer.from('and this\n'));
+  assert.deepEqual(Children[0].stdout.flow, ['pause']);
+  assert.equal(State.Sent.filter((Message) => Message.T === 'data').length, 3);
+
+  // Something started meanwhile is held from the start.
+  Helper.Handle(pipe({ ID: 3 }));
+  assert.deepEqual(Children[1].stdout.flow, ['pause']);
+  Helper.Handle(pty({ ID: 4 }));
+  assert.deepEqual(Ptys[1].flow, ['pause']);
+
+  State.Room = true;
+  Helper.Drained();
+  for (const Child of Children) {
+    assert.deepEqual(Child.stdout.flow, ['pause', 'resume']);
+    assert.deepEqual(Child.stderr.flow, ['pause', 'resume']);
+  }
+  for (const Pty of Ptys) assert.deepEqual(Pty.flow, ['pause', 'resume']);
+  // Caught up once is caught up once.
+  Helper.Drained();
+  assert.deepEqual(Children[0].stdout.flow, ['pause', 'resume']);
+});
+
+test('a terminal the client itself is holding stays held when the helper has caught up', () => {
+  const { Helper, Ptys, State } = loadWithRoom();
+  Helper.Handle(pty({ ID: 1 }));
+  Helper.Handle(pty({ ID: 2 }));
+  // The Live Terminal's own flow control: the first is held by the client.
+  Helper.Handle({ T: 'pause', ID: 1 });
+  assert.deepEqual(Ptys[0].flow, ['pause']);
+
+  State.Room = false;
+  Ptys[1].data('a screenful');
+  // Let go by the client while nothing can be sent: it waits for that too.
+  Helper.Handle({ T: 'pause', ID: 2 });
+  Helper.Handle({ T: 'resume', ID: 2 });
+  assert.equal(Ptys[1].flow.at(-1), 'pause');
+
+  State.Room = true;
+  Helper.Drained();
+  assert.equal(Ptys[0].flow.at(-1), 'pause', 'still held: the client has not let it go');
+  assert.equal(Ptys[1].flow.at(-1), 'resume');
+  Helper.Handle({ T: 'resume', ID: 1 });
+  assert.equal(Ptys[0].flow.at(-1), 'resume');
+});
+
+test('once the client has gone, programs are read to their end again', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { Helper, Children, State } = loadWithRoom();
+  Helper.Handle(pipe({ ID: 1 }));
+  State.Room = false;
+  Children[0].stdout.emit('data', Buffer.from('held\n'));
+  assert.deepEqual(Children[0].stdout.flow, ['pause']);
+
+  // Nothing is sent any more, so nothing waits: a program the script started
+  // may hold these pipes for the rest of the show, and must never block on
+  // them.
+  Helper.Disconnect();
+  assert.deepEqual(Children[0].stdout.flow, ['pause', 'resume']);
+  assert.deepEqual(Children[0].stderr.flow, ['pause', 'resume']);
+  State.Sent.length = 0;
+  Children[0].stdout.emit('data', Buffer.from('read and dropped\n'));
+  assert.deepEqual(State.Sent, []);
+  assert.deepEqual(Children[0].stdout.flow, ['pause', 'resume']);
+});
+
+test('a client that says nothing about keeping up is taken to be keeping up', () => {
+  // `Send` answering nothing at all (as it did before there was anything to
+  // answer) holds nothing back.
+  const { Helper, Children } = load();
+  Helper.Handle(pipe());
+  Children[0].stdout.emit('data', Buffer.from('x'));
+  assert.deepEqual(Children[0].stdout.flow, []);
+});
+
+// --- Whose folders a program is pointed at -------------------------------------------
+
+test('a program run as another account is not pointed at the folders of whoever uses the client', () => {
+  const Theirs = {
+    XDG_RUNTIME_DIR: '/run/user/1000',
+    XDG_CONFIG_HOME: '/home/op/.config',
+    XDG_CACHE_HOME: '/home/op/.cache',
+    XDG_DATA_HOME: '/home/op/.local/share',
+    XDG_STATE_HOME: '/home/op/.local/state',
+    TMPDIR: '/var/folders/zz/op/T/',
+    DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus',
+  };
+  const Kept = {
+    PATH: '/usr/bin',
+    DISPLAY: ':0',
+    LANG: 'en_GB.UTF-8',
+    SHOWTRAK_VAR_ROOM: 'Studio 1',
+  };
+  for (const Platform of ['linux', 'darwin']) {
+    const { Helper, Children, Ptys } = load({ Platform });
+    Helper.Handle(pipe({ ID: 1, Env: { ...Theirs, ...Kept } }));
+    // A named program on a terminal keeps what the client asked for, less the same.
+    Helper.Handle(pty({ ID: 2, File: '/usr/bin/top', Env: { ...Theirs, ...Kept } }));
+    for (const Env of [Children[0].Options.env, Ptys[0].Options.env]) {
+      for (const Name of Object.keys(Theirs))
+        assert.equal(Env[Name], undefined, `${Platform} ${Name}`);
+      for (const [Name, Value] of Object.entries(Kept))
+        assert.equal(Env[Name], Value, `${Platform} ${Name}`);
+      assert.equal(Env.HOME, '/root');
+    }
+  }
+  // Windows: the same account, elevated. Its folders are its own.
+  const Windows = load({ Platform: 'win32' });
+  Windows.Helper.Handle(pipe({ Env: { ...Theirs, ...Kept } }));
+  assert.equal(Windows.Children[0].Options.env.TMPDIR, Theirs.TMPDIR);
 });

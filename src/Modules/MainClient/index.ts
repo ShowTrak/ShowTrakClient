@@ -62,6 +62,8 @@ const FULL_LIST_RESYNC_INTERVAL_MS = 60000;
 const USB_TOPOLOGY_RESYNC_DELAY_MS = 2000;
 
 let Socket: ShowTrakSocket | null = null;
+// The connection, when it is the encrypted one: what `IsEncrypted` goes by.
+let SecureSocket: ShowTrakSocket | null = null;
 let heartbeatInterval: NodeJS.Timeout | null = null;
 let sysInfoInterval: NodeJS.Timeout | null = null;
 let deviceListInterval: NodeJS.Timeout | null = null;
@@ -479,6 +481,14 @@ async function RunLaunchSequence(
 }
 
 export const Manager = {
+  /**
+   * Whether this client is, at this moment, connected to its server over an
+   * encrypted connection: the one held to the pinned certificate, and up.
+   */
+  IsEncrypted(): boolean {
+    return Socket !== null && Socket === SecureSocket && Socket.connected === true;
+  },
+
   async Terminate(): Promise<void> {
     clearIntervals();
     try {
@@ -513,6 +523,7 @@ export const Manager = {
     if (Socket) {
       Socket.disconnect();
       Socket = null;
+      SecureSocket = null;
       Logger.log('MainClientManager terminated.');
     } else {
       Logger.log('No active socket to terminate.');
@@ -574,6 +585,7 @@ export const Manager = {
     // have replaced) keeps each handler emitting on the connection it belongs
     // to, and gives the compiler a non-null value to work with inside closures.
     const ActiveSocket: ShowTrakSocket = Socket;
+    SecureSocket = Secure ? ActiveSocket : null;
     const IsCurrent = () => ActiveSocket === Socket;
 
     // Replace this connection with one on the other transport.
@@ -1099,3 +1111,11 @@ export const Manager = {
     }
   },
 };
+
+// A script is only run as administrator while this client is on an encrypted
+// connection to its server. This is how the script runner finds out, for the
+// runs nobody on a connection asked for as well (the tray, run on launch).
+// Guarded for unit tests that provide a partial ScriptManager mock.
+if (ScriptManager && typeof ScriptManager.UseConnection === 'function') {
+  ScriptManager.UseConnection(() => Manager.IsEncrypted());
+}

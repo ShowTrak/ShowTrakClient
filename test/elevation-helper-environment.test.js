@@ -140,7 +140,7 @@ test('tried out as the same account, the helper stays inside the folder that run
   for (const Platform of ['win32', 'darwin', 'linux']) {
     const Env = { SHOWTRAK_ELEVATION_TEST: 'direct', APPDATA: Base, HOME: '/Users/op' };
     const Lookup = homeOf('/var/root');
-    const Folder = PrepareHelperEnvironment(Platform, Env, Lookup);
+    const Folder = PrepareHelperEnvironment(Platform, Env, Lookup, true);
     assert.equal(Folder, path.join(Base, 'AdministratorHelper'), Platform);
     assert.equal(Env.APPDATA, Folder, Platform);
     // It is the same account: its home is left alone, and nobody is asked.
@@ -149,10 +149,22 @@ test('tried out as the same account, the helper stays inside the folder that run
   }
 });
 
+test('an installed copy takes no folder from its environment, whatever the switch says', () => {
+  // The try-out switch is for the app run from source. Anywhere else, a helper
+  // with administrator rights does not keep its files where a variable says.
+  for (const FromSource of [undefined, false]) {
+    const Env = { SHOWTRAK_ELEVATION_TEST: 'direct', APPDATA: '/tmp/anywhere', HOME: '/home/op' };
+    const Folder = PrepareHelperEnvironment('linux', Env, homeOf('/root'), FromSource);
+    assert.equal(Folder, '/root/.local/share/ShowTrakClientHelper');
+    assert.equal(Env.APPDATA, Folder);
+    assert.equal(Env.HOME, '/root');
+  }
+});
+
 test('with no folder given, a try-out goes where a real helper would', () => {
   for (const Given of [{}, { APPDATA: '' }]) {
     const Env = { SHOWTRAK_ELEVATION_TEST: 'direct', HOME: '/home/op', ...Given };
-    const Folder = PrepareHelperEnvironment('linux', Env, homeOf('/root'));
+    const Folder = PrepareHelperEnvironment('linux', Env, homeOf('/root'), true);
     assert.equal(Folder, '/root/.local/share/ShowTrakClientHelper');
     assert.equal(Env.HOME, '/root');
   }

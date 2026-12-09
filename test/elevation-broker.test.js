@@ -206,7 +206,7 @@ function createHarness(t, Options = {}) {
         return Pty;
       },
       Log: (Message) => Helper.Log.push(Message),
-      IdleExitMs: IDLE_MS,
+      IdleExitMs: Options.HelperIdleMs ?? IDLE_MS,
       IsElevated: async () => {
         // The helper's end of the connection is its own, and the one way to
         // cut it the way the system does when the helper's process is killed
@@ -269,6 +269,7 @@ function createHarness(t, Options = {}) {
       if (Options.CleanupThrows) throw new Error('the note has gone already');
     },
     ConnectTimeoutMs: Options.ConnectTimeoutMs ?? WAIT_MS,
+    ...(Options.IdleCloseMs ? { IdleCloseMs: Options.IdleCloseMs } : {}),
     ...(Options.AllowUnelevated ? { AllowUnelevated: Options.AllowUnelevated } : {}),
     Start(Meeting, OnEnded) {
       Harness.Meetings.push(Meeting);
@@ -409,25 +410,47 @@ test('a program that does not exist fails to start, and that is all that is hear
 
 // --- Stopping a program ----------------------------------------------------------
 
-test('a program asked to stop before it has started is stopped as soon as it has', async (t) => {
-  const { Broker, held } = createHarness(t);
-  const Default = Broker.SpawnPipe(held('default'));
-  const Named = Broker.SpawnPipe(held('named'));
+test('a program asked to stop before the helper had it is never started', async (t) => {
+  // Stopped while the helper itself was still starting (a timeout, the app
+  // quitting): whoever asked has been told it is over. It must not then begin,
+  // as administrator, with nobody waiting for it.
+  let Helper = null;
+  const { Broker } = createHarness(t, {
+    Start: (Meeting, _OnEnded, Harness) => {
+      Helper = Harness.connectPeer(Meeting, (Message, Peer) => {
+        if (Message.T === 'challenge') Peer.Send(hello(Meeting, Message));
+        if (Message.T === 'spawn') Peer.Send({ T: 'started', ID: Message.ID, Pid: 777 });
+      });
+    },
+  });
+  const Default = Broker.SpawnPipe(program('process.stdout.write("ran")'));
+  const Named = Broker.SpawnPipe(program('process.stdout.write("ran")'));
   assert.equal(Default.kill(), true);
   assert.equal(Named.kill('SIGKILL'), true);
+  // Already over: there is nothing left to stop.
+  assert.equal(Default.kill(), false);
 
   const [First, Second] = await Promise.all([watch(Default).ended(), watch(Named).ended()]);
-  assert.deepEqual(First.Events.slice(-2), [
+  assert.deepEqual(First.Events, [
     ['exit', null, 'SIGTERM'],
     ['close', null, 'SIGTERM'],
   ]);
-  assert.deepEqual(Second.Events.slice(-2), [
+  assert.deepEqual(Second.Events, [
     ['exit', null, 'SIGKILL'],
     ['close', null, 'SIGKILL'],
   ]);
   assert.equal(Default.exitCode, null);
   assert.equal(Default.signalCode, 'SIGTERM');
   assert.equal(Named.signalCode, 'SIGKILL');
+
+  // The helper that was being started for them connects, and is asked nothing
+  // of them: what is asked next is the first thing it hears.
+  const After = await watch(Broker.SpawnPipe(program('process.stdout.write("after")'))).Child;
+  await until(() => Helper.Received.some((Message) => Message.T === 'spawn'), 'the next request');
+  const Asked = Helper.Received.filter((Message) => Message.T === 'spawn' || Message.T === 'kill');
+  assert.equal(Asked.length, 1);
+  assert.deepEqual(Asked[0].Args.at(-1), 'process.stdout.write("after")');
+  assert.equal(After.signalCode, null);
 });
 
 test('a running program is stopped when asked, and there is nothing to stop once it has ended', async (t) => {
@@ -1079,4 +1102,86 @@ test('a helper with nothing to do stops by itself, but never while something is 
   const Again = await watch(Broker.SpawnPipe(program('process.stdout.write("again")'))).ended();
   assert.equal(Again.out(), 'again');
   assert.equal(Meetings.length, 2);
+});
+
+test(
+  'a temporary folder too deep for a socket does not stop the helper being started',
+  { skip: !POSIX },
+  async (t) => {
+    // A socket's whole path can be about a hundred characters. This account's
+    // temporary folder can be longer than that by itself.
+    const Deep = path.join(os.tmpdir(), 'st-deep-' + 'x'.repeat(110));
+    fs.mkdirSync(Deep, { recursive: true });
+    t.after(() => fs.rmSync(Deep, { recursive: true, force: true }));
+    const { Broker, Meetings } = createHarness(t, { TempDirectory: Deep });
+    const Ran = await watch(Broker.SpawnPipe(program('process.stdout.write("ran")'))).ended();
+    assert.equal(Ran.out(), 'ran');
+    // Somewhere short instead, and still a folder nobody else can enter.
+    const Folder = socketFolder(Meetings[0]);
+    assert.ok(Meetings[0].Socket.length < 100, Meetings[0].Socket);
+    assert.equal(path.dirname(Folder), '/tmp');
+    assert.deepEqual(fs.readdirSync(Deep), [], 'nothing was left in the folder that was too deep');
+  }
+);
+
+// --- Letting an idle helper go ------------------------------------------------------
+// The client decides: it knows what it is about to ask. A helper that left by
+// itself could do so just as a request was on its way to it; its own limit is
+// the longer one, for a client that has stopped paying attention.
+
+test('the client lets a helper with nothing to do go, and starts another when one is needed', async (t) => {
+  const { Broker, Helpers, Meetings, Logs } = createHarness(t, {
+    IdleCloseMs: IDLE_MS,
+    // The helper's own limit is far away: if it stops, the client let it go.
+    HelperIdleMs: WAIT_MS * 3,
+  });
+  // Runs for several times as long as an idle helper is kept.
+  const Slow = await watch(
+    Broker.SpawnPipe(program(`setTimeout(() => process.stdout.write("done"), ${IDLE_MS * 6});`))
+  ).ended();
+  assert.equal(Slow.out(), 'done', 'never let go while something was running');
+  assert.equal(Meetings.length, 1);
+
+  assert.equal(await within(Helpers[0].Done, 'the helper to stop'), 0);
+  assert.equal(Helpers[0].Log.at(-1), 'Stopping: the client has gone and nothing is left running');
+  assert.equal(Broker.IsConnected(), false);
+  assert.ok(Logs.includes('Administrator helper let go: nothing to do'), Logs.join(' | '));
+
+  // Needed again, one is started again.
+  const Again = await watch(Broker.SpawnPipe(program('process.stdout.write("again")'))).ended();
+  assert.equal(Again.out(), 'again');
+  assert.equal(Meetings.length, 2);
+});
+
+test('a helper is kept for as long as a terminal is open in it', async (t) => {
+  const { Broker, Helpers, Meetings } = createHarness(t, {
+    IdleCloseMs: IDLE_MS,
+    HelperIdleMs: WAIT_MS * 3,
+  });
+  const Terminal = Broker.SpawnPty(shell());
+  await within(Terminal.Started, 'the terminal to open');
+  await new Promise((Resolve) => setTimeout(Resolve, IDLE_MS * 6));
+  assert.equal(Broker.IsConnected(), true);
+  assert.equal(Helpers[0].Code, undefined);
+
+  // Closed, the helper has nothing left: it is let go.
+  const Ended = new Promise((Resolve) => Terminal.onExit(Resolve));
+  Terminal.kill();
+  await within(Ended, 'the terminal to close');
+  assert.equal(await within(Helpers[0].Done, 'the helper to stop'), 0);
+  assert.equal(Meetings.length, 1);
+});
+
+test('a helper started for something that was stopped meanwhile is let go as well', async (t) => {
+  const { Broker, Helpers } = createHarness(t, {
+    IdleCloseMs: IDLE_MS,
+    HelperIdleMs: WAIT_MS * 3,
+  });
+  const Child = Broker.SpawnPipe(program('process.stdout.write("ran")'));
+  Child.kill();
+  const Seen = await watch(Child).ended();
+  assert.equal(Seen.out(), '');
+  await until(() => Helpers.length === 1, 'the helper to have been started');
+  assert.equal(await within(Helpers[0].Done, 'the helper to stop'), 0);
+  assert.equal(Helpers[0].Log.at(-1), 'Stopping: the client has gone and nothing is left running');
 });
