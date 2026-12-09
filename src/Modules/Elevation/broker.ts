@@ -29,6 +29,11 @@ import {
 
 /** How long a helper gets to start and connect. An app is starting, as root. */
 const CONNECT_TIMEOUT_MS = 30 * 1000;
+// A start that fails this soon is tried once more straight away: Task
+// Scheduler and sudo both have moments of saying no (the task still marked
+// as running from the helper that has just ended, say). One that took longer
+// has already used up most of what whoever is waiting will wait.
+const QUICK_FAILURE_MS = 5 * 1000;
 /**
  * How long a helper is kept with nothing asked of it before it is let go: an
  * idle program with administrator rights is not left running. Decided at this
@@ -62,8 +67,16 @@ export interface BrokerDependencies {
    * no administrator rights is then used anyway.
    */
   AllowUnelevated?(): boolean;
+  /**
+   * The helper could not be started, a second try included. Told once for each
+   * failure, however many things were waiting for it.
+   */
+  OnStartFailed?(Why: string): void;
+  /** A helper has started and proved itself. */
+  OnStarted?(): void;
   ConnectTimeoutMs?: number;
   IdleCloseMs?: number;
+  QuickFailureMs?: number;
 }
 
 /** The part of a child process the script runner uses. */
@@ -100,6 +113,8 @@ export interface Broker {
   SpawnPipe(Request: SpawnRequest): ElevatedProcess;
   SpawnPty(Request: PtyRequest): ElevatedPty;
   IsConnected(): boolean;
+  /** Start the helper now, with nothing for it to do yet. Rejects when it will not start. */
+  Try(): Promise<void>;
   /** Let the helper go. It ends once nothing it started is left. */
   Close(): void;
 }
@@ -287,9 +302,27 @@ export function CreateBroker(Deps: BrokerDependencies): Broker {
   const Connected = (): Promise<Connection> => {
     if (connection) return Promise.resolve(connection);
     if (!connecting) {
-      connecting = Connect().finally(() => {
-        connecting = null;
-      });
+      const Began = Date.now();
+      connecting = Connect()
+        .catch((Err: unknown) => {
+          const Why = Err instanceof Error ? Err.message : String(Err);
+          if (Date.now() - Began >= (Deps.QuickFailureMs ?? QUICK_FAILURE_MS)) throw Err;
+          Deps.Log(`${Why}; trying once more`);
+          return Connect();
+        })
+        .then(
+          (Current) => {
+            Deps.OnStarted?.();
+            return Current;
+          },
+          (Err: unknown) => {
+            Deps.OnStartFailed?.(Err instanceof Error ? Err.message : String(Err));
+            throw Err;
+          }
+        )
+        .finally(() => {
+          connecting = null;
+        });
     }
     return connecting;
   };
@@ -502,6 +535,10 @@ export function CreateBroker(Deps: BrokerDependencies): Broker {
 
     IsConnected(): boolean {
       return connection !== null;
+    },
+
+    Try(): Promise<void> {
+      return Connected().then(() => undefined);
     },
 
     Close(): void {

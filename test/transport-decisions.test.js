@@ -78,16 +78,12 @@ test('a server that is not there is told apart from one that answered badly', ()
   }
 });
 
-test('TLS failing with the server reachable falls back to plain after two tries', () => {
+test('TLS failing with the server reachable never sends a pinned client to plain', () => {
+  // Falling back is exactly what someone in the way, or another server at that
+  // address, would be trying to cause. Told "required" or not makes no difference.
   assert.equal(TRANSPORT_SWITCH_AFTER_FAILURES, 2);
-  assert.equal(TransportAfterFailures('secure', trust(), 1), 'secure');
-  assert.equal(TransportAfterFailures('secure', trust(), 2), 'plain');
-  assert.equal(TransportAfterFailures('secure', trust(), 9), 'plain');
-});
-
-test('a client told encryption is required never falls back', () => {
-  // Falling back is exactly what someone intercepting the connection wants.
-  for (const Failures of [2, 3, 50, 5000]) {
+  for (const Failures of [1, 2, 3, 50, 5000]) {
+    assert.equal(TransportAfterFailures('secure', trust(), Failures), 'secure');
     assert.equal(TransportAfterFailures('secure', trust({ Required: true }), Failures), 'secure');
   }
 });
@@ -121,19 +117,20 @@ test('no offer, no action', () => {
 test('plain: a certificate is an invitation to switch to TLS', () => {
   const Offer = { Certificate: CERT_A, Required: false };
   assert.deepEqual(DecideOnOffer('plain', null, Offer), { Kind: 'upgrade' });
-  // Already pinned and fell back earlier: try again.
-  assert.deepEqual(DecideOnOffer('plain', trust(), Offer), { Kind: 'upgrade' });
-  // A new certificate on a plain connection is pinned afresh (trust on first
-  // use, as when it was first pinned)...
-  assert.deepEqual(DecideOnOffer('plain', trust(), { Certificate: CERT_B, Required: false }), {
-    Kind: 'upgrade',
-  });
-  // ...but never in place of a pin the server said it must be held to.
-  assert.equal(
-    DecideOnOffer('plain', trust({ Required: true }), { Certificate: CERT_B, Required: false })
-      .Kind,
-    'refuse'
-  );
+  // Pinned, and on plain because its server switched encryption off: the same
+  // certificate brings it back.
+  assert.deepEqual(DecideOnOffer('plain', trust({ Suspended: true }), Offer), { Kind: 'upgrade' });
+});
+
+test('plain: a different certificate never displaces a pin', () => {
+  // On plain HTTP the offer could be anybody's. A pin is only ever replaced by
+  // the pinned server saying so over TLS, or by resetting the client.
+  for (const Trust of [trust(), trust({ Suspended: true }), trust({ Required: true })]) {
+    assert.equal(
+      DecideOnOffer('plain', Trust, { Certificate: CERT_B, Required: false }).Kind,
+      'refuse'
+    );
+  }
 });
 
 test('plain: nothing said there can reduce protection', () => {

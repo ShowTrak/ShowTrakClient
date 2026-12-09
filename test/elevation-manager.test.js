@@ -213,6 +213,12 @@ function load(t, { Root = false, Platform = null, Electron = PACKAGED, Direct } 
             return Pty;
           },
           IsConnected: () => false,
+          Tries: 0,
+          TryFails: null,
+          Try: () => {
+            Broker.Tries += 1;
+            return Broker.TryFails ? Promise.reject(new Error(Broker.TryFails)) : Promise.resolve();
+          },
           Close: () => {
             Broker.Closed += 1;
           },
@@ -913,6 +919,94 @@ test('run from source, the system is asked about the app folder too', (t) => {
 });
 
 // --- For tests ---------------------------------------------------------------------
+
+// --- A helper that will not start ------------------------------------------------
+
+const WONT_START = 'The administrator helper could not be started: sudo wants a password';
+const START_FAILED = { Available: false, Reason: 'start-failed', Mode: null };
+
+test('a helper that will not start: the machine is asked again and the server told, with nothing shown here', async (t) => {
+  const { Manager, System, Brokers, Broadcasts, Logged, answer } = load(t);
+  Manager.ResetForTesting(null, 20);
+  await answer(INSTALLED);
+  Manager.SpawnPipe(REQUEST);
+  const Broker = Brokers.at(-1);
+  const Asked = System.Probes.length;
+  const Told = Broadcasts.length;
+
+  Broker.Deps.OnStartFailed(WONT_START);
+  // At once: the server is no longer offered what would fail.
+  assert.deepEqual(Manager.Availability(true), START_FAILED);
+  assert.equal(Broadcasts.length, Told + 1);
+  assert.deepEqual(Broadcasts.at(-1), ['ElevationChanged']);
+  assert.equal(System.Probes.length, Asked + 1);
+
+  // Still installed: said in the config window, and tried again by itself.
+  System.Probes.at(-1).Resolve(INSTALLED);
+  await settled();
+  const Status = Manager.Status();
+  assert.equal(Status.Mode, 'helper');
+  assert.match(Status.Detail, /installed, but it did not start/);
+  assert.match(Status.Detail, /sudo wants a password/);
+  Broker.TryFails = WONT_START;
+  await new Promise((Resolve) => setTimeout(Resolve, 60));
+  assert.equal(Broker.Tries, 1);
+  // That try failing comes back the same way, and sets up the next.
+  Broker.Deps.OnStartFailed(WONT_START);
+  System.Probes.at(-1).Resolve(INSTALLED);
+  await new Promise((Resolve) => setTimeout(Resolve, 60));
+  assert.equal(Broker.Tries, 2);
+  assert.deepEqual(Manager.Availability(true), START_FAILED);
+
+  // It starts: offered again, everybody told, and no more tries.
+  const Before = Broadcasts.length;
+  Broker.Deps.OnStarted();
+  assert.deepEqual(Manager.Availability(true), { Available: true, Reason: null, Mode: 'helper' });
+  assert.equal(Broadcasts.length, Before + 1);
+  assert.equal(Manager.Status().Detail, INSTALLED.Detail);
+  await new Promise((Resolve) => setTimeout(Resolve, 60));
+  assert.equal(Broker.Tries, 2);
+  assert.ok(Logged.includes('The administrator helper starts again'));
+});
+
+test('a helper that will not start because it was removed: said as not installed, and left for somebody to install', async (t) => {
+  const { Manager, System, Brokers, answer } = load(t);
+  Manager.ResetForTesting(null, 20);
+  await answer(INSTALLED);
+  Manager.SpawnPipe(REQUEST);
+  const Broker = Brokers.at(-1);
+
+  Broker.Deps.OnStartFailed(WONT_START);
+  System.Probes.at(-1).Resolve(NOT_INSTALLED);
+  await settled();
+  assert.deepEqual(Manager.Availability(true), {
+    Available: false,
+    Reason: 'not-installed',
+    Mode: null,
+  });
+  assert.equal(Manager.Status().Detail, NOT_INSTALLED.Detail);
+  // Installing asks for approval at the machine: never done by itself.
+  await new Promise((Resolve) => setTimeout(Resolve, 60));
+  assert.equal(Broker.Tries, 0);
+  assert.equal(System.Installs.length, 0);
+
+  // Installed again from the config window: offered again, nothing left over.
+  const Installing = Manager.Install();
+  System.Installs.at(-1).Resolve({ Ok: true });
+  await settled();
+  System.Probes.at(-1).Resolve(INSTALLED);
+  await Installing;
+  assert.deepEqual(Manager.Availability(true), { Available: true, Reason: null, Mode: 'helper' });
+});
+
+test('a helper starting without ever having failed tells nobody anything', async (t) => {
+  const { Manager, Brokers, Broadcasts, answer } = load(t);
+  await answer(INSTALLED);
+  Manager.SpawnPipe(REQUEST);
+  const Told = Broadcasts.length;
+  Brokers.at(-1).Deps.OnStarted();
+  assert.equal(Broadcasts.length, Told);
+});
 
 test("a reset forgets everything, and can put a machine of the test's own in place of the real one", async (t) => {
   const { Manager, System, Brokers, answer } = load(t);

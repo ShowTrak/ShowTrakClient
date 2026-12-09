@@ -9,12 +9,18 @@
 //                 an invitation to pin it and switch. An encrypted connection
 //                 may be told the policy changed: encryption now required, or
 //                 switched off.
-//   Failing       If TLS keeps failing although the server is there, the server
-//                 may have been downgraded to a version that has none, so the
-//                 client tries plain HTTP - unless the server said, over TLS,
-//                 that encryption is required. A client told that never falls
-//                 back, because falling back is exactly what someone
-//                 intercepting the connection would be trying to cause.
+//   Failing       A client that has pinned a server never leaves TLS because
+//                 TLS is failing. It used to try plain HTTP when the server
+//                 had not said encryption was required, in case the server had
+//                 been downgraded to a version without it; but a failing TLS
+//                 connection is exactly what someone in the way, or another
+//                 server at that address, looks like, and on plain HTTP either
+//                 could take the client over. The pin is only let go by the
+//                 pinned server saying, over TLS, that encryption is off, or
+//                 by someone at this machine resetting the client. A server
+//                 machine that was replaced gets the old one's identity
+//                 imported (ShowTrak Server, save menu) and is then the
+//                 server this client pinned.
 //
 // A server that is simply not there (refused, unreachable, timed out) is no
 // reason to change transport, so those errors are not counted at all.
@@ -77,7 +83,8 @@ export function TransportAfterFailures(
   Failures: number
 ): Transport {
   if (!Trust || Failures < TRANSPORT_SWITCH_AFTER_FAILURES) return Current;
-  if (Current === 'secure') return Trust.Required ? 'secure' : 'plain';
+  // Pinned: TLS failing is never a reason to talk to whatever is there in plain.
+  if (Current === 'secure') return 'secure';
   // Plain is failing too: go back to the pin rather than sit on the fallback.
   return Trust.Suspended ? 'plain' : 'secure';
 }
@@ -134,14 +141,10 @@ export function DecideOnOffer(
   // connection is simply offered nothing.
   if (Offer.Disabled === true) return { Kind: 'none' };
   if (!ServerTrust.IsCertificate(Offer.Certificate)) return { Kind: 'none' };
-  if (
-    Trust &&
-    Trust.Required &&
-    !ServerTrust.SameCertificate(Offer.Certificate, Trust.Certificate)
-  ) {
-    // Not reachable through MainClient (a client that requires encryption is
-    // never on plain HTTP), but a different certificate must never displace a
-    // pin the server told us to hold it to.
+  if (Trust && !ServerTrust.SameCertificate(Offer.Certificate, Trust.Certificate)) {
+    // A client on plain HTTP with a pin is one its server told, over TLS, that
+    // encryption is off. Only that server's certificate brings it back: a
+    // different one offered here is anybody's.
     return { Kind: 'refuse', Reason: 'the certificate offered is not the pinned one' };
   }
   return { Kind: 'upgrade' };

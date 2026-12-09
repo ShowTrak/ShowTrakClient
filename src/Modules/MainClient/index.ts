@@ -35,6 +35,7 @@ import {
   InitialTransport,
   IsUnreachableError,
   NextUpgradeBackoffMs,
+  TRANSPORT_SWITCH_AFTER_FAILURES,
   TransportAfterFailures,
   type Transport,
 } from './transport';
@@ -886,16 +887,20 @@ export const Manager = {
       if (!IsCurrent() || IsUnreachableError(Error)) return;
       transportFailures += 1;
       const Next = TransportAfterFailures(Current, ServerTrust.Get(), transportFailures);
-      if (Next === Current) return;
-      if (Current === 'secure') {
-        // Do not bounce straight back to TLS from the plain connection's offer.
-        noteUpgradeFailure();
-        Logger.warn(
-          `The encrypted connection to ${IP}:${Port} keeps failing while the server is reachable ` +
-            '(it may have been downgraded); falling back to plain HTTP'
-        );
+      if (Next === Current) {
+        // Said once per connection, when it has failed often enough to mean
+        // something: this is what a replaced server machine looks like from
+        // here, and the log is where whoever comes to look will read it.
+        if (Current === 'secure' && transportFailures === TRANSPORT_SWITCH_AFTER_FAILURES) {
+          Logger.warn(
+            `Something answers at ${IP}:${Port}, but not with the certificate this client pinned. ` +
+              "Staying off it. If the server machine was replaced, import the old server's identity on the new one " +
+              '(save menu > Import Server Identity); otherwise reset this client and adopt it again.'
+          );
+        }
+        return;
       }
-      SwitchTransport(Next, Current === 'secure' ? 'TLS is failing' : 'plain HTTP is failing');
+      SwitchTransport(Next, 'plain HTTP is failing');
     });
 
     ActiveSocket.on('UpdateSoftware', async (RequestID) => {

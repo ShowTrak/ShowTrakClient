@@ -260,6 +260,8 @@ function createHarness(t, Options = {}) {
   };
   Harness.release = (Name) => fs.writeFileSync(path.join(Temp, `release-${Name}`), '');
 
+  Harness.StartFailures = [];
+  Harness.Started = 0;
   Harness.Broker = CreateBroker({
     Platform: process.platform,
     TempDirectory: Options.TempDirectory ?? Temp,
@@ -269,6 +271,12 @@ function createHarness(t, Options = {}) {
       if (Options.CleanupThrows) throw new Error('the note has gone already');
     },
     ConnectTimeoutMs: Options.ConnectTimeoutMs ?? WAIT_MS,
+    // Most tests are about one start: the second try is off unless asked for.
+    QuickFailureMs: Options.QuickFailureMs ?? 0,
+    OnStartFailed: (Why) => Harness.StartFailures.push(Why),
+    OnStarted: () => {
+      Harness.Started += 1;
+    },
     ...(Options.IdleCloseMs ? { IdleCloseMs: Options.IdleCloseMs } : {}),
     ...(Options.AllowUnelevated ? { AllowUnelevated: Options.AllowUnelevated } : {}),
     Start(Meeting, OnEnded) {
@@ -711,6 +719,61 @@ test('a helper that could not be started fails what was waiting for it, with the
     Terminal.kill();
     assert.equal(Program.Child.kill(), false);
   }
+});
+
+test('a start that fails at once is tried once more before anybody is told', async (t) => {
+  // The first try is refused; the second starts a real helper.
+  let Tries = 0;
+  const Harness = createHarness(t, {
+    QuickFailureMs: 60_000,
+    Start: (Meeting, OnEnded, Inner) => {
+      Tries += 1;
+      if (Tries === 1) OnEnded('the task is still marked as running');
+      else Inner.startHelper(Meeting);
+    },
+  });
+  const Program = watch(Harness.Broker.SpawnPipe(program('process.stdout.write("ran")')));
+  const Seen = await Program.ended();
+  assert.equal(Seen.Error, null);
+  assert.equal(Seen.out(), 'ran');
+  assert.equal(Harness.Meetings.length, 2);
+  // Each try has a meeting place and a secret of its own.
+  assert.notEqual(Harness.Meetings[0].Secret, Harness.Meetings[1].Secret);
+  assert.deepEqual(Harness.StartFailures, []);
+  assert.equal(Harness.Started, 1);
+  assert.ok(Harness.Logs.some((Line) => Line.endsWith('; trying once more')));
+});
+
+test('a helper that will not start twice running is reported once, whoever was waiting', async (t) => {
+  const Harness = createHarness(t, {
+    QuickFailureMs: 60_000,
+    Start: (_Meeting, OnEnded) => OnEnded('sudo wants a password'),
+  });
+  const Expected = 'The administrator helper could not be started: sudo wants a password';
+  const Program = watch(Harness.Broker.SpawnPipe(program('process.stdout.write("ran")')));
+  const Terminal = Harness.Broker.SpawnPty(shell());
+  const Seen = await Program.ended();
+  assert.equal(Seen.Error?.message, Expected);
+  await assert.rejects(Terminal.Started, { message: Expected });
+  assert.equal(Harness.Meetings.length, 2);
+  assert.deepEqual(Harness.StartFailures, [Expected]);
+  assert.equal(Harness.Started, 0);
+
+  // Asked to start with nothing to do: the same answer, and told again.
+  await assert.rejects(Harness.Broker.Try(), { message: Expected });
+  assert.deepEqual(Harness.StartFailures, [Expected, Expected]);
+});
+
+test('started with nothing to do, the helper is there for what comes next', async (t) => {
+  const Harness = createHarness(t);
+  await Harness.Broker.Try();
+  assert.equal(Harness.Broker.IsConnected(), true);
+  assert.equal(Harness.Started, 1);
+  const Seen = await watch(
+    Harness.Broker.SpawnPipe(program('process.stdout.write("ran")'))
+  ).ended();
+  assert.equal(Seen.out(), 'ran');
+  assert.equal(Harness.Meetings.length, 1);
 });
 
 test('a start that throws fails what was waiting for it the same way', async (t) => {

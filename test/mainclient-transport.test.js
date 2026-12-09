@@ -357,26 +357,20 @@ test('an offer that arrives for a connection already replaced is ignored', async
 
 // --- Falling back ------------------------------------------------------------------
 
-test('TLS failing against a reachable server falls back to plain HTTP', async (t) => {
-  // The server was downgraded to a version with no TLS: the client must not be
-  // stranded by a pin the server can no longer honour.
+test('TLS failing against a reachable server never sends a pinned client to plain HTTP', async (t) => {
+  // Something answers at the server's address, but not with the pinned
+  // certificate: a replaced server machine, another server, or someone in the
+  // way. On plain HTTP any of them could take this client over, so it stays
+  // where it is however long that lasts, and says why in the log, once.
   const H = await boot(t, { trust: {} });
   const secure = H.current();
-  await secure.trigger('connect_error', ERRORS.notTls);
-  assert.equal(H.sockets.length, 1, 'one failure is not enough');
-  await secure.trigger('connect_error', ERRORS.notTls);
+  for (let i = 0; i < 30; i += 1) await secure.trigger('connect_error', ERRORS.notTls);
   await settle();
 
-  assert.equal(H.sockets.length, 2);
-  assert.equal(H.current().url, `http://${IP}:${PORT}`);
-  assert.equal(H.current().options.auth, undefined, 'the key is never sent in the clear');
-  assert.ok(H.Trust.Get(), 'the pin is kept for when TLS is back');
-
-  // The plain connection's server offers the certificate again (it was an
-  // upgrade back, or a blip): not straight away - that would loop.
-  await H.connect({ Deltas: true, ExecutionOutput: true, Secure: OFFER });
-  assert.equal(H.state.probes.length, 0);
-  assert.equal(H.sockets.length, 2);
+  assert.equal(H.sockets.length, 1);
+  assert.equal(H.current().url, `https://${IP}:${PORT}`);
+  assert.ok(H.Trust.Get(), 'the pin is kept');
+  assert.equal(H.Trust.Get().Suspended, false);
 });
 
 test('a server that is simply not there does not change the transport', async (t) => {

@@ -20,6 +20,14 @@
 // running sudo or Task Scheduler. Until an answer is in, the helper counts as
 // not there.
 //
+// A helper that is installed and will not start is found out the moment
+// something needs it. The system is then asked again (the usual reason is
+// that the helper was removed behind this app's back), the server is told
+// what is now true, and while the helper is still installed this app keeps
+// trying to start it in the background: starting it never asks anybody
+// anything. Nothing about any of this is ever shown on this machine's screen,
+// which may be in front of an audience; the operator sees it on the server.
+//
 // Only offered to the server over an encrypted connection, like the Live
 // Terminal: what runs with these rights is whatever the server names.
 import fs from 'fs';
@@ -75,6 +83,55 @@ let looks = 0;
 let busy = false;
 let broker: Broker | null = null;
 let factsOverride: SystemFacts | null = null;
+// Why the helper last would not start, while that is still how things stand.
+let startFailure: string | null = null;
+let retryTimer: NodeJS.Timeout | null = null;
+let retryEveryMs = 60 * 1000;
+
+function StopRetrying(): void {
+  if (retryTimer) clearTimeout(retryTimer);
+  retryTimer = null;
+}
+
+function ClearStartFailure(): void {
+  StopRetrying();
+  if (startFailure === null) return;
+  startFailure = null;
+  NoteChanged();
+}
+
+/**
+ * The helper would not start. What the system says now decides what the server
+ * is told: no longer installed (somebody has to install it again, at this
+ * machine, when they choose to), or installed and not starting, which this app
+ * keeps trying to put right by itself.
+ */
+function OnStartFailed(Why: string): void {
+  Logger.warn(`The administrator helper did not start: ${Why}`);
+  const First = startFailure === null;
+  startFailure = Why;
+  if (First) NoteChanged();
+  StopRetrying();
+  probing = null;
+  void Probe().then((Result) => {
+    if (startFailure === null || retryTimer) return;
+    if (!Result.Installed) {
+      // Nothing to start. Installing asks for approval, so it waits for
+      // somebody to do it from the config window.
+      Logger.warn('The administrator helper is no longer installed on this machine');
+      return;
+    }
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (startFailure === null) return;
+      // A failure comes back through OnStartFailed, a success through OnStarted.
+      GetBroker()
+        .Try()
+        .catch(() => {});
+    }, retryEveryMs);
+    if (typeof retryTimer.unref === 'function') retryTimer.unref();
+  });
+}
 
 /** The app's folder when run from source (`electron <folder>`), else null. */
 function SourceFolder(): string | null {
@@ -168,6 +225,11 @@ function GetBroker(): Broker {
     TempDirectory: os.tmpdir(),
     Log: (Message) => Logger.log(Message),
     AllowUnelevated: IsDirectTest,
+    OnStartFailed,
+    OnStarted(): void {
+      if (startFailure !== null) Logger.log('The administrator helper starts again');
+      ClearStartFailure();
+    },
     Start(Meeting: Rendezvous, OnEnded: (Why: string) => void): void {
       const Current = Facts();
       const Command = CommandFor(Current);
@@ -236,7 +298,10 @@ function StatusNow(): ElevationStatus {
     Mode: Current.Installed ? 'helper' : 'none',
     CanInstall: Current.CanInstall && !busy,
     CanRemove: Current.CanRemove && !busy,
-    Detail: Current.Detail,
+    Detail:
+      Current.Installed && startFailure !== null
+        ? `The helper is installed, but it did not start (${startFailure}). ShowTrak Client keeps trying.`
+        : Current.Detail,
     ManualCommand: Current.ManualCommand,
     Busy: busy,
   };
@@ -261,6 +326,7 @@ async function Change(
     Failure = ErrorMessage(Err, 'It did not work');
   } finally {
     // Whatever happened, what the system says now is what counts.
+    ClearStartFailure();
     probing = null;
     await Probe();
     busy = false;
@@ -312,7 +378,9 @@ export const Manager = {
   /** Ask the system again: something may have changed outside this app. */
   async Refresh(): Promise<ElevationStatus> {
     probing = null;
-    await Probe();
+    const Result = await Probe();
+    // Not installed any more: there is nothing left that failed to start.
+    if (!Result.Installed) ClearStartFailure();
     return StatusNow();
   },
 
@@ -327,7 +395,13 @@ export const Manager = {
     const Status = StatusNow();
     if (Status.Mode === 'native') return { Available: true, Reason: null, Mode: 'native' };
     if (!Encrypted) return { Available: false, Reason: 'unencrypted', Mode: null };
-    if (Status.Mode === 'helper') return { Available: true, Reason: null, Mode: 'helper' };
+    if (Status.Mode === 'helper') {
+      // Installed and not starting: the server is not left offering runs that
+      // will fail.
+      return startFailure === null
+        ? { Available: true, Reason: null, Mode: 'helper' }
+        : { Available: false, Reason: 'start-failed', Mode: null };
+    }
     const Current = Known();
     const Installable = !Current || Current.CanInstall || Current.ManualCommand !== null;
     return {
@@ -388,11 +462,15 @@ export const Manager = {
 
   /** The app is quitting: the helper is let go. */
   Shutdown(): void {
+    StopRetrying();
     broker?.Close();
   },
 
   /** For tests: a machine of their own, and nothing remembered. */
-  ResetForTesting(Override: SystemFacts | null = null): void {
+  ResetForTesting(Override: SystemFacts | null = null, RetryEveryMs = 60 * 1000): void {
+    StopRetrying();
+    startFailure = null;
+    retryEveryMs = RetryEveryMs;
     factsOverride = Override;
     probe = null;
     probing = null;
