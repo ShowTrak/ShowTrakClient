@@ -50,6 +50,13 @@ function CatalogOrEmpty(Scripts: ScriptCatalogWireEntry[]): ScriptCatalogWireEnt
   return Array.isArray(Scripts) ? Scripts : [];
 }
 
+// The same acknowledgement, for a deploy: null when what arrived is not a
+// catalog. A deploy removes the scripts a catalog no longer has, and an answer
+// that went wrong must not read as "the server has no scripts".
+function CatalogOrNull(Scripts: ScriptCatalogWireEntry[]): ScriptCatalogWireEntry[] | null {
+  return Array.isArray(Scripts) ? Scripts : null;
+}
+
 // Cadence of the full USB / display list resyncs. See the comment at the
 // setInterval calls for why these are a reconciliation channel rather than the
 // primary signal.
@@ -435,8 +442,8 @@ async function RunLaunchSequence(
 
     // 2. A launch script is configured: ensure the catalog + files are current
     // on disk before we run it.
-    const Scripts = await new Promise<ScriptCatalogWireEntry[]>((resolve) => {
-      ActiveSocket.emit('GetScripts', (Result) => resolve(CatalogOrEmpty(Result)));
+    const Scripts = await new Promise<ScriptCatalogWireEntry[] | null>((resolve) => {
+      ActiveSocket.emit('GetScripts', (Result) => resolve(CatalogOrNull(Result)));
     });
     try {
       // The pinned server only on an encrypted connection; a plain one calls
@@ -802,7 +809,7 @@ export const Manager = {
               await ScriptManager.DownloadScripts(
                 IP,
                 Port,
-                CatalogOrEmpty(Scripts),
+                CatalogOrNull(Scripts),
                 ...(Trust ? [{ Trust }] : [])
               );
               Resolve();
@@ -983,6 +990,15 @@ export const Manager = {
         // in its Windows environment forever.
         await VariableStore.Clear();
         ActiveSocket.emit('ScriptExecutionResponse', RequestID, null);
+      } catch (Err) {
+        Logger.error('Failed to delete scripts', Err);
+        if (ActiveSocket.connected) {
+          ActiveSocket.emit(
+            'ScriptExecutionResponse',
+            RequestID,
+            Err instanceof Error ? Err.message : String(Err)
+          );
+        }
       } finally {
         Release();
       }
@@ -998,7 +1014,7 @@ export const Manager = {
             await ScriptManager.DownloadScripts(
               IP,
               Port,
-              CatalogOrEmpty(Scripts),
+              CatalogOrNull(Scripts),
               ...(Trust ? [{ Trust }] : [])
             );
             ActiveSocket.emit('ScriptExecutionResponse', RequestID, null);

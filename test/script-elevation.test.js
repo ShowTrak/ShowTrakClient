@@ -568,7 +568,12 @@ test('deploying takes away what the server does not list, and nothing it does', 
   fs.mkdirSync(Neighbour);
   fs.writeFileSync(path.join(Neighbour, 'run.sh'), 'echo other\n', 'utf8');
 
-  await H.Manager.DownloadScripts('127.0.0.1', 1, [H.entry], { Trust: PINNED });
+  await H.Manager.DownloadScripts(
+    '127.0.0.1',
+    1,
+    [H.entry, { ID: 'script-2', Name: 'Other', Files: [] }],
+    { Trust: PINNED }
+  );
 
   assert.deepEqual(fs.readdirSync(H.scriptFolder).sort(), ['empty', 'lib', FILE].sort());
   assert.deepEqual(fs.readdirSync(In('lib')), ['common.sh']);
@@ -606,6 +611,175 @@ test(
     assert.deepEqual(H._internal.FindUnlistedFiles(H.scriptFolder, Listed), []);
   }
 );
+
+// --- Scripts the server no longer has ------------------------------------------------
+
+test('deploying takes away the folders of scripts the server no longer has', async () => {
+  const H = await setup();
+  const Root = path.dirname(H.scriptFolder);
+  fs.mkdirSync(path.join(Root, 'deleted-script', 'lib'), { recursive: true });
+  fs.writeFileSync(path.join(Root, 'deleted-script', 'lib', 'run.sh'), 'echo gone\n', 'utf8');
+  fs.writeFileSync(path.join(Root, 'stray.txt'), 'x', 'utf8');
+  await H.Manager.DownloadScripts('127.0.0.1', 1, [H.entry], { Trust: PINNED });
+  assert.deepEqual(fs.readdirSync(Root), ['script-1']);
+  assert.equal(fs.readFileSync(H.scriptFile, 'utf8'), BODY);
+});
+
+test('a server with no scripts left leaves none here', async () => {
+  const H = await setup();
+  await H.Manager.DownloadScripts('127.0.0.1', 1, [], { Trust: PINNED });
+  assert.deepEqual(fs.readdirSync(path.dirname(H.scriptFolder)), []);
+});
+
+test('an answer that is not a catalog takes no script away', async () => {
+  const H = await setup();
+  const Root = path.dirname(H.scriptFolder);
+  fs.mkdirSync(path.join(Root, 'other'));
+  await H.Manager.DownloadScripts('127.0.0.1', 1, null, { Trust: PINNED });
+  await H.Manager.DownloadScripts('127.0.0.1', 1, undefined, { Trust: PINNED });
+  assert.deepEqual(fs.readdirSync(Root).sort(), ['other', 'script-1']);
+});
+
+test('nothing is taken away by a deploy in which a file failed', async () => {
+  const H = await setup();
+  const Root = path.dirname(H.scriptFolder);
+  fs.mkdirSync(path.join(Root, 'other'));
+  await assert.rejects(
+    H.Manager.DownloadScripts('127.0.0.1', 1, [H.entry, { Name: 'no id' }], { Trust: PINNED })
+  );
+  assert.deepEqual(fs.readdirSync(Root).sort(), ['other', 'script-1']);
+});
+
+test(
+  'a script folder spelt in another case is still that script',
+  { skip: process.platform === 'linux' },
+  async () => {
+    const H = await setup();
+    const Left = await H._internal.RemoveUnlistedScripts(path.dirname(H.scriptFolder), [
+      { ...H.entry, ID: 'SCRIPT-1' },
+    ]);
+    assert.deepEqual(Left, []);
+    assert.ok(fs.existsSync(H.scriptFile));
+  }
+);
+
+// --- What a run as administrator left behind -----------------------------------------
+
+// A folder this account cannot empty, without being root to make one: removing
+// `Denied` fails the way it does for a folder that is root's.
+function denyRemoval(t, Denied) {
+  const Real = fs.rmSync;
+  t.mock.method(fs, 'rmSync', (Target, Options) => {
+    if (path.resolve(String(Target)) === path.resolve(Denied)) {
+      throw Object.assign(new Error(`EACCES: permission denied, rmdir '${Denied}'`), {
+        code: 'EACCES',
+      });
+    }
+    return Real(Target, Options);
+  });
+  return Real;
+}
+
+/** The helper's `rm` ends with `Code`; before it does, `Do` runs. */
+function answerHelper(H, Code, Do = () => {}) {
+  H.state.autoSpawn = false;
+  const Timer = setInterval(() => {
+    const Child = H.state.children.find((Each) => !Each.answered);
+    if (!Child) return;
+    Child.answered = true;
+    Do();
+    Child.emit('close', Code);
+  }, 1);
+  return () => clearInterval(Timer);
+}
+
+test('a folder this account cannot empty is removed by the helper', { skip: !POSIX }, async (t) => {
+  const H = await setup();
+  const Stuck = path.join(H.scriptFolder, 'cache');
+  fs.mkdirSync(Stuck);
+  fs.writeFileSync(path.join(Stuck, 'blob'), 'x', 'utf8');
+  const Real = denyRemoval(t, Stuck);
+  const Stop = answerHelper(H, 0, () => Real(Stuck, { recursive: true, force: true }));
+  t.after(Stop);
+
+  await H.Manager.DownloadScripts('127.0.0.1', 1, [H.entry], { Trust: PINNED });
+
+  assert.equal(H.state.spawned.length, 1);
+  const Asked = H.state.spawned[0];
+  assert.equal(Asked.File, '/bin/rm');
+  assert.deepEqual(Asked.Args, ['-rf', '--', fs.realpathSync(H.scriptFolder) + '/cache']);
+  assert.deepEqual(Asked.Env, {});
+  assert.deepEqual(fs.readdirSync(H.scriptFolder), [FILE]);
+});
+
+test('the helper is not asked when there is none', { skip: !POSIX }, async (t) => {
+  for (const Mode of [null, 'native']) {
+    const H = await setup({ mode: Mode });
+    const Stuck = path.join(H.scriptFolder, 'cache');
+    fs.mkdirSync(Stuck);
+    denyRemoval(t, Stuck);
+    assert.deepEqual(await H._internal.RemoveUnlistedFiles(H.scriptFolder, H.entry.Files), [Stuck]);
+    assert.equal(H.state.spawned.length, 0);
+    t.mock.restoreAll();
+  }
+});
+
+test('a removal the helper did not manage is still a failure', { skip: !POSIX }, async (t) => {
+  const H = await setup();
+  const Stuck = path.join(H.scriptFolder, 'cache');
+  fs.mkdirSync(Stuck);
+  denyRemoval(t, Stuck);
+  const Stop = answerHelper(H, 1);
+  t.after(Stop);
+  assert.deepEqual(await H._internal.RemoveUnlistedFiles(H.scriptFolder, H.entry.Files), [Stuck]);
+  assert.equal(H.state.spawned.length, 1);
+});
+
+test(
+  'the helper is never asked to remove anything outside the scripts folder',
+  { skip: !POSIX },
+  async (t) => {
+    const H = await setup();
+    const Outside = fs.mkdtempSync(path.join(os.tmpdir(), 'showtrak-elevated-outside-'));
+    const Target = path.join(Outside, 'victim');
+    fs.mkdirSync(Target);
+    denyRemoval(t, Target);
+    await assert.rejects(H._internal.RemoveTree(Target), /EACCES/);
+    // Nor the scripts folder itself, nor something reached through a link out of it.
+    const Root = path.dirname(H.scriptFolder);
+    assert.equal(H._internal.ResolveInsideScriptsDirectory(Root), null);
+    fs.symlinkSync(Outside, path.join(H.scriptFolder, 'out'));
+    assert.equal(
+      H._internal.ResolveInsideScriptsDirectory(path.join(H.scriptFolder, 'out', 'victim')),
+      null
+    );
+    assert.equal(H.state.spawned.length, 0);
+    assert.ok(fs.existsSync(Target));
+  }
+);
+
+test(
+  'deleting every script asks the helper for the one it cannot remove',
+  { skip: !POSIX },
+  async (t) => {
+    const H = await setup();
+    const Stuck = path.join(H.scriptFolder, 'cache');
+    fs.mkdirSync(Stuck);
+    // Removing the script's folder fails on what is in it.
+    const Real = denyRemoval(t, H.scriptFolder);
+    const Stop = answerHelper(H, 0, () => Real(H.scriptFolder, { recursive: true, force: true }));
+    t.after(Stop);
+    await H.Manager.DeleteScripts();
+    assert.deepEqual(H.state.spawned[0].Args.slice(0, 2), ['-rf', '--']);
+    assert.deepEqual(fs.readdirSync(path.dirname(H.scriptFolder)), []);
+  }
+);
+
+test('deleting every script says so when something is left', { skip: !POSIX }, async (t) => {
+  const H = await setup({ mode: null });
+  denyRemoval(t, H.scriptFolder);
+  await assert.rejects(H.Manager.DeleteScripts(), /Could not delete .*script-1/);
+});
 
 test('a file nobody can vouch for is not run as administrator', async () => {
   // The server writes no checksum for a file it could not read.

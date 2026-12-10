@@ -41,7 +41,9 @@ const loggerStub = {
  * A fake Socket.IO socket that records emits and replays registered handlers.
  * `scriptsAck` is what it acknowledges GetScripts with.
  */
-function createSocket({ scriptsAck = [] } = {}) {
+function createSocket(Options = {}) {
+  // Whatever is given, `undefined` included: only leaving it out means a catalog.
+  const scriptsAck = 'scriptsAck' in Options ? Options.scriptsAck : [];
   const Handlers = new Map();
   const Emits = [];
 
@@ -374,8 +376,9 @@ test('an undefined LAN update error is normalised to null', async () => {
 test('a malformed or absent script catalog reads as an empty one', async () => {
   // The GetScripts acknowledgement is typed as a list of catalog entries, but it
   // is still checked when it arrives: an ack with nothing in it, or anything but
-  // a list, leaves this client with no scripts rather than crashing the code
-  // that walks them.
+  // a list, leaves this client with no scripts to offer rather than crashing
+  // the code that walks them. A deploy is handed null for it, so that it takes
+  // away none of the script files already here.
   for (const Ack of [undefined, null, {}, 'scripts', 7]) {
     const Label = `ack ${JSON.stringify(Ack)}`;
     const Calls = [];
@@ -400,7 +403,9 @@ test('a malformed or absent script catalog reads as an empty one', async () => {
       Calls,
       [
         ['SetScripts', []],
-        ['DownloadScripts', IP, PORT, []],
+        // Not an empty catalog: a deploy removes the scripts a catalog no
+        // longer has, and an answer that went wrong is not "no scripts".
+        ['DownloadScripts', IP, PORT, null],
       ],
       Label
     );

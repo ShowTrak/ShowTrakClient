@@ -80,6 +80,8 @@ let DeploymentStateLoaded = false;
 
 /** Applied when a script carries no usable Timeout; matches the Server's default. */
 const DEFAULT_SCRIPT_TIMEOUT_MS = 15000;
+// How long the administrator helper is given to remove a folder (RemoveTree).
+const HELPER_REMOVE_TIMEOUT_MS = 30000;
 /**
  * How long a script run through the administrator helper may take to start.
  * The helper may have to be started first (the broker gives that 30 seconds and
@@ -615,20 +617,141 @@ const Internal = {
     return Unlisted;
   },
 
+  // Remove a file or a folder and everything in it, from under the scripts
+  // directory. A script that ran as administrator may have left a folder with
+  // files in it there: that folder is root's, and this account cannot empty
+  // it. When that is what stops the removal, and this client has the
+  // administrator helper, the helper is asked to remove it instead (macOS and
+  // Linux; on Windows what an elevated script writes into the profile stays
+  // this account's to delete). Throws when it is still there afterwards.
+  async RemoveTree(Target: string): Promise<void> {
+    let Failure: Error;
+    try {
+      fs.rmSync(Target, { recursive: true, force: true });
+      return;
+    } catch (Err) {
+      Failure = Err as Error;
+    }
+    const Code = (Failure as NodeJS.ErrnoException).code;
+    const Denied = Code === 'EACCES' || Code === 'EPERM' || Code === 'ENOTEMPTY';
+    if (!Denied || process.platform === 'win32' || Elevation.Mode() !== 'helper') throw Failure;
+    // Only ever something inside the scripts directory, named by where it
+    // really is: the helper removes exactly the path it is given.
+    const Contained = Internal.ResolveInsideScriptsDirectory(Target);
+    if (!Contained) throw Failure;
+    Logger.log(`${Target} cannot be removed by this account; asking the administrator helper`);
+    try {
+      await Internal.RemoveThroughHelper(Contained);
+    } catch (Err) {
+      Logger.warn(`The administrator helper could not remove ${Target}: ${(Err as Error).message}`);
+    }
+    if (Internal.StillExists(Target)) throw Failure;
+  },
+
+  StillExists(Target: string): boolean {
+    try {
+      fs.lstatSync(Target);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  // Where `Target` really is, when that is strictly inside the scripts
+  // directory; null otherwise. The folder it is in is followed through any
+  // links, the last name is not: a link is removed as the link it is.
+  ResolveInsideScriptsDirectory(Target: string): string | null {
+    try {
+      const Root = fs.realpathSync.native(AppDataManager.GetScriptsDirectory());
+      const Parent = fs.realpathSync.native(path.dirname(Target));
+      const Real = path.join(Parent, path.basename(Target));
+      if (Parent !== Root && !Parent.startsWith(Root + path.sep)) return null;
+      return Real === Root ? null : Real;
+    } catch {
+      return null;
+    }
+  },
+
+  RemoveThroughHelper(Target: string): Promise<void> {
+    return new Promise((Resolve, Reject) => {
+      const Child = Elevation.SpawnPipe({
+        File: '/bin/rm',
+        Args: ['-rf', '--', Target],
+        Cwd: null,
+        Env: {},
+      });
+      let Settled = false;
+      const Settle = (Err: Error | null): void => {
+        if (Settled) return;
+        Settled = true;
+        clearTimeout(Timer);
+        if (Err) Reject(Err);
+        else Resolve();
+      };
+      const Timer = setTimeout(() => {
+        Internal.KillDirectChild(Child);
+        Settle(new Error('it took too long'));
+      }, HELPER_REMOVE_TIMEOUT_MS);
+      Child.on('error', (Err: Error) => Settle(Err));
+      Child.on('close', (ExitCode: number | null) =>
+        Settle(ExitCode === 0 ? null : new Error(`rm ended with code ${String(ExitCode)}`))
+      );
+    });
+  },
+
   // Take away what the catalog does not list for a script, so its folder holds
-  // the server's files and nothing else. Answers what could not be removed (a
-  // folder with files in it that a run as administrator left behind is root's,
-  // and this account cannot empty it).
-  RemoveUnlistedFiles(Folder: string, Files: ScriptCatalogWireEntry['Files']): string[] {
+  // the server's files and nothing else. Answers what could not be removed.
+  async RemoveUnlistedFiles(
+    Folder: string,
+    Files: ScriptCatalogWireEntry['Files']
+  ): Promise<string[]> {
     const Left: string[] = [];
     for (const Extra of Internal.FindUnlistedFiles(Folder, Files)) {
       try {
-        fs.rmSync(Extra, { recursive: true, force: true });
+        await Internal.RemoveTree(Extra);
         Logger.log(`Removed ${Extra}: not one of the script's files on the server`);
       } catch (Err) {
         Left.push(Extra);
         Logger.warn(
           `Could not remove ${Extra}, which is not one of the script's files on the server: ${(Err as Error).message}`
+        );
+      }
+    }
+    return Left;
+  },
+
+  // Take away the folders of scripts the server no longer has. `Scripts` is
+  // the whole catalog, and a script that is not in it cannot be run from
+  // anywhere, so its files are only something left lying about. Names are
+  // compared as the file system compares them. Answers what could not be
+  // removed.
+  async RemoveUnlistedScripts(
+    ScriptsDirectory: string,
+    Scripts: ScriptCatalogWireEntry[]
+  ): Promise<string[]> {
+    const Fold = (Name: string): string =>
+      process.platform === 'linux' ? Name : Name.toLowerCase();
+    const Listed = new Set<string>();
+    for (const Script of Scripts) {
+      if (Script && typeof Script.ID === 'string') Listed.add(Fold(Script.ID.trim()));
+    }
+    let Entries: string[];
+    try {
+      Entries = fs.readdirSync(ScriptsDirectory);
+    } catch {
+      return [];
+    }
+    const Left: string[] = [];
+    for (const Name of Entries) {
+      if (Listed.has(Fold(Name))) continue;
+      const Full = path.join(ScriptsDirectory, Name);
+      try {
+        await Internal.RemoveTree(Full);
+        Logger.log(`Removed ${Full}: the server no longer has this script`);
+      } catch (Err) {
+        Left.push(Full);
+        Logger.warn(
+          `Could not remove ${Full}, a script the server no longer has: ${(Err as Error).message}`
         );
       }
     }
@@ -1105,7 +1228,12 @@ export const Manager = {
     CatalogTrusted = false;
     const ScriptsDirectory = AppDataManager.GetScriptsDirectory();
     if (fs.existsSync(ScriptsDirectory)) {
-      fs.rmSync(ScriptsDirectory, { recursive: true, force: true });
+      // One script at a time: a folder this account cannot empty (see
+      // RemoveTree) then costs that script's leftovers, not everybody's.
+      const Left = await Internal.RemoveUnlistedScripts(ScriptsDirectory, []);
+      if (Left.length > 0) {
+        throw new Error(`Could not delete ${Left.join(', ')}. The client log says why.`);
+      }
       Logger.success(`Deleted all scripts from ${ScriptsDirectory}`);
     }
     fs.mkdirSync(ScriptsDirectory, { recursive: true });
@@ -1244,7 +1372,7 @@ export const Manager = {
       // Nor for a script the catalog lists no files for at all: that is a
       // catalog with something wrong with it, not a script with nothing in it.
       if (Failures.length === 0 && ScriptFiles.length > 0) {
-        Internal.RemoveUnlistedFiles(ScriptPath, ScriptFiles);
+        await Internal.RemoveUnlistedFiles(ScriptPath, ScriptFiles);
       }
 
       Logger.success(`Downloaded script ${Script.ID}`);
@@ -1252,6 +1380,13 @@ export const Manager = {
 
     if (Failures.length > 0) {
       throw new Error(Failures.join('; '));
+    }
+
+    // Everything the server has is here now: what it no longer has goes. Only
+    // for a catalog that really is one (an older server, or a call that went
+    // wrong, hands over nothing at all rather than an empty list).
+    if (Array.isArray(Scripts)) {
+      await Internal.RemoveUnlistedScripts(ScriptsDirectory, Scripts);
     }
 
     Internal.LoadDeploymentState();
