@@ -72,6 +72,9 @@ let CatalogTrusted = false;
 // UseConnection); until somebody has, the answer is no. Nothing is run as
 // administrator while it is no, whoever asked for the run.
 let ConnectionEncrypted: () => boolean = () => false;
+// Fetches the scripts from the server again (see Manager.UseConnection). Null
+// until the module that owns the connection has said how.
+let ResyncScripts: (() => Promise<void>) | null = null;
 let LastAppliedDeploymentFingerprint: string | null = null;
 let DeploymentStateLoaded = false;
 
@@ -281,6 +284,16 @@ const Internal = {
   // segment would escape.
   ResolveContained(Base: string, ...Segments: string[]): string | null {
     return ResolveContainedPath(Base, ...Segments);
+  },
+
+  // Where a file the catalog lists belongs inside a script's folder, or null
+  // when its path would leave the folder. The server writes the path with its
+  // own separator: from a Windows server `lib\common.sh` is the file
+  // `common.sh` in the folder `lib`, here as much as there, and not a file
+  // with a backslash in its name.
+  ResolveListedFile(Folder: string, ListedPath: unknown): string | null {
+    if (!Internal.IsSafeRelativeSegment(ListedPath)) return null;
+    return Internal.ResolveContained(Folder, Internal.NormalizeRelativePath(ListedPath));
   },
 
   // A script's own folder. The ID is a folder name on the server (its catalog
@@ -558,8 +571,72 @@ const Internal = {
     }
   },
 
+  // What is in a script's folder that the catalog does not list for it: a file
+  // an older version of the script had, one the script wrote for itself, or one
+  // something else put there. Answers their full paths, outermost first (a
+  // folder that is not listed is named once, not once for each thing in it).
+  //
+  // The catalog checks a script's own files; it says nothing of anything else
+  // lying beside them, and a script that reads `./settings` or starts
+  // `./helper` takes whatever is there. For one that runs as administrator
+  // that is somebody else's file run as administrator.
+  //
+  // Names are compared as the file system compares them (`Run.bat` is
+  // `run.bat` on Windows and macOS). A link is looked at as the link it is and
+  // never followed.
+  FindUnlistedFiles(Folder: string, Files: ScriptCatalogWireEntry['Files']): string[] {
+    const Fold = (Name: string): string =>
+      process.platform === 'linux' ? Name : Name.toLowerCase();
+    // Every listed path, and every folder on the way to it.
+    const Listed = new Set<string>();
+    for (const File of Array.isArray(Files) ? Files : []) {
+      if (!File || typeof File.Path !== 'string') continue;
+      const Parts = Internal.NormalizeRelativePath(File.Path).split('/').filter(Boolean);
+      for (let Depth = 1; Depth <= Parts.length; Depth += 1) {
+        Listed.add(Fold(Parts.slice(0, Depth).join('/')));
+      }
+    }
+    const Unlisted: string[] = [];
+    const Walk = (Directory: string, Relative: string): void => {
+      let Entries: fs.Dirent[];
+      try {
+        Entries = fs.readdirSync(Directory, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const Entry of Entries) {
+        const Name = Relative ? `${Relative}/${Entry.name}` : Entry.name;
+        const Full = path.join(Directory, Entry.name);
+        if (!Listed.has(Fold(Name))) Unlisted.push(Full);
+        else if (Entry.isDirectory()) Walk(Full, Name);
+      }
+    };
+    Walk(Folder, '');
+    return Unlisted;
+  },
+
+  // Take away what the catalog does not list for a script, so its folder holds
+  // the server's files and nothing else. Answers what could not be removed (a
+  // folder with files in it that a run as administrator left behind is root's,
+  // and this account cannot empty it).
+  RemoveUnlistedFiles(Folder: string, Files: ScriptCatalogWireEntry['Files']): string[] {
+    const Left: string[] = [];
+    for (const Extra of Internal.FindUnlistedFiles(Folder, Files)) {
+      try {
+        fs.rmSync(Extra, { recursive: true, force: true });
+        Logger.log(`Removed ${Extra}: not one of the script's files on the server`);
+      } catch (Err) {
+        Left.push(Extra);
+        Logger.warn(
+          `Could not remove ${Extra}, which is not one of the script's files on the server: ${(Err as Error).message}`
+        );
+      }
+    }
+    return Left;
+  },
+
   // Before a script is given administrator rights: are its files here the ones
-  // the server has? The catalog names every file with a checksum, and arrived
+  // the server has, and is there nothing else beside them (FindUnlistedFiles)? The catalog names every file with a checksum, and arrived
   // encrypted from the pinned server (ResolveElevation saw to that), but the
   // files may have been fetched earlier, over a connection anybody on the
   // network could have changed them on. Answers why not, or null.
@@ -575,7 +652,7 @@ const Internal = {
     EntryPoint: string
   ): Promise<string | null> {
     const Stale =
-      'This script is set to run as administrator, and its files on this client are not the ones the server has. Deploy scripts to this client and try again.';
+      'This script is set to run as administrator, and its files on this client are not the ones the server has. Syncing them again did not put that right; the client log says which file.';
     const Folder = Internal.ResolveScriptFolder(Script.ID);
     const Files = Array.isArray(Script.Files) ? Script.Files : [];
     if (!Folder || Files.length === 0) return Stale;
@@ -593,14 +670,23 @@ const Internal = {
     let EntryPointChecked = false;
     for (const File of Files) {
       if (!File || File.Type === 'directory') continue;
-      const FilePath = Internal.ResolveContained(Folder, File.Path);
+      const FilePath = Internal.ResolveListedFile(Folder, File.Path);
       // A file the server could not put a checksum to cannot be vouched for.
       if (!FilePath || !File.Checksum) return Stale;
       const Actual = await ChecksumFile(FilePath, (Message) => Logger.debug(Message));
-      if (Actual !== File.Checksum) return Stale;
+      if (Actual !== File.Checksum) {
+        Logger.warn(`${FilePath} is not the file the server has`);
+        return Stale;
+      }
       if (OnDisk(FilePath) === Started) EntryPointChecked = true;
     }
-    return EntryPointChecked ? null : Stale;
+    if (!EntryPointChecked) return Stale;
+    const Extra = Internal.FindUnlistedFiles(Folder, Files);
+    if (Extra.length > 0) {
+      Logger.warn(`Not one of the script's files on the server: ${Extra.join(', ')}`);
+      return Stale;
+    }
+    return null;
   },
 
   async RunScriptFile(
@@ -830,11 +916,13 @@ const Internal = {
 export const Manager = {
   /**
    * How this module finds out whether the client is on an encrypted connection
-   * to its server right now. Called once, by the module that owns the
-   * connection.
+   * to its server right now, and how it has the scripts fetched from that
+   * server again (`Resync`: the catalog and every file that differs, as Deploy
+   * Scripts does). Called once, by the module that owns the connection.
    */
-  UseConnection(IsEncrypted: () => boolean): void {
+  UseConnection(IsEncrypted: () => boolean, Resync: (() => Promise<void>) | null = null): void {
     ConnectionEncrypted = IsEncrypted;
+    ResyncScripts = Resync;
   },
 
   async SetScripts(
@@ -921,23 +1009,56 @@ export const Manager = {
     // OnProgress(Progress:0-100, StatusText) lets the server render a live
     // progress bar / running spinner. It is optional so other callers still work.
     const Report: ProgressReporter = typeof OnProgress === 'function' ? OnProgress : () => {};
-    const Script = ScriptCache.find((s) => s.ID === ScriptID);
-    if (!Script) return ['Script not found.', false];
+    const Found = ScriptCache.find((s) => s.ID === ScriptID);
+    if (!Found) return ['Script not found.', false];
+    let Script: ScriptCatalogWireEntry = Found;
     Logger.log(`Executing script: ${Script.Name} (${Script.ID})`);
     try {
       Report(10, 'Preparing');
-      const LaunchState = Internal.GetScriptLaunchState(Script);
+      let LaunchState = Internal.GetScriptLaunchState(Script);
       if (!LaunchState.Enabled || !LaunchState.ScriptPath) {
         Logger.error(`Script is not runnable on this platform: ${LaunchState.DisabledReason}`);
         return [LaunchState.DisabledReason, false];
       }
-      const [Refusal, ThroughHelper] = Internal.ResolveElevation(Script, Options);
+      let [Refusal, ThroughHelper] = Internal.ResolveElevation(Script, Options);
       if (Refusal) {
         Logger.error(`Script will not be run as administrator: ${Refusal}`);
         return [Refusal, false];
       }
       if (ThroughHelper) {
-        const Stale = await Internal.VerifyDeployedFiles(Script, LaunchState.ScriptPath);
+        let Stale = await Internal.VerifyDeployedFiles(Script, LaunchState.ScriptPath);
+        if (Stale && ResyncScripts) {
+          // Not what the server has: put right by fetching the scripts again,
+          // as Deploy Scripts would, and then judged afresh. Nobody has to
+          // notice and deploy by hand first.
+          Logger.warn(
+            `${Script.Name}: its files here are not the ones the server has; syncing scripts again`
+          );
+          Report(15, 'Syncing scripts');
+          try {
+            await ResyncScripts();
+          } catch (Err) {
+            Logger.warn(`Syncing scripts again failed: ${ErrorMessage(Err, 'no reason given')}`);
+          }
+          // The sync brought the catalog as it is now: everything decided
+          // from the old one is decided again.
+          const Again = ScriptCache.find((s) => s.ID === ScriptID);
+          if (!Again) return ['Script not found.', false];
+          Script = Again;
+          LaunchState = Internal.GetScriptLaunchState(Script);
+          if (!LaunchState.Enabled || !LaunchState.ScriptPath) {
+            Logger.error(`Script is not runnable on this platform: ${LaunchState.DisabledReason}`);
+            return [LaunchState.DisabledReason, false];
+          }
+          [Refusal, ThroughHelper] = Internal.ResolveElevation(Script, Options);
+          if (Refusal) {
+            Logger.error(`Script will not be run as administrator: ${Refusal}`);
+            return [Refusal, false];
+          }
+          Stale = ThroughHelper
+            ? await Internal.VerifyDeployedFiles(Script, LaunchState.ScriptPath)
+            : null;
+        }
         if (Stale) {
           Logger.error(`Script will not be run as administrator: ${Stale}`);
           return [Stale, false];
@@ -1038,7 +1159,7 @@ export const Manager = {
       for (const File of ScriptFiles) {
         const { Path, Type } = File;
 
-        const FilePath = Internal.ResolveContained(ScriptPath, Path);
+        const FilePath = Internal.ResolveListedFile(ScriptPath, Path);
         if (!FilePath) {
           const Message = `Refusing to deploy ${Script.ID}/${Path}: path escapes the script directory`;
           Logger.error(Message);
@@ -1115,6 +1236,15 @@ export const Manager = {
             }
           }
         }
+      }
+
+      // What the server no longer lists for this script goes, so the folder
+      // is the server's files and nothing else. Not when a file failed to
+      // arrive: what is there may be all that still works.
+      // Nor for a script the catalog lists no files for at all: that is a
+      // catalog with something wrong with it, not a script with nothing in it.
+      if (Failures.length === 0 && ScriptFiles.length > 0) {
+        Internal.RemoveUnlistedFiles(ScriptPath, ScriptFiles);
       }
 
       Logger.success(`Downloaded script ${Script.ID}`);

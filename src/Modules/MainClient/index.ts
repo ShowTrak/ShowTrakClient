@@ -131,6 +131,11 @@ let launchSequenceStarted = false;
 // live connection once the server has said it has the feature, and cleared when
 // that connection drops.
 let reportTerminalAvailability: (() => void) | null = null;
+// Fetches the scripts again over the connection in use (see ConnectVia). Null
+// while there is none.
+let resyncScripts: (() => Promise<void>) | null = null;
+// How long the server is given to send its catalog when asked for it again.
+const RESYNC_CATALOG_TIMEOUT_MS = 20000;
 // The same for running things as administrator (see ../Elevation).
 let reportElevationAvailability: (() => void) | null = null;
 
@@ -770,6 +775,44 @@ export const Manager = {
           ReportElevation();
         }
       });
+      // How the script runner has the scripts fetched again when a script it
+      // is about to run as administrator is not what the server has: the
+      // catalog as it is now, then every file that differs, exactly as Deploy
+      // Scripts does. Over this connection, so from the pinned server when it
+      // is encrypted.
+      resyncScripts = () =>
+        new Promise<void>((Resolve, Reject) => {
+          if (!IsCurrent() || !ActiveSocket.connected) {
+            Reject(new Error('not connected to the server'));
+            return;
+          }
+          const Release = HoldBusy(120000);
+          let Settled = false;
+          const Timer = setTimeout(() => {
+            if (Settled) return;
+            Settled = true;
+            Release();
+            Reject(new Error('the server did not send its scripts in time'));
+          }, RESYNC_CATALOG_TIMEOUT_MS);
+          ActiveSocket.emit('GetScripts', async (Scripts) => {
+            if (Settled) return;
+            Settled = true;
+            clearTimeout(Timer);
+            try {
+              await ScriptManager.DownloadScripts(
+                IP,
+                Port,
+                CatalogOrEmpty(Scripts),
+                ...(Trust ? [{ Trust }] : [])
+              );
+              Resolve();
+            } catch (Err) {
+              Reject(Err instanceof Error ? Err : new Error(String(Err)));
+            } finally {
+              Release();
+            }
+          });
+        });
       ActiveSocket.emit('GetScripts', async (Scripts) => {
         // Which scripts run as administrator is only believed of a catalog
         // that arrived encrypted.
@@ -1122,5 +1165,9 @@ export const Manager = {
 // runs nobody on a connection asked for as well (the tray, run on launch).
 // Guarded for unit tests that provide a partial ScriptManager mock.
 if (ScriptManager && typeof ScriptManager.UseConnection === 'function') {
-  ScriptManager.UseConnection(() => Manager.IsEncrypted());
+  ScriptManager.UseConnection(
+    () => Manager.IsEncrypted(),
+    () =>
+      resyncScripts ? resyncScripts() : Promise.reject(new Error('not connected to the server'))
+  );
 }

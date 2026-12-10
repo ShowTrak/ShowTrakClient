@@ -128,8 +128,9 @@ async function boot({ secure = true, terminal = {}, elevation = {}, scripts = {}
             Scripts.executed.push(Args);
             return [null, true];
           },
-          UseConnection: (Probe) => {
+          UseConnection: (Probe, Resync) => {
             Scripts.probe = Probe;
+            Scripts.resync = Resync;
           },
           ...scripts,
         },
@@ -268,6 +269,42 @@ test('the script runner can ask whether the connection is encrypted, as it is at
 
   await Manager.Terminate();
   assert.equal(Scripts.probe(), false);
+});
+
+test('the script runner can have the scripts fetched again, from the pinned server', async () => {
+  // What it does when a script about to run as administrator is not what the
+  // server has: the catalog as it is now, then the files, as Deploy Scripts does.
+  const Downloads = [];
+  const { Manager, socket, Scripts } = await boot({
+    scripts: {
+      DownloadScripts: async (...Args) => {
+        Downloads.push(Args);
+      },
+    },
+  });
+  assert.equal(typeof Scripts.resync, 'function');
+  Downloads.length = 0;
+  const Asked = socket.emitted('GetScripts').length;
+  await Scripts.resync();
+  assert.equal(socket.emitted('GetScripts').length, Asked + 1);
+  assert.deepEqual(Downloads, [['10.0.0.10', 3000, [], { Trust: PINNED }]]);
+
+  // A deploy that fails is the sync failing, with its reason.
+  const Failing = await boot({
+    scripts: {
+      DownloadScripts: async () => {
+        throw new Error('checksum mismatch');
+      },
+    },
+  });
+  await assert.rejects(Failing.Scripts.resync(), { message: 'checksum mismatch' });
+
+  // Nothing to fetch from while the connection is down, or gone.
+  socket.connected = false;
+  await assert.rejects(Scripts.resync(), { message: 'not connected to the server' });
+  socket.connected = true;
+  await Manager.Terminate();
+  await assert.rejects(Scripts.resync(), { message: 'not connected to the server' });
 });
 
 test('a plain connection is never an encrypted one, connected or not', async () => {
