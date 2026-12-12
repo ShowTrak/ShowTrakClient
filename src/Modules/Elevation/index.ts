@@ -384,6 +384,16 @@ export const Manager = {
     return StatusNow();
   },
 
+  /** Whether the system has been asked yet (until then the status reads "Checking..."). */
+  Checked(): boolean {
+    return IsNative() || Known() !== null;
+  },
+
+  /** Whether the helper is installed and the last try to start it failed. */
+  StartFailing(): boolean {
+    return startFailure !== null;
+  },
+
   /** `native`, `helper`, or null when nothing here runs as administrator. */
   Mode(): 'native' | 'helper' | null {
     const Mode = StatusNow().Mode;

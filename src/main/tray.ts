@@ -11,7 +11,7 @@
 // app-updater.ts also needs the tray (it destroys it before quitAndInstall) and
 // importing both ways would be a cycle.
 
-import { Menu, Tray, nativeImage, app, type MenuItemConstructorOptions } from 'electron';
+import { Menu, Tray, nativeImage, app, dialog, type MenuItemConstructorOptions } from 'electron';
 import fs from 'fs';
 import path from 'path';
 
@@ -19,6 +19,8 @@ import { CreateLogger } from '../Modules/Logger';
 import { Manager as AppDataManager } from '../Modules/AppData';
 import { Manager as ScriptManager } from '../Modules/ScriptManager';
 import { Manager as Terminal } from '../Modules/Terminal';
+import { Manager as Elevation } from '../Modules/Elevation';
+import { ErrorMessage } from '../Modules/Utils';
 import { openConfigureWindow } from './app-window';
 
 const Logger = CreateLogger('Tray');
@@ -131,6 +133,94 @@ function buildTrayTerminalMenuItems(): MenuItemConstructorOptions[] {
   ];
 }
 
+// Said before anybody installs from the tray, as the config window says it
+// next to its own Install button: installing changes how well the machine
+// itself is protected.
+const ELEVATION_INSTALL_CONSEQUENCE =
+  'With the helper installed, ShowTrak Server can run scripts and Live Terminal sessions as administrator on this machine without anybody being asked, over an encrypted connection only. Any program running as this user account can then also get administrator rights without a password.';
+
+// Only ever started by somebody choosing the tray item at this machine, never
+// by the app itself: the system's own approval prompt follows, and any failure
+// is said in a box, because whoever clicked is waiting for an answer.
+async function installElevationFromTray(): Promise<void> {
+  // The client has no window of its own on macOS: without this the question
+  // can open behind whatever app is in front.
+  if (process.platform === 'darwin') app.focus({ steal: true });
+  const Confirm = await dialog.showMessageBox({
+    type: 'question',
+    title: 'Install Administrator Helper',
+    message: 'Install the administrator helper?',
+    detail: `${ELEVATION_INSTALL_CONSEQUENCE}\n\nThis machine will ask for administrator approval next.`,
+    buttons: ['Install', 'Cancel'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  });
+  if (Confirm.response !== 0) return;
+  try {
+    await Elevation.Install();
+    Logger.log('Administrator helper installed from the tray menu');
+  } catch (Err) {
+    const Reason = ErrorMessage(Err, 'It was not installed.');
+    Logger.warn('Installing the administrator helper from the tray menu failed', Reason);
+    await dialog.showMessageBox({
+      type: 'warning',
+      title: 'Install Administrator Helper',
+      message: 'The administrator helper was not installed.',
+      detail: Reason,
+      buttons: ['OK'],
+      noLink: true,
+    });
+  }
+}
+
+// Where running as administrator stands on this machine: a line to read when
+// there is nothing to do, or the item that installs the helper when there is.
+// Removing it stays in the config window, beside what that changes.
+function buildTrayElevationMenuItems(): MenuItemConstructorOptions[] {
+  const Status = Elevation.Status();
+  const Line = (Text: string): MenuItemConstructorOptions[] => [
+    { label: `Administrator Helper: ${Text}`, enabled: false },
+  ];
+  if (Status.Mode === 'native') return Line('Not needed, running as administrator');
+  if (Status.Busy) return Line('Waiting for approval...');
+  if (Status.Mode === 'helper') {
+    return Line(Elevation.StartFailing() ? 'Installed, not starting' : 'Installed');
+  }
+  if (Status.CanInstall) {
+    return [
+      {
+        label: 'Install Administrator Helper...',
+        click: () => {
+          void installElevationFromTray();
+        },
+      },
+    ];
+  }
+  // No prompt this app can raise here, but a command somebody can run as
+  // administrator: the config window shows it, ready to copy.
+  if (Status.ManualCommand) {
+    return [
+      {
+        label: 'Install Administrator Helper...',
+        click: () => {
+          openConfigureWindow();
+        },
+      },
+    ];
+  }
+  if (!Elevation.Checked()) return Line('Checking...');
+  // Why not (a Windows account that is no administrator, say) is shown on
+  // hover where the system shows menu tooltips, and in the config window.
+  return [
+    {
+      label: 'Administrator Helper: Not available',
+      enabled: false,
+      ...(Status.Detail ? { toolTip: Status.Detail } : {}),
+    },
+  ];
+}
+
 function buildTrayContextMenuTemplate(): MenuItemConstructorOptions[] {
   return [
     ...buildTrayTerminalMenuItems(),
@@ -144,6 +234,7 @@ function buildTrayContextMenuTemplate(): MenuItemConstructorOptions[] {
       label: 'Run Script',
       submenu: buildTrayScriptMenuItems(),
     },
+    ...buildTrayElevationMenuItems(),
     {
       label: 'Open Logs Folder',
       click: async () => {
@@ -239,6 +330,7 @@ function destroyTray(): void {
 export {
   Configure,
   buildTrayContextMenuTemplate,
+  buildTrayElevationMenuItems,
   buildTrayScriptMenuItems,
   createTray,
   destroyTray,

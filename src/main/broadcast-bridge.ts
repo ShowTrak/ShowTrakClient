@@ -155,9 +155,11 @@ function registerBroadcastBridge(): void {
   });
 
   // Whether things here can run as administrator changed: the config window
-  // shows it. (The socket layer tells the server, on its own subscription.)
+  // and the tray menu show it. (The socket layer tells the server, on its own
+  // subscription.)
   BroadcastManager.on('ElevationChanged', () => {
     PushToRenderer('ElevationStatus', Elevation.Status());
+    refreshTrayContextMenu();
   });
 
   BroadcastManager.on('UpdateSoftware', async (Callback) => {

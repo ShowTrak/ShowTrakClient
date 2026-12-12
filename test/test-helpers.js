@@ -294,6 +294,8 @@ function createNoElevation(overrides = {}) {
       Status,
       Refresh: Record('Refresh', async () => Status()),
       Mode: () => null,
+      Checked: () => true,
+      StartFailing: () => false,
       Availability: Record('Availability', (Encrypted) => ({
         Available: false,
         Reason: Encrypted ? 'not-installed' : 'unencrypted',
