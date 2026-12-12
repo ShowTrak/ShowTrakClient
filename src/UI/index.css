@@ -3,13 +3,18 @@ body {
   user-select: none;
   -webkit-user-select: none;
   -ms-user-select: none;
-  overflow-x: hidden;
-  overflow-y: auto;
+  /* The title bar stays put: only the content below it scrolls. */
+  height: 100vh;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .dragbar {
   z-index: 1000000;
-  width: 100vw;
+  flex: none;
+  width: 100%;
   height: 2rem;
   app-region: drag;
   background: linear-gradient(90deg, #05222a 0%, #021318 100%) !important;
@@ -35,11 +40,13 @@ body {
 }
 
 #APPLICATION_CONTAINER {
-  position: absolute;
+  flex: 1 1 auto;
+  min-height: 0;
   width: 100%;
   display: grid;
-  grid-template-rows: auto 1fr;
-  overflow: visible;
+  align-content: start;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 #LOGO {
