@@ -256,6 +256,18 @@ test('an update error always names something', () => {
   assert.match(GetAppUpdateStatusText({ state: 'error', error: '' }), /Unknown error/);
 });
 
+test('an installation that cannot update itself reads as an error with what to do', () => {
+  assert.equal(
+    GetAppUpdateStatusText({
+      state: 'error',
+      error:
+        'This Linux package cannot update itself. Download the new package from showtrak.co.uk and install it.',
+      info: { reason: 'linux_updates_unavailable' },
+    }),
+    'Update error: This Linux package cannot update itself. Download the new package from showtrak.co.uk and install it.'
+  );
+});
+
 test('a payload with no state is treated as "no updates"', () => {
   assert.equal(GetAppUpdateStatusText({}), 'No updates available.');
 });

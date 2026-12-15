@@ -38,6 +38,7 @@ function buildMocks({
   channel = 'stable',
   feedCalls = [],
   updater = {},
+  windowCalls = [],
 } = {}) {
   // electron-updater must be mocked, not just electron: it dereferences
   // app.getVersion() the moment its `autoUpdater` getter is touched, so the real
@@ -80,6 +81,7 @@ function buildMocks({
     './app-window': {
       hasMainWindow: () => false,
       isAppQuitRequested: () => false,
+      openConfigureWindow: () => windowCalls.push('open'),
       removeCloseGuard: () => {},
       setAppQuitRequested: () => {},
     },
@@ -99,7 +101,60 @@ function buildMocks({
  */
 async function withUpdater(options, run) {
   const mocks = buildMocks(options);
-  return withMocks(mocks, () => run(loadWithMocks(MODULE_PATH, mocks)));
+  return withInstallation(options, () =>
+    withMocks(mocks, () => run(loadWithMocks(MODULE_PATH, mocks)))
+  );
+}
+
+/**
+ * Run `body` as a given kind of installation: `platform` stands in for
+ * process.platform, and `appImage` for the APPIMAGE environment variable (null
+ * for unset), which is how a Linux build knows it is an AppImage.
+ *
+ * By default the platform is the real one and APPIMAGE is set, so every test
+ * that does not say otherwise runs as an installation that can update itself,
+ * on a Linux CI runner as much as on a developer's Mac.
+ */
+async function withInstallation(
+  { platform = process.platform, appImage = '/opt/ShowTrakClient.AppImage' } = {},
+  body
+) {
+  const OriginalPlatform = process.platform;
+  const HadAppImage = Object.prototype.hasOwnProperty.call(process.env, 'APPIMAGE');
+  const OriginalAppImage = process.env.APPIMAGE;
+  Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+  if (appImage === null) delete process.env.APPIMAGE;
+  else process.env.APPIMAGE = appImage;
+  try {
+    return await body();
+  } finally {
+    Object.defineProperty(process, 'platform', { value: OriginalPlatform, configurable: true });
+    if (HadAppImage) process.env.APPIMAGE = OriginalAppImage;
+    else delete process.env.APPIMAGE;
+  }
+}
+
+/** A Linux .deb, .rpm or .zip install: not an AppImage, so it cannot update itself. */
+const LINUX_PACKAGE = { platform: 'linux', appImage: null };
+
+/**
+ * An electron-updater stand-in that records what was asked of it and lets a
+ * test fire its events (`emit('update-downloaded', info)`).
+ */
+function recordingUpdater(calls = []) {
+  const handlers = new Map();
+  return {
+    calls,
+    emit: (event, ...args) => handlers.get(event)?.(...args),
+    updater: {
+      on: (event, handler) => handlers.set(event, handler),
+      checkForUpdates: async () => {
+        calls.push('check');
+        return {};
+      },
+      quitAndInstall: () => calls.push('install'),
+    },
+  };
 }
 
 test('mapUpdaterStateToProgress maps every state the LAN panel can show', async () => {
@@ -474,3 +529,180 @@ test(
     ]);
   }
 );
+
+// --- The tray's "Check for Updates" -------------------------------------------
+
+test(
+  'a check from the tray opens the config window, then checks exactly as its button does',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const calls = [];
+    const pushes = [];
+    const { updater, emit } = recordingUpdater(calls);
+    let statusAtCheck = null;
+    let loaded = null;
+    const check = updater.checkForUpdates;
+    updater.checkForUpdates = async () => {
+      statusAtCheck = loaded.getAppUpdateStatus();
+      return check();
+    };
+    await withUpdater(
+      { updater, pushes, windowCalls: calls },
+      async ({ checkForUpdatesFromTray, ...mod }) => {
+        loaded = mod;
+        await checkForUpdatesFromTray();
+        assert.deepEqual(calls, ['open', 'check'], 'the window is opened before the check starts');
+        // A window still loading missed the push; it reads this when it loads.
+        assert.deepEqual(statusAtCheck, { state: 'checking' });
+
+        // The tray used to stop here: downloaded, and never installed.
+        emit('update-downloaded', { version: '9.9.9' });
+        assert.deepEqual(calls, ['open', 'check', 'install']);
+        assert.deepEqual(pushes.at(-1), ['AppUpdate:Status', { state: 'installing' }]);
+      }
+    );
+  }
+);
+
+test(
+  'a check from the tray still runs when the config window cannot be opened',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const calls = [];
+    const { updater } = recordingUpdater(calls);
+    const mocks = buildMocks({ updater });
+    mocks['./app-window'].openConfigureWindow = () => {
+      throw new Error('no display');
+    };
+    await withInstallation({}, () =>
+      withMocks(mocks, async () => {
+        await loadWithMocks(MODULE_PATH, mocks).checkForUpdatesFromTray();
+      })
+    );
+    assert.deepEqual(calls, ['check']);
+  }
+);
+
+// --- Installations that cannot update themselves ------------------------------
+
+test('only a Linux installation that is not an AppImage cannot update itself', async () => {
+  await withUpdater({}, async ({ cannotSelfUpdate }) => {
+    assert.equal(cannotSelfUpdate('linux', {}), true, 'a .deb, .rpm or .zip install');
+    assert.equal(cannotSelfUpdate('linux', { APPIMAGE: '' }), true);
+    assert.equal(cannotSelfUpdate('linux', { APPIMAGE: '/opt/ShowTrakClient.AppImage' }), false);
+    assert.equal(cannotSelfUpdate('win32', {}), false);
+    assert.equal(cannotSelfUpdate('darwin', {}), false);
+    // An AppImage's variable means nothing on the other platforms.
+    assert.equal(cannotSelfUpdate('darwin', { APPIMAGE: '/x' }), false);
+  });
+  // With nothing passed it reads the process it is running in.
+  await withUpdater(LINUX_PACKAGE, async ({ cannotSelfUpdate }) => {
+    assert.equal(cannotSelfUpdate(), true);
+  });
+  await withUpdater({ platform: 'linux' }, async ({ cannotSelfUpdate }) => {
+    assert.equal(cannotSelfUpdate(), false);
+  });
+});
+
+test('the reason given uses plain hyphens and says what to do instead', async () => {
+  await withUpdater({}, async ({ SELF_UPDATE_UNAVAILABLE_MESSAGE }) => {
+    assert.equal(
+      SELF_UPDATE_UNAVAILABLE_MESSAGE,
+      'This Linux package cannot update itself. Download the new package from showtrak.co.uk and install it.'
+    );
+    assert.doesNotMatch(SELF_UPDATE_UNAVAILABLE_MESSAGE, /[\u2013\u2014]/);
+  });
+});
+
+for (const [Name, Entry] of [
+  ['the config window', 'checkForUpdatesFromRenderer'],
+  ['the tray', 'checkForUpdatesFromTray'],
+]) {
+  test(`on a Linux package a check from ${Name} ends at once with the reason`, async () => {
+    const calls = [];
+    const pushes = [];
+    const { updater } = recordingUpdater(calls);
+    await withUpdater({ ...LINUX_PACKAGE, updater, pushes, windowCalls: calls }, async (mod) => {
+      await mod[Entry]();
+      assert.deepEqual(mod.getAppUpdateStatus(), {
+        state: 'error',
+        error: mod.SELF_UPDATE_UNAVAILABLE_MESSAGE,
+        info: { reason: 'linux_updates_unavailable' },
+      });
+    });
+    // The updater is never asked (it would say nothing, for ever), and the
+    // panel is never left at "checking".
+    assert.deepEqual(calls, Entry === 'checkForUpdatesFromTray' ? ['open'] : []);
+    assert.deepEqual(
+      pushes.map(([, Payload]) => Payload.state),
+      ['error']
+    );
+  });
+}
+
+test('on a Linux package a server-requested update is refused at once with the reason', async () => {
+  const calls = [];
+  const pushes = [];
+  const { updater } = recordingUpdater(calls);
+  await withUpdater(
+    { ...LINUX_PACKAGE, updater, pushes },
+    async ({ handleRemoteUpdateRequest, SELF_UPDATE_UNAVAILABLE_MESSAGE }) => {
+      let reported = 'not called';
+      await handleRemoteUpdateRequest((err) => {
+        reported = err;
+      });
+      // A string is how every server reads a failed request; null would be success.
+      assert.equal(reported, SELF_UPDATE_UNAVAILABLE_MESSAGE);
+    }
+  );
+  assert.deepEqual(calls, []);
+  assert.deepEqual(pushes, []);
+});
+
+test('on a Linux package a LAN update is refused at once with the reason', async () => {
+  const calls = [];
+  const progress = [];
+  const { updater } = recordingUpdater(calls);
+  await withUpdater(
+    { ...LINUX_PACKAGE, updater },
+    async ({ handleRemoteLanUpdateRequest, SELF_UPDATE_UNAVAILABLE_MESSAGE }) => {
+      let reported = 'not called';
+      // Awaited with nothing driving the updater: before, this never settled.
+      await handleRemoteLanUpdateRequest(
+        { FeedURL: 'http://10.0.0.1:3000/updates/client/latest/', ReleaseVersion: '3.33.0' },
+        (percent, text) => progress.push([percent, text]),
+        (err) => {
+          reported = err;
+        }
+      );
+      assert.equal(reported, SELF_UPDATE_UNAVAILABLE_MESSAGE);
+    }
+  );
+  assert.deepEqual(calls, []);
+  assert.deepEqual(progress, [], 'no "Checking for updates" tick before the refusal');
+});
+
+test('a Linux AppImage still checks and takes a LAN update', async () => {
+  const calls = [];
+  const { updater } = recordingUpdater(calls);
+  await withUpdater(
+    { platform: 'linux', updater },
+    async ({ checkForUpdatesFromRenderer, handleRemoteLanUpdateRequest, sendAppUpdateStatus }) => {
+      await checkForUpdatesFromRenderer();
+      assert.deepEqual(calls, ['check']);
+
+      let reported = 'not called';
+      const done = handleRemoteLanUpdateRequest(
+        { FeedURL: 'http://10.0.0.1:3000/updates/client/latest/' },
+        undefined,
+        (err) => {
+          reported = err;
+        }
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+      sendAppUpdateStatus({ state: 'downloaded' });
+      await done;
+      assert.equal(reported, null);
+    }
+  );
+});

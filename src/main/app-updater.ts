@@ -9,8 +9,10 @@
 //     app-update.yml that is synthesised into the temp dir when the packaged one
 //     is missing or when a LAN feed overrides it.
 //
-// Three entry points:
-//   - performUpdateCheck()  - tray item and IPC 'AppUpdate:Check'
+// Entry points:
+//   - checkForUpdatesFromRenderer() - IPC 'AppUpdate:Check' (the config
+//     window's button), and through checkForUpdatesFromTray() the tray item,
+//     which opens the config window first
 //   - installUpdate()       - IPC 'AppUpdate:Install'
 //   - the two Broadcast handlers registered by broadcast-bridge.ts, for
 //     server-triggered updates ('UpdateSoftware' and the LAN variant)
@@ -38,6 +40,7 @@ import { destroyTray, hasTray } from './tray';
 import {
   hasMainWindow,
   isAppQuitRequested,
+  openConfigureWindow,
   removeCloseGuard,
   setAppQuitRequested,
 } from './app-window';
@@ -72,6 +75,31 @@ let ActiveRemoteUpdateSession: RemoteUpdateSession | null = null;
 let usingChannelFeed = false;
 
 const STABLE_SQUIRREL_FEED = 'https://github.com/ShowTrak/ShowTrakClient/releases/latest/download/';
+
+// Said in the config window's updater panel, and to the server when it asks
+// this client to update: the reason, and what to do instead.
+const SELF_UPDATE_UNAVAILABLE_MESSAGE =
+  'This Linux package cannot update itself. Download the new package from showtrak.co.uk and install it.';
+
+/**
+ * Whether this installation has no way to update itself.
+ *
+ * The Linux builds are a .deb, an .rpm and a .zip (forge.config.ts), and none
+ * of them can replace itself. electron-updater falls back to its AppImage
+ * updater on Linux, which is inactive unless the APPIMAGE environment variable
+ * is set: checkForUpdates() then resolves without emitting a single event, so a
+ * check never ends and a server-driven update only times out. Asked before any
+ * check starts, so each ends at once with the reason instead.
+ *
+ * Takes the platform and environment so it can be tested, and so an AppImage
+ * build, should one ever be published, keeps updating itself.
+ */
+function cannotSelfUpdate(
+  platform: string = process.platform,
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return platform === 'linux' && !env.APPIMAGE;
+}
 
 // The beta channel's release for a self-initiated check: the newest release of
 // any kind (see @showtrak/protocol/runtime update-channel), or null on stable.
@@ -379,6 +407,19 @@ async function performUpdateCheck(
       autoInstallNext,
     });
 
+    // Every route into either updater passes through here, so this is where a
+    // check that could never finish is ended. The two server-driven handlers
+    // below answer the server before they get this far.
+    if (cannotSelfUpdate()) {
+      Logger.warn('[Updater] This installation cannot update itself; check not started');
+      sendAppUpdateStatus({
+        state: 'error',
+        error: SELF_UPDATE_UNAVAILABLE_MESSAGE,
+        info: { reason: 'linux_updates_unavailable' },
+      });
+      return;
+    }
+
     // Updates the server pushes (LAN feed) name their own build; only a check
     // this client starts itself follows its update channel.
     const ChannelFeed = UseLANFeed ? null : await resolveChannelFeed();
@@ -482,7 +523,28 @@ async function checkForUpdatesFromRenderer(): Promise<void> {
     return;
   }
   autoInstallNext = true;
+  // Said before the check starts rather than left to the updater's own event:
+  // on the beta channel a release lookup comes first and can take seconds, and
+  // a config window the tray has only just opened reads the current status when
+  // it loads ('Loaded'), so it must not find an earlier check's result there.
+  if (!cannotSelfUpdate()) sendAppUpdateStatus({ state: 'checking' });
   await performUpdateCheck();
+}
+
+// The tray's "Check for Updates" item: exactly what the config window's own
+// button does, with that window opened first. The tray has nowhere to show
+// progress or a result, and a check started from it used to download an update
+// without ever installing it. Nothing sent while the window is still loading is
+// lost: every status is recorded, and the window asks for the current one when
+// it loads.
+async function checkForUpdatesFromTray(): Promise<void> {
+  try {
+    openConfigureWindow();
+  } catch (Err) {
+    // The check still runs: an update it finds is installed either way.
+    Logger.warn('[Updater] Failed to open the config window for a tray update check', String(Err));
+  }
+  await checkForUpdatesFromRenderer();
 }
 
 // IPC 'AppUpdate:Install'.
@@ -521,6 +583,11 @@ function installUpdate(): void {
 async function handleRemoteUpdateRequest(Callback: (err: string | null) => void): Promise<void> {
   Logger.log('[Updater][Remote] UpdateSoftware request received from server');
   if (!app.isPackaged) return Callback('App is not packaged, skipping update check');
+  // Answered at once, as a failure the server shows with its reason.
+  if (cannotSelfUpdate()) {
+    Logger.warn('[Updater][Remote] This installation cannot update itself; request refused');
+    return Callback(SELF_UPDATE_UNAVAILABLE_MESSAGE);
+  }
   autoInstallNext = true; // remote trigger should auto-install when ready
   Logger.log('[Updater][Remote] autoInstallNext enabled for remote self-update');
   await performUpdateCheck();
@@ -543,6 +610,12 @@ async function handleRemoteLanUpdateRequest(
     payload: Payload || {},
   });
   if (!app.isPackaged) return Callback('App is not packaged, skipping update check');
+  // Answered at once, as a failure the server shows with its reason: before
+  // this the updater said nothing at all and the server waited for a timeout.
+  if (cannotSelfUpdate()) {
+    Logger.warn('[Updater][RemoteLAN] This installation cannot update itself; request refused');
+    return Callback(SELF_UPDATE_UNAVAILABLE_MESSAGE);
+  }
 
   const FeedURL = Payload && Payload.FeedURL ? String(Payload.FeedURL).trim() : '';
   const TargetVersion =
@@ -635,7 +708,10 @@ async function handleRemoteLanUpdateRequest(
 }
 
 export {
+  SELF_UPDATE_UNAVAILABLE_MESSAGE,
+  cannotSelfUpdate,
   checkForUpdatesFromRenderer,
+  checkForUpdatesFromTray,
   getAppUpdateStatus,
   handleRemoteLanUpdateRequest,
   handleRemoteUpdateRequest,

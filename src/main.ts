@@ -88,7 +88,7 @@ import {
   setAppQuitRequested,
   setDestroyOnDismiss,
 } from './main/app-window';
-import { performUpdateCheck } from './main/app-updater';
+import { checkForUpdatesFromTray } from './main/app-updater';
 import { registerBroadcastBridge } from './main/broadcast-bridge';
 import { registerIpcHandlers } from './main/ipc-handlers';
 import { Main, stopService } from './main/service-lifecycle';
@@ -114,7 +114,10 @@ app.whenReady().then(async () => {
 
   LaunchCountdownOverlay.Configure({ webPreferences: BASE_WEB_PREFERENCES });
 
-  ConfigureTray({ onCheckForUpdates: () => performUpdateCheck() });
+  // The tray's "Check for Updates" opens the config window and runs the same
+  // check as that window's own button, so an update it finds is installed and
+  // whoever asked sees the progress and the result.
+  ConfigureTray({ onCheckForUpdates: () => checkForUpdatesFromTray() });
 
   // Tray support is reliable on Windows and macOS but varies across Linux
   // desktops. If it fails, fall back to a minimized window so the app stays

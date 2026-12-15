@@ -328,10 +328,12 @@ async function Main(): Promise<void> {
   });
   // Bind updater UI
   onOnly(byId('BTN_CHECK_UPDATES'), 'click', async () => {
+    // Said before asking, not after: the answer (an error, "no updates") can be
+    // pushed before the request itself returns, and must not be painted over.
+    ShowUpdateStatus('Checking for updates…');
     try {
       await window.API.CheckForAppUpdates();
     } catch {}
-    ShowUpdateStatus('Checking for updates…');
   });
   onOnly(byId('UPDATE_INSTALL_BTN'), 'click', async () => {
     try {

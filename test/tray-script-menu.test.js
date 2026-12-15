@@ -18,6 +18,7 @@ function waitForTick(ms = 0) {
 test('tray menu exposes run script submenu and refreshes on ScriptsUpdated', async () => {
   const broadcast = new EventEmitter();
   const trayMenus = [];
+  const updateChecks = [];
   const scriptEntries = [
     {
       Script: { ID: 'script-ready', Name: 'Ready Script' },
@@ -145,6 +146,16 @@ test('tray menu exposes run script submenu and refreshes on ScriptsUpdated', asy
     },
     './Modules/Config': { Config: { Application: { Version: '1.0.0' } } },
     './Modules/Utils': { ...REAL_UTILS, Wait: async () => {} },
+    // Stands in for src/main/app-updater.ts wherever it is imported from, so
+    // the test can tell which of its entry points the tray item is wired to.
+    './main/app-updater': {
+      checkForUpdatesFromTray: async () => {
+        updateChecks.push('window-first');
+      },
+      performUpdateCheck: async () => {
+        updateChecks.push('bare');
+      },
+    },
   });
 
   await waitForTick(50);
@@ -175,4 +186,11 @@ test('tray menu exposes run script submenu and refreshes on ScriptsUpdated', asy
   assert.equal(refreshedRunScriptItem.submenu.length, 1);
   assert.equal(refreshedRunScriptItem.submenu[0].label, 'Later Script');
   assert.equal(refreshedRunScriptItem.submenu[0].enabled, true);
+
+  // "Check for Updates" runs the check that opens the config window and
+  // installs what it finds, not the bare check that only ever downloaded.
+  const checkItem = refreshedMenu.find((item) => item.label === 'Check for Updates');
+  assert.ok(checkItem, 'Check for Updates item should exist');
+  await checkItem.click();
+  assert.deepEqual(updateChecks, ['window-first']);
 });

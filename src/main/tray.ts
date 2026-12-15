@@ -7,9 +7,9 @@
 // still owns that fallback decision (it needs to create a window); this module
 // reports whether the tray exists.
 //
-// `performUpdateCheck` is injected via Configure rather than imported, because
-// app-updater.ts also needs the tray (it destroys it before quitAndInstall) and
-// importing both ways would be a cycle.
+// The update check (app-updater's checkForUpdatesFromTray) is injected via
+// Configure rather than imported, because app-updater.ts also needs the tray (it
+// destroys it before quitAndInstall) and importing both ways would be a cycle.
 
 import { Menu, Tray, nativeImage, app, dialog, type MenuItemConstructorOptions } from 'electron';
 import fs from 'fs';
