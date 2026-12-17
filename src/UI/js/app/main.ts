@@ -237,7 +237,8 @@ function RenderServerRecoveryStatus(): void {
   setText(Status, Model.text);
 }
 
-async function Main(): Promise<void> {
+// What the main process pushes from here on: each kept and painted as it arrives.
+function SubscribeToMainProcess(): void {
   window.API.OnAppUpdateStatus((payload) => {
     ApplyAppUpdateStatus(payload);
   });
@@ -266,35 +267,10 @@ async function Main(): Promise<void> {
     Version = await window.API.GetVersion();
     ApplyProfile(NewProfile);
   });
+}
 
-  const [LoadedErr, LoadedSnapshot] = (await window.API.Loaded()) || [];
-  if (!LoadedErr && LoadedSnapshot && typeof LoadedSnapshot === 'object') {
-    ServerLinkStatusState = LoadedSnapshot.ServerLinkStatus || {
-      Connected: false,
-      Encrypted: false,
-    };
-    if (LoadedSnapshot.Profile) {
-      ApplyProfile(LoadedSnapshot.Profile);
-    }
-    ProcessMonitorStatusState = LoadedSnapshot.ProcessMonitorStatus || {
-      State: 'unknown',
-      Message: null,
-      Platform: '',
-    };
-    ServerRecoveryStatusState = LoadedSnapshot.ServerRecoveryStatus || {
-      State: 'idle',
-      Message: '',
-    };
-    ApplyAppUpdateStatus(LoadedSnapshot.AppUpdateStatus || null);
-    UpdateChannelState = LoadedSnapshot.UpdateChannel === 'beta' ? 'beta' : 'stable';
-    TerminalAllowedState = LoadedSnapshot.TerminalAllowed !== false;
-    ElevationState = LoadedSnapshot.Elevation || null;
-  }
-  Version = await window.API.GetVersion();
-  setText(byId('APPLICATION_NAVBAR_TITLE'), `ShowTrak Client v${Version}`);
-  RenderProcessMonitorWarning();
-  RenderServerRecoveryStatus();
-  RenderManualServer();
+// The two settings chosen with a pair of buttons, and the administrator helper.
+function BindPreferences(): void {
   RenderUpdateChannel();
   for (const Button of document.querySelectorAll<HTMLElement>('[data-update-channel]')) {
     onOnly(Button, 'click', async () => {
@@ -326,7 +302,9 @@ async function Main(): Promise<void> {
   onOnly(byId('BTN_ELEVATION_REMOVE'), 'click', async () => {
     await ChangeElevation(() => window.API.RemoveAdministratorHelper());
   });
-  // Bind updater UI
+}
+
+function BindUpdater(): void {
   onOnly(byId('BTN_CHECK_UPDATES'), 'click', async () => {
     // Said before asking, not after: the answer (an error, "no updates") can be
     // pushed before the request itself returns, and must not be painted over.
@@ -343,6 +321,10 @@ async function Main(): Promise<void> {
   onOnly(byId('UPDATE_LATER_BTN'), 'click', async () => {
     addClass(byId('UPDATE_SECTION'), 'd-none');
   });
+}
+
+// Pointing the client at a server by hand.
+function BindManualServer(): void {
   onOnly(byId('MANUAL_SERVER_PORT'), 'input', () => {
     RenderManualServerPortHint();
   });
@@ -380,7 +362,10 @@ async function Main(): Promise<void> {
       console.error('Failed to clear manual server:', error);
     }
   });
+}
 
+// Minimise, quit and the factory reset.
+function BindWindowButtons(): void {
   onOnly(byId('BTN_MINIMIZE'), 'click', async () => {
     window.API.Minimise();
   });
@@ -401,6 +386,43 @@ async function Main(): Promise<void> {
       console.error('Factory reset failed:', error);
     }
   });
+}
+
+async function Main(): Promise<void> {
+  SubscribeToMainProcess();
+
+  const [LoadedErr, LoadedSnapshot] = (await window.API.Loaded()) || [];
+  if (!LoadedErr && LoadedSnapshot && typeof LoadedSnapshot === 'object') {
+    ServerLinkStatusState = LoadedSnapshot.ServerLinkStatus || {
+      Connected: false,
+      Encrypted: false,
+    };
+    if (LoadedSnapshot.Profile) {
+      ApplyProfile(LoadedSnapshot.Profile);
+    }
+    ProcessMonitorStatusState = LoadedSnapshot.ProcessMonitorStatus || {
+      State: 'unknown',
+      Message: null,
+      Platform: '',
+    };
+    ServerRecoveryStatusState = LoadedSnapshot.ServerRecoveryStatus || {
+      State: 'idle',
+      Message: '',
+    };
+    ApplyAppUpdateStatus(LoadedSnapshot.AppUpdateStatus || null);
+    UpdateChannelState = LoadedSnapshot.UpdateChannel === 'beta' ? 'beta' : 'stable';
+    TerminalAllowedState = LoadedSnapshot.TerminalAllowed !== false;
+    ElevationState = LoadedSnapshot.Elevation || null;
+  }
+  Version = await window.API.GetVersion();
+  setText(byId('APPLICATION_NAVBAR_TITLE'), `ShowTrak Client v${Version}`);
+  RenderProcessMonitorWarning();
+  RenderServerRecoveryStatus();
+  RenderManualServer();
+  BindPreferences();
+  BindUpdater();
+  BindManualServer();
+  BindWindowButtons();
 }
 
 Main();
