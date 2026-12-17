@@ -9,24 +9,9 @@ function waitForTick(ms = 0) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-test('main process recovery re-discovers server and updates saved endpoint', async () => {
-  const broadcast = new EventEmitter();
-  const initCalls = [];
-  const profileReads = [];
-  const profileUpdates = [];
-
-  const baseProfile = {
-    UUID: 'client-uuid',
-    Adopted: true,
-    Server: {
-      IP: '10.0.0.10',
-      Port: 3000,
-      ServerIdentity: 'server-token-1',
-    },
-  };
-
-  let currentProfile = JSON.parse(JSON.stringify(baseProfile));
-
+// The window electron hands to main.ts: it shows itself when asked, and is
+// otherwise inert.
+function createFakeWindow() {
   const fakeWindow = {
     destroyed: false,
     visible: false,
@@ -53,50 +38,153 @@ test('main process recovery re-discovers server and updates saved endpoint', asy
     minimize: () => {},
     removeAllListeners: () => {},
   };
+  return fakeWindow;
+}
+
+// electron, handing out the window above; its tray, menus and updater do nothing.
+function createElectronStub(fakeWindow) {
+  return {
+    app: {
+      requestSingleInstanceLock: () => true,
+      quit: () => {},
+      whenReady: () => Promise.resolve(),
+      on: () => {},
+      isPackaged: false,
+      dock: { hide: () => {}, show: () => {} },
+    },
+    BrowserWindow: function BrowserWindow() {
+      return fakeWindow;
+    },
+    Menu: {
+      buildFromTemplate: () => ({}),
+    },
+    Tray: function Tray() {
+      return {
+        destroy: () => {},
+        setToolTip: () => {},
+        setTitle: () => {},
+        setContextMenu: () => {},
+        setIgnoreDoubleClickEvents: () => {},
+      };
+    },
+    nativeImage: {
+      createFromPath: () => ({
+        isEmpty: () => false,
+        resize: () => ({ setTemplateImage: () => {} }),
+      }),
+      createEmpty: () => ({ isEmpty: () => true }),
+    },
+    shell: { openExternal: () => {} },
+    ipcMain: { handle: () => {} },
+    autoUpdater: {
+      on: () => {},
+      setFeedURL: () => {},
+      checkForUpdates: () => {},
+      quitAndInstall: () => {},
+    },
+  };
+}
+
+// ./Modules/ProfileManager over a client adopted to the server at 10.0.0.10:3000.
+// Every read is recorded in `profileReads` and every endpoint saved in
+// `profileUpdates`.
+function createProfileManagerStub(profileReads, profileUpdates) {
+  const baseProfile = {
+    UUID: 'client-uuid',
+    Adopted: true,
+    Server: {
+      IP: '10.0.0.10',
+      Port: 3000,
+      ServerIdentity: 'server-token-1',
+    },
+  };
+
+  let currentProfile = JSON.parse(JSON.stringify(baseProfile));
+
+  return {
+    Manager: {
+      GetProfile: async () => {
+        profileReads.push({ ...currentProfile });
+        return currentProfile;
+      },
+      UpdateServerEndpoint: async (IP, Port) => {
+        currentProfile = {
+          ...currentProfile,
+          Server: {
+            ...currentProfile.Server,
+            IP,
+            Port,
+          },
+        };
+        profileUpdates.push([IP, Port]);
+      },
+      ResetAdoption: async () => {
+        currentProfile = { UUID: currentProfile.UUID, Adopted: false };
+      },
+    },
+  };
+}
+
+// ./Modules/Bonjour: finds the same server (by its identity) at 10.0.0.99.
+function createBonjourStub() {
+  return {
+    Manager: {
+      OnFind: (cb) => {
+        setTimeout(() => {
+          cb({
+            host: 'showtrak.local',
+            port: 3000,
+            addresses: ['10.0.0.99'],
+            txt: { ServerIdentity: 'server-token-1' },
+          });
+        }, 0);
+      },
+      Stop: async () => {},
+    },
+  };
+}
+
+// ./Modules/MainClient: the saved endpoint (10.0.0.10) refuses the connection,
+// and any other connects. Every Init is recorded in `initCalls`.
+function createMainClientStub(broadcast, initCalls) {
+  return {
+    Manager: {
+      Init: async (UUID, IP, Port) => {
+        initCalls.push([UUID, IP, Port]);
+        if (IP === '10.0.0.10') {
+          setTimeout(() => {
+            broadcast.emit('ServerConnectFailed', {
+              IP,
+              Port,
+              Error: 'ECONNREFUSED',
+            });
+          }, 0);
+          return;
+        }
+
+        setTimeout(() => {
+          broadcast.emit('MainClientConnectionStatus', {
+            State: 'connected',
+            IP,
+            Port,
+          });
+        }, 0);
+      },
+      Terminate: async () => {},
+    },
+  };
+}
+
+test('main process recovery re-discovers server and updates saved endpoint', async () => {
+  const broadcast = new EventEmitter();
+  const initCalls = [];
+  const profileReads = [];
+  const profileUpdates = [];
 
   const modulePath = path.join(__dirname, '..', 'dist', 'main.js');
 
   loadWithMocks(modulePath, {
-    electron: {
-      app: {
-        requestSingleInstanceLock: () => true,
-        quit: () => {},
-        whenReady: () => Promise.resolve(),
-        on: () => {},
-        isPackaged: false,
-        dock: { hide: () => {}, show: () => {} },
-      },
-      BrowserWindow: function BrowserWindow() {
-        return fakeWindow;
-      },
-      Menu: {
-        buildFromTemplate: () => ({}),
-      },
-      Tray: function Tray() {
-        return {
-          destroy: () => {},
-          setToolTip: () => {},
-          setTitle: () => {},
-          setContextMenu: () => {},
-          setIgnoreDoubleClickEvents: () => {},
-        };
-      },
-      nativeImage: {
-        createFromPath: () => ({
-          isEmpty: () => false,
-          resize: () => ({ setTemplateImage: () => {} }),
-        }),
-        createEmpty: () => ({ isEmpty: () => true }),
-      },
-      shell: { openExternal: () => {} },
-      ipcMain: { handle: () => {} },
-      autoUpdater: {
-        on: () => {},
-        setFeedURL: () => {},
-        checkForUpdates: () => {},
-        quitAndInstall: () => {},
-      },
-    },
+    electron: createElectronStub(createFakeWindow()),
     'electron-squirrel-startup': false,
     './Modules/Logger': {
       CreateLogger: () => createSilentLogger(),
@@ -114,75 +202,15 @@ test('main process recovery re-discovers server and updates saved endpoint', asy
         OpenFolder: () => true,
       },
     },
-    './Modules/ProfileManager': {
-      Manager: {
-        GetProfile: async () => {
-          profileReads.push({ ...currentProfile });
-          return currentProfile;
-        },
-        UpdateServerEndpoint: async (IP, Port) => {
-          currentProfile = {
-            ...currentProfile,
-            Server: {
-              ...currentProfile.Server,
-              IP,
-              Port,
-            },
-          };
-          profileUpdates.push([IP, Port]);
-        },
-        ResetAdoption: async () => {
-          currentProfile = { UUID: currentProfile.UUID, Adopted: false };
-        },
-      },
-    },
-    './Modules/Bonjour': {
-      Manager: {
-        OnFind: (cb) => {
-          setTimeout(() => {
-            cb({
-              host: 'showtrak.local',
-              port: 3000,
-              addresses: ['10.0.0.99'],
-              txt: { ServerIdentity: 'server-token-1' },
-            });
-          }, 0);
-        },
-        Stop: async () => {},
-      },
-    },
+    './Modules/ProfileManager': createProfileManagerStub(profileReads, profileUpdates),
+    './Modules/Bonjour': createBonjourStub(),
     './Modules/AdoptionClient': {
       Manager: {
         Init: async () => {},
         Terminate: async () => {},
       },
     },
-    './Modules/MainClient': {
-      Manager: {
-        Init: async (UUID, IP, Port) => {
-          initCalls.push([UUID, IP, Port]);
-          if (IP === '10.0.0.10') {
-            setTimeout(() => {
-              broadcast.emit('ServerConnectFailed', {
-                IP,
-                Port,
-                Error: 'ECONNREFUSED',
-              });
-            }, 0);
-            return;
-          }
-
-          setTimeout(() => {
-            broadcast.emit('MainClientConnectionStatus', {
-              State: 'connected',
-              IP,
-              Port,
-            });
-          }, 0);
-        },
-        Terminate: async () => {},
-      },
-    },
+    './Modules/MainClient': createMainClientStub(broadcast, initCalls),
     './Modules/ProcessMonitor': {
       Manager: {
         GetStatus: () => ({ State: 'ok' }),
