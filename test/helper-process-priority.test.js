@@ -21,7 +21,7 @@ const DIST = path.join(__dirname, '..', 'dist', 'Modules');
  * (starting it, and what it starts).
  */
 const NORMAL_PRIORITY = new Set([
-  path.join('Modules', 'ScriptManager', 'index.ts'),
+  path.join('Modules', 'ScriptManager', 'run.ts'),
   path.join('Modules', 'Elevation', 'start.ts'),
   path.join('Modules', 'Elevation', 'helper-process.ts'),
 ]);

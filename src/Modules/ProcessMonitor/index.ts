@@ -396,15 +396,20 @@ async function pollOnce(force = false): Promise<void> {
   }
 }
 
+/** Forget what was last reported, so the next sample goes out in full. */
+function resetBaseline(): void {
+  lastSignature = null;
+  lastExtrasSignature = null;
+  lastEmitAt = 0;
+  lastFullEmitAt = 0;
+  lastItems = [];
+}
+
 export const Manager = {
   async Start(Socket: ShowTrakSocket | null): Promise<void> {
     activeSocket = Socket || null;
     clearMonitorInterval();
-    lastSignature = null;
-    lastExtrasSignature = null;
-    lastEmitAt = 0;
-    lastFullEmitAt = 0;
-    lastItems = [];
+    resetBaseline();
     await pollOnce(true);
     monitorInterval = setInterval(() => {
       pollOnce(false).catch(() => {
@@ -416,11 +421,7 @@ export const Manager = {
   async Stop(): Promise<void> {
     clearMonitorInterval();
     activeSocket = null;
-    lastSignature = null;
-    lastExtrasSignature = null;
-    lastEmitAt = 0;
-    lastFullEmitAt = 0;
-    lastItems = [];
+    resetBaseline();
     sampleInFlight = false;
     disposeSamplers();
     setStatus({ State: 'unknown', Message: null });

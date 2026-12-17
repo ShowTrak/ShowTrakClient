@@ -29,7 +29,8 @@ import { restartService } from './service-lifecycle';
 
 const Logger = CreateLogger('IPC');
 
-function registerIpcHandlers(): void {
+// The window itself, the overlays it opens and the app's version.
+function registerWindowHandlers(): void {
   // Everything the config window needs to paint its first frame.
   Handle('Loaded', async (args) => {
     assertNoArgs('Loaded', args);
@@ -90,7 +91,10 @@ function registerIpcHandlers(): void {
     assertNoArgs('GetVersion', args);
     return Config.Application.Version;
   });
+}
 
+// Resetting the profile and pointing it at a server by hand.
+function registerProfileHandlers(): void {
   Handle(
     'Profile:FactoryReset',
     async (args) => {
@@ -142,7 +146,10 @@ function registerIpcHandlers(): void {
     },
     { errorLog: 'Failed to clear manual server endpoint' }
   );
+}
 
+// The update channel and whether the Live Terminal is allowed.
+function registerPreferenceHandlers(): void {
   Handle(
     'AppUpdate:SetChannel',
     (args) => {
@@ -166,7 +173,9 @@ function registerIpcHandlers(): void {
     },
     { errorLog: 'Failed to change the Live Terminal preference' }
   );
+}
 
+function registerElevationHandlers(): void {
   // Whoever is at the machine is asked to approve (an administrator's
   // password, or a Windows prompt); the answer is how things stand afterwards.
   Handle(
@@ -186,7 +195,9 @@ function registerIpcHandlers(): void {
     },
     { errorLog: 'Could not remove the administrator helper' }
   );
+}
 
+function registerUpdateHandlers(): void {
   Handle('AppUpdate:Check', async (args) => {
     assertNoArgs('AppUpdate:Check', args);
     await checkForUpdatesFromRenderer();
@@ -202,6 +213,15 @@ function registerIpcHandlers(): void {
     },
     { errorLog: 'App update install failed' }
   );
+}
+
+function registerIpcHandlers(): void {
+  // Registered in the order they always were.
+  registerWindowHandlers();
+  registerProfileHandlers();
+  registerPreferenceHandlers();
+  registerElevationHandlers();
+  registerUpdateHandlers();
 
   Logger.log('IPC handlers registered');
 }

@@ -53,16 +53,23 @@ const BASE_WEB_PREFERENCES = Object.freeze({
   webSecurity: true,
 });
 
-app.whenReady().then(async () => {
+// Made by one group of checks and used by a later one, and held until the probe
+// exits (a Tray that nothing references can be garbage-collected).
+let trayImage = null;
+let tray = null;
+let win = null;
+
+function checkVersions() {
   record('electron version', () => process.versions.electron);
   record('bundled node', () => process.versions.node);
   record('bundled chromium', () => process.versions.chrome);
+}
 
-  // --- tray image resolution, mirroring getTrayImage() -----------------------
+// --- tray image resolution, mirroring getTrayImage() -----------------------
+function checkTrayImages() {
   const distImages = path.join(PROJECT_ROOT, 'dist', 'images');
   record('dist/images present', () => fs.readdirSync(distImages).join(','));
 
-  let trayImage = null;
   record('nativeImage.createFromPath(trayTemplate.png)', () => {
     const img = nativeImage.createFromPath(path.join(distImages, 'trayTemplate.png'));
     if (img.isEmpty()) throw new Error('image is empty');
@@ -80,9 +87,10 @@ app.whenReady().then(async () => {
     return `template=${resized.isTemplateImage()}`;
   });
   record('nativeImage.createEmpty().isEmpty()', () => nativeImage.createEmpty().isEmpty());
+}
 
-  // --- tray ------------------------------------------------------------------
-  let tray = null;
+// --- tray ------------------------------------------------------------------
+function checkTray() {
   record('new Tray(image)', () => {
     tray = new Tray(trayImage.resize({ width: 18, height: 18 }));
     return 'constructed';
@@ -110,8 +118,10 @@ app.whenReady().then(async () => {
     tray.setContextMenu(menu);
     return `${menu.items.length} items`;
   });
+}
 
-  // --- app.dock (macOS menu-bar agent behaviour) -----------------------------
+// --- app.dock (macOS menu-bar agent behaviour) -----------------------------
+function checkDock() {
   record('app.dock present', () => (app.dock ? 'yes' : 'no (non-darwin)'));
   record('app.dock.hide/show callable', () => {
     if (!app.dock) return 'skipped (non-darwin)';
@@ -120,9 +130,10 @@ app.whenReady().then(async () => {
     app.dock.hide();
     return 'called';
   });
+}
 
-  // --- window with the app's exact webPreferences ----------------------------
-  let win = null;
+// --- window with the app's exact webPreferences ----------------------------
+function checkWindow() {
   record('BrowserWindow with sandbox+contextIsolation+preload', () => {
     win = new BrowserWindow({
       show: false,
@@ -149,7 +160,9 @@ app.whenReady().then(async () => {
     win.webContents.on('will-navigate', () => {});
     return 'bound';
   });
+}
 
+async function checkRenderer() {
   // Actually load the real renderer through the real preload: this is the check
   // that catches a preload/contextBridge or CSP regression.
   const loaded = await new Promise((resolve) => {
@@ -198,7 +211,9 @@ app.whenReady().then(async () => {
     )
     .catch((e) => 'executeJavaScript threw: ' + e.message);
   results.push([vendors.includes('MISSING') ? 'FAIL' : 'ok', 'renderer stylesheet', vendors]);
+}
 
+function checkScreen() {
   // Any renderer-side console errors during that load?
   record('screen.getAllDisplays', () => `${screen.getAllDisplays().length} display(s)`);
   record('screen display event binding', () => {
@@ -208,8 +223,10 @@ app.whenReady().then(async () => {
     screen.on('display-metrics-changed', noop);
     return 'bound';
   });
+}
 
-  // --- misc APIs main.ts touches --------------------------------------------
+// --- misc APIs main.ts touches --------------------------------------------
+function checkMiscApis() {
   record('shell.openExternal/openPath exist', () =>
     [typeof shell.openExternal, typeof shell.openPath].join(',')
   );
@@ -226,8 +243,10 @@ app.whenReady().then(async () => {
   record('app.requestSingleInstanceLock', () => typeof app.requestSingleInstanceLock);
   record('app.getPath(userData)', () => app.getPath('userData'));
   record('app.isPackaged', () => app.isPackaged);
+}
 
-  // --- lazy electron-updater (the real self-update path) --------------------
+// --- lazy electron-updater (the real self-update path) --------------------
+function checkElectronUpdater() {
   record('electron-updater lazy require', () => {
     const { autoUpdater: eu } = require('electron-updater');
     const methods = ['checkForUpdates', 'quitAndInstall', 'setFeedURL', 'on']
@@ -238,8 +257,10 @@ app.whenReady().then(async () => {
     eu.allowDowngrade = false;
     return methods + ' props=settable';
   });
+}
 
-  // --- overlay windows ------------------------------------------------------
+// --- overlay windows ------------------------------------------------------
+async function checkOverlays() {
   for (const [name, file, preload] of [
     ['identify overlay', 'identify-overlay.html', 'identify-preload.js'],
     ['launch countdown overlay', 'launch-countdown-overlay.html', 'launch-countdown-preload.js'],
@@ -277,7 +298,9 @@ app.whenReady().then(async () => {
     });
     results.push([ok === 'did-finish-load' ? 'ok' : 'FAIL', name, ok]);
   }
+}
 
+function report() {
   const failures = results.filter((r) => r[0] === 'FAIL');
   console.log('\n===PROBE RESULTS===');
   for (const [status, name, detail] of results) {
@@ -287,4 +310,18 @@ app.whenReady().then(async () => {
     `===SUMMARY=== ${results.length - failures.length}/${results.length} ok, ${failures.length} FAILED`
   );
   app.exit(failures.length ? 1 : 0);
+}
+
+app.whenReady().then(async () => {
+  checkVersions();
+  checkTrayImages();
+  checkTray();
+  checkDock();
+  checkWindow();
+  await checkRenderer();
+  checkScreen();
+  checkMiscApis();
+  checkElectronUpdater();
+  await checkOverlays();
+  report();
 });
