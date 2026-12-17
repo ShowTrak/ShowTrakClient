@@ -48,158 +48,183 @@ export interface NvidiaReader {
   IsRunning(): boolean;
 }
 
+/** One reader's own: how it starts things, and what nvidia-smi has said. */
+interface NvidiaState {
+  readonly Spawn: typeof nodeSpawn;
+  readonly Find: (Command: string) => string | null;
+  readonly RunOnce: (Command: string, Args: string[]) => Promise<Result<string>>;
+  readonly Now: () => number;
+  /** nvidia-smi's location, looked up once (null: not installed). */
+  ExecutablePath: string | null | undefined;
+  Mode_: Mode;
+  Child: ChildProcess | null;
+  Buffer_: string;
+  /** Whether the running loop has printed any complete line at all. */
+  SawOutput: boolean;
+  RetryAt: number;
+  readonly Latest: Map<string, { Sensor: TemperatureSensor; At: number }>;
+  Waiters: Array<() => void>;
+}
+
+function WakeWaiters(State: NvidiaState): void {
+  const Pending = State.Waiters;
+  State.Waiters = [];
+  for (const Wake of Pending) Wake();
+}
+
+function Consume(State: NvidiaState): void {
+  const { Now } = State;
+  const Lines = State.Buffer_.split(/\r?\n/);
+  State.Buffer_ = Lines.pop() ?? '';
+  const At = Now();
+  let Any = false;
+  for (const Line of Lines) {
+    if (!Line.trim()) continue;
+    Any = true;
+    // A GPU that cannot report its temperature prints "[N/A]" and parses to
+    // nothing: the loop is healthy, there is just nothing to report for it.
+    for (const Sensor of ParseNvidiaSmi(Line)) {
+      const Index = /^GPU (\d+)/.exec(Sensor.Name)?.[1] ?? Sensor.Name;
+      State.Latest.set(Index, { Sensor, At });
+    }
+  }
+  if (Any) {
+    State.SawOutput = true;
+    WakeWaiters(State);
+  }
+  // A line that never ends is not CSV; do not let it grow without bound.
+  if (State.Buffer_.length > 64 * 1024) State.Buffer_ = '';
+}
+
+function Detach(Dying: ChildProcess): void {
+  Dying.removeAllListeners();
+  Dying.stdout?.removeAllListeners();
+  Dying.stderr?.removeAllListeners();
+}
+
+function StartLoop(State: NvidiaState, Path: string): void {
+  const { Spawn } = State;
+  let Spawned: ChildProcess;
+  try {
+    Spawned = Spawn(Path, [...QUERY_ARGS, '-l', String(LOOP_SECONDS)], {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (_error) {
+    State.Mode_ = 'oneshot';
+    return;
+  }
+  State.Child = Spawned;
+  State.Buffer_ = '';
+  State.SawOutput = false;
+  LowerChildPriority(Spawned);
+  Spawned.stdout?.setEncoding('utf8');
+  Spawned.stdout?.on('data', (Chunk: string) => {
+    State.Buffer_ += Chunk;
+    Consume(State);
+  });
+  Spawned.stderr?.resume();
+  const Ended = () => {
+    if (State.Child !== Spawned) return;
+    Detach(Spawned);
+    State.Child = null;
+    State.Latest.clear();
+    // A loop that never printed a line cannot be relied on; one that ran and
+    // then died (a driver reset) is simply restarted by the next Read().
+    if (!State.SawOutput) State.Mode_ = 'oneshot';
+    WakeWaiters(State);
+  };
+  Spawned.on('error', Ended);
+  Spawned.on('exit', Ended);
+}
+
+function WaitForRows(State: NvidiaState): Promise<void> {
+  return new Promise((resolve) => {
+    const Timer = setTimeout(() => {
+      State.Waiters = State.Waiters.filter((Wake) => Wake !== Done);
+      resolve();
+    }, FIRST_ROWS_WAIT_MS);
+    if (typeof Timer.unref === 'function') Timer.unref();
+    const Done = () => {
+      clearTimeout(Timer);
+      resolve();
+    };
+    State.Waiters.push(Done);
+  });
+}
+
+function Fresh(State: NvidiaState): TemperatureSensor[] {
+  const { Now } = State;
+  const Cutoff = Now() - STALE_MS;
+  return Array.from(State.Latest.entries())
+    .filter(([, Entry]) => Entry.At >= Cutoff)
+    .sort(([Left], [Right]) => Number(Left) - Number(Right) || Left.localeCompare(Right))
+    .map(([, Entry]) => Entry.Sensor);
+}
+
+async function ReadOnce(State: NvidiaState, Path: string): Promise<Result<TemperatureSensor[]>> {
+  const { RunOnce, Now } = State;
+  const [Error_, Output] = await RunOnce(Path, QUERY_ARGS);
+  if (Error_ || Output === null) {
+    State.RetryAt = Now() + RETRY_AFTER_FAILURE_MS;
+    return [Error_ || new Error('No output'), null];
+  }
+  const Sensors = ParseNvidiaSmi(Output);
+  // Installed, but no GPU reports a temperature: ask again later, not every sample.
+  if (!Sensors.length) State.RetryAt = Now() + RETRY_AFTER_FAILURE_MS;
+  return [null, Sensors];
+}
+
 export function CreateNvidiaReader(Deps: NvidiaReaderDeps = {}): NvidiaReader {
   const Spawn = Deps.Spawn ?? nodeSpawn;
   const Find =
     Deps.Find ?? ((Command: string) => FindOnPath(Command, process.env, process.platform));
   const RunOnce = Deps.RunOnce ?? RunCommand;
   const Now = Deps.Now ?? Date.now;
-
-  /** nvidia-smi's location, looked up once (null: not installed). */
-  let ExecutablePath: string | null | undefined;
-  let Mode_: Mode = 'loop';
-  let Child: ChildProcess | null = null;
-  let Buffer_ = '';
-  /** Whether the running loop has printed any complete line at all. */
-  let SawOutput = false;
-  let RetryAt = 0;
-  const Latest = new Map<string, { Sensor: TemperatureSensor; At: number }>();
-  let Waiters: Array<() => void> = [];
-
-  function WakeWaiters(): void {
-    const Pending = Waiters;
-    Waiters = [];
-    for (const Wake of Pending) Wake();
-  }
-
-  function Consume(): void {
-    const Lines = Buffer_.split(/\r?\n/);
-    Buffer_ = Lines.pop() ?? '';
-    const At = Now();
-    let Any = false;
-    for (const Line of Lines) {
-      if (!Line.trim()) continue;
-      Any = true;
-      // A GPU that cannot report its temperature prints "[N/A]" and parses to
-      // nothing: the loop is healthy, there is just nothing to report for it.
-      for (const Sensor of ParseNvidiaSmi(Line)) {
-        const Index = /^GPU (\d+)/.exec(Sensor.Name)?.[1] ?? Sensor.Name;
-        Latest.set(Index, { Sensor, At });
-      }
-    }
-    if (Any) {
-      SawOutput = true;
-      WakeWaiters();
-    }
-    // A line that never ends is not CSV; do not let it grow without bound.
-    if (Buffer_.length > 64 * 1024) Buffer_ = '';
-  }
-
-  function Detach(Dying: ChildProcess): void {
-    Dying.removeAllListeners();
-    Dying.stdout?.removeAllListeners();
-    Dying.stderr?.removeAllListeners();
-  }
-
-  function StartLoop(Path: string): void {
-    let Spawned: ChildProcess;
-    try {
-      Spawned = Spawn(Path, [...QUERY_ARGS, '-l', String(LOOP_SECONDS)], {
-        windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-    } catch (_error) {
-      Mode_ = 'oneshot';
-      return;
-    }
-    Child = Spawned;
-    Buffer_ = '';
-    SawOutput = false;
-    LowerChildPriority(Spawned);
-    Spawned.stdout?.setEncoding('utf8');
-    Spawned.stdout?.on('data', (Chunk: string) => {
-      Buffer_ += Chunk;
-      Consume();
-    });
-    Spawned.stderr?.resume();
-    const Ended = () => {
-      if (Child !== Spawned) return;
-      Detach(Spawned);
-      Child = null;
-      Latest.clear();
-      // A loop that never printed a line cannot be relied on; one that ran and
-      // then died (a driver reset) is simply restarted by the next Read().
-      if (!SawOutput) Mode_ = 'oneshot';
-      WakeWaiters();
-    };
-    Spawned.on('error', Ended);
-    Spawned.on('exit', Ended);
-  }
-
-  function WaitForRows(): Promise<void> {
-    return new Promise((resolve) => {
-      const Timer = setTimeout(() => {
-        Waiters = Waiters.filter((Wake) => Wake !== Done);
-        resolve();
-      }, FIRST_ROWS_WAIT_MS);
-      if (typeof Timer.unref === 'function') Timer.unref();
-      const Done = () => {
-        clearTimeout(Timer);
-        resolve();
-      };
-      Waiters.push(Done);
-    });
-  }
-
-  function Fresh(): TemperatureSensor[] {
-    const Cutoff = Now() - STALE_MS;
-    return Array.from(Latest.entries())
-      .filter(([, Entry]) => Entry.At >= Cutoff)
-      .sort(([Left], [Right]) => Number(Left) - Number(Right) || Left.localeCompare(Right))
-      .map(([, Entry]) => Entry.Sensor);
-  }
-
-  async function ReadOnce(Path: string): Promise<Result<TemperatureSensor[]>> {
-    const [Error_, Output] = await RunOnce(Path, QUERY_ARGS);
-    if (Error_ || Output === null) {
-      RetryAt = Now() + RETRY_AFTER_FAILURE_MS;
-      return [Error_ || new Error('No output'), null];
-    }
-    const Sensors = ParseNvidiaSmi(Output);
-    // Installed, but no GPU reports a temperature: ask again later, not every sample.
-    if (!Sensors.length) RetryAt = Now() + RETRY_AFTER_FAILURE_MS;
-    return [null, Sensors];
-  }
+  const State: NvidiaState = {
+    Spawn,
+    Find,
+    RunOnce,
+    Now,
+    ExecutablePath: undefined,
+    Mode_: 'loop',
+    Child: null,
+    Buffer_: '',
+    SawOutput: false,
+    RetryAt: 0,
+    Latest: new Map(),
+    Waiters: [],
+  };
 
   const Reader: NvidiaReader = {
     async Read(): Promise<Result<TemperatureSensor[]>> {
-      if (ExecutablePath === undefined) ExecutablePath = Find('nvidia-smi');
-      const Path = ExecutablePath;
+      if (State.ExecutablePath === undefined) State.ExecutablePath = Find('nvidia-smi');
+      const Path = State.ExecutablePath;
       if (!Path) return [null, []];
-      if (Now() < RetryAt) return [null, []];
+      if (Now() < State.RetryAt) return [null, []];
 
-      if (Mode_ === 'loop') {
+      if (State.Mode_ === 'loop') {
         // Rows gone stale while the loop still runs: it is wedged, or a GPU
         // vanished. Start it over rather than reporting nothing indefinitely.
-        if (Child && SawOutput && !Fresh().length) Reader.Stop();
-        if (!Child) StartLoop(Path);
-        if (Child && !SawOutput) await WaitForRows();
-        if (Child && !SawOutput) {
+        if (State.Child && State.SawOutput && !Fresh(State).length) Reader.Stop();
+        if (!State.Child) StartLoop(State, Path);
+        if (State.Child && !State.SawOutput) await WaitForRows(State);
+        if (State.Child && !State.SawOutput) {
           // Running but silent: its output is not reaching us (or -l is not
           // supported here). The one-shot query is the known-good path.
           Reader.Stop();
-          Mode_ = 'oneshot';
+          State.Mode_ = 'oneshot';
         }
-        if (Mode_ === 'loop') return [null, Fresh()];
+        if (State.Mode_ === 'loop') return [null, Fresh(State)];
       }
-      return ReadOnce(Path);
+      return ReadOnce(State, Path);
     },
 
     Stop(): void {
-      const Dying = Child;
-      Child = null;
-      Latest.clear();
-      WakeWaiters();
+      const Dying = State.Child;
+      State.Child = null;
+      State.Latest.clear();
+      WakeWaiters(State);
       if (!Dying) return;
       Detach(Dying);
       try {
@@ -210,7 +235,7 @@ export function CreateNvidiaReader(Deps: NvidiaReaderDeps = {}): NvidiaReader {
     },
 
     IsRunning(): boolean {
-      return !!Child;
+      return !!State.Child;
     },
   };
   return Reader;
