@@ -8,6 +8,7 @@ import type { Result } from '../../types/client';
 import { CreateLogger } from '../Logger';
 import { FindOnPath } from '../Utils';
 import { Hosts, JsonRows, RunOneShot, type PowerShellPrelude } from '../PowerShell';
+import { CreateCommandHost } from '../CommandHost';
 
 const Logger = CreateLogger('ProcessMonitor');
 
@@ -373,11 +374,46 @@ const DISPLAY_NAME_PATTERN = /"LSDisplayName"\s*=\s*"([^"]*)"/i;
  */
 const displayNameCache = new Map<string, string>();
 
+/**
+ * One `lsappinfo` kept running for the session (see ../CommandHost): it reads
+ * commands from stdin, so a 3-second poll is two pipe round trips instead of two
+ * process starts - 40 a minute. It ends a request's answer with an
+ * "Unrecognized command: <token>" line for the token sent after the command.
+ */
+const LsAppInfo = CreateCommandHost('lsappinfo', {
+  Command: 'lsappinfo',
+  Args: ['file', '/dev/stdin'],
+  Frame: (command, token) => `${command}\n${token}\n`,
+});
+const LSAPPINFO_HOST_TIMEOUT_MS = 2000;
+
+/**
+ * Run an lsappinfo command through the resident helper, or else as a one-shot.
+ * The helper cannot report an exit status, so only an answer that has the shape
+ * a successful run prints (`IsAnswer`) is taken from it; anything else - an
+ * empty list, a lookup that found nothing, an error message - is asked again the
+ * one-shot way, which then decides exactly as it always did.
+ */
+async function lsappinfo(
+  args: string[],
+  IsAnswer: (stdout: string) => boolean
+): Promise<[unknown, string]> {
+  if (!LsAppInfo.IsUnavailable()) {
+    const [error, stdout] = await LsAppInfo.Run(args.join(' '), LSAPPINFO_HOST_TIMEOUT_MS);
+    if (!error && stdout !== null && IsAnswer(stdout)) return [null, stdout];
+  }
+  return execFileAsync('lsappinfo', args);
+}
+
+const ANY_ASN = /ASN:0x[0-9a-f]+-0x[0-9a-f]+/i;
+
 async function resolveDisplayName(asn: string, fallback: string): Promise<string> {
   const cached = displayNameCache.get(asn);
   if (cached) return cached;
 
-  const [error, stdout] = await execFileAsync('lsappinfo', ['info', '-only', 'LSDisplayName', asn]);
+  const [error, stdout] = await lsappinfo(['info', '-only', 'LSDisplayName', asn], (out) =>
+    DISPLAY_NAME_PATTERN.test(out)
+  );
   let resolved = fallback;
   if (!error) {
     const match = DISPLAY_NAME_PATTERN.exec(String(stdout));
@@ -402,9 +438,11 @@ const FRONT_ASN_PATTERN = /(ASN:0x[0-9a-f]+-0x[0-9a-f]+)/i;
  * "background only is false" - in ~4ms and needs no permission grant at all.
  *
  * The per-ASN name lookup is paid once per application launch, not once per
- * sample, so the steady-state cost of a poll is two ~4ms calls: the listing and
- * `lsappinfo front`, run side by side. The frontmost application is named
- * through the same cache, so it always matches its entry in the list.
+ * sample, so the steady-state cost of a poll is two questions: the listing and
+ * `lsappinfo front`, both put to the resident lsappinfo (a millisecond, no
+ * process start), or as two ~4ms one-shot calls if it is unavailable. The
+ * frontmost application is named through the same cache, so it always matches
+ * its entry in the list.
  *
  * macOS has no public "application not responding" API (Activity Monitor and
  * the Force Quit window use private ones), so hung detection is reported as
@@ -412,8 +450,8 @@ const FRONT_ASN_PATTERN = /(ASN:0x[0-9a-f]+-0x[0-9a-f]+)/i;
  */
 export async function collectMacApplications(): Promise<Result<ApplicationSample>> {
   const [[error, stdout], [frontError, frontStdout]] = await Promise.all([
-    execFileAsync('lsappinfo', ['visibleProcessList']),
-    execFileAsync('lsappinfo', ['front']),
+    lsappinfo(['visibleProcessList'], (out) => ANY_ASN.test(out)),
+    lsappinfo(['front'], (out) => FRONT_ASN_PATTERN.test(out)),
   ]);
   const frontMatch = frontError ? null : FRONT_ASN_PATTERN.exec(String(frontStdout));
   const frontAsn = frontMatch && frontMatch[1] ? frontMatch[1] : null;
@@ -599,10 +637,12 @@ export async function collectRunningApplications(): Promise<Result<ApplicationSa
  */
 export function disposeSamplers(): void {
   displayNameCache.clear();
+  LsAppInfo.Dispose();
 }
 
 export const _internal = {
   displayNameCache,
+  LsAppInfo,
   /** Test seam: forget the cached xdotool lookup. */
   resetLinuxForeground(): void {
     xdotoolPath = undefined;

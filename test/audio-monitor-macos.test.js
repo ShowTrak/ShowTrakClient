@@ -53,9 +53,36 @@ function loadShared() {
   return loadWithMocks(path.join(DIST, 'shared.js'), {});
 }
 
-function loadMac({ execFile } = {}) {
+// A scripted stand-in for the resident level reader (src/Modules/CommandHost,
+// which has its own tests): `reader(command)` returns its answer, an Error, or
+// null for "never started". Omitted, the real module runs and, with no spawn in
+// the mocked child_process, gives up at once: every read is a one-shot.
+function fakeReader(reader) {
+  const host = {
+    runs: [],
+    disposed: 0,
+    Run: async (command) => {
+      host.runs.push(command);
+      const answer = reader(command);
+      if (answer === null) return [new Error('VolumeReader unavailable'), null];
+      if (answer instanceof Error) return [answer, null];
+      return [null, answer];
+    },
+    Dispose: () => {
+      host.disposed += 1;
+    },
+    IsRunning: () => true,
+    IsUnavailable: () => false,
+    _reset() {},
+  };
+  return host;
+}
+
+function loadMac({ execFile, reader } = {}) {
   const calls = [];
+  const host = reader ? fakeReader(reader) : null;
   const mod = loadWithMocks(path.join(DIST, 'macos.js'), {
+    ...(host ? { '../CommandHost': { CreateCommandHost: () => host } } : {}),
     child_process: {
       execFile: (command, args, options, callback) => {
         calls.push({ command, args, options });
@@ -65,7 +92,7 @@ function loadMac({ execFile } = {}) {
     },
     '../Logger': loggerStub,
   });
-  return { mod, calls };
+  return { mod, calls, host };
 }
 
 // ---------------------------------------------------------------------------
@@ -313,6 +340,43 @@ test('CollectMacAudio reads the profiler then the volume settings', async () => 
   assert.equal(sample.Endpoints.find((e) => e.Direction === 'output' && e.IsDefault).Volume, 31);
   assert.deepEqual(calls[0].args, ['SPAudioDataType', '-json']);
   assert.deepEqual(calls[1].args, ['-e', 'get volume settings']);
+});
+
+test('CollectMacAudio reads the level from the resident reader, not a fresh osascript', async () => {
+  const { mod, calls, host } = loadMac({
+    execFile: (command) => (command === 'system_profiler' ? [null, PROFILER_FIXTURE] : [null, '']),
+    reader: () => 'output volume:12, input volume:34, alert volume:100, output muted:true\n',
+  });
+  const [error, sample] = await mod.CollectMacAudio();
+  assert.equal(error, null);
+  const output = sample.Endpoints.find((e) => e.Direction === 'output' && e.IsDefault);
+  assert.equal(output.Volume, 12);
+  assert.equal(output.Muted, true);
+  assert.equal(sample.Endpoints.find((e) => e.Direction === 'input' && e.IsDefault).Volume, 34);
+  assert.deepEqual(
+    calls.map((call) => call.command),
+    ['system_profiler'],
+    'only the device list starts a process'
+  );
+  assert.deepEqual(host.runs, ['volume']);
+  mod.DisposeMacAudio();
+  assert.equal(host.disposed, 1);
+});
+
+test('CollectMacAudio asks osascript directly when the resident reader cannot answer', async () => {
+  for (const answer of [new Error('VolumeReader timed out'), 'ERROR no default device\n', null]) {
+    const { mod, calls } = loadMac({
+      execFile: (command) =>
+        command === 'system_profiler'
+          ? [null, PROFILER_FIXTURE]
+          : [null, 'output volume:31, input volume:71, alert volume:100, output muted:false'],
+      reader: () => answer,
+    });
+    const [error, sample] = await mod.CollectMacAudio();
+    assert.equal(error, null);
+    assert.equal(sample.Endpoints.find((e) => e.Direction === 'output' && e.IsDefault).Volume, 31);
+    assert.deepEqual(calls[1].args, ['-e', 'get volume settings'], `fallback for ${answer}`);
+  }
 });
 
 test('CollectMacAudio keeps the device list when only the level read fails', async () => {

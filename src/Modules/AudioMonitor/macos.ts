@@ -1,5 +1,6 @@
 import type { AudioDirection, AudioEndpoint, AudioTransport } from '@showtrak/protocol';
 import type { Result } from '../../types/client';
+import { CreateCommandHost } from '../CommandHost';
 import {
   COREAUDIO_CAPABILITIES,
   DisambiguateEndpointIDs,
@@ -18,6 +19,10 @@ import {
 // and only the level is read on every sample. Neither needs a privacy permission - `volume settings` is a
 // Standard Additions command, not an Apple Event to another application, so
 // unlike the old System Events process query it never prompts for Automation.
+//
+// Almost all of a level read's cost is starting osascript, so the level is read
+// by one osascript kept running for the session (see ../CommandHost): ~0.2ms
+// of CPU a read instead of ~60ms. The one-shot read stays as the fallback.
 
 /** One device as it appears in the system_profiler JSON. */
 interface ProfilerDevice {
@@ -190,6 +195,65 @@ async function ReadDeviceList(Options: MacCollectOptions): Promise<Result<AudioE
   }
 }
 
+/**
+ * The resident level reader: JavaScript for Automation, reading one command per
+ * line on stdin and answering in exactly the text `get volume settings` prints
+ * in AppleScript, then the request's token on a line of its own. It exits when
+ * stdin closes, so it never outlives the client. JXA hands NSData's length over
+ * as a string, hence Number().
+ */
+const VOLUME_READER_SCRIPT = `
+ObjC.import('Foundation');
+var app = Application.currentApplication();
+app.includeStandardAdditions = true;
+var input = $.NSFileHandle.fileHandleWithStandardInput;
+var output = $.NSFileHandle.fileHandleWithStandardOutput;
+function emit(text) { output.writeData($(text).dataUsingEncoding($.NSUTF8StringEncoding)); }
+function level(value) { return value === null || value === undefined ? 'missing value' : String(value); }
+function volume() {
+  var v = app.getVolumeSettings();
+  return 'output volume:' + level(v.outputVolume) + ', input volume:' + level(v.inputVolume) +
+    ', alert volume:' + level(v.alertVolume) + ', output muted:' + level(v.outputMuted);
+}
+var pending = '';
+for (;;) {
+  var data = input.availableData;
+  if (!(Number(data.length) > 0)) break;
+  pending += $.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding).js;
+  var lines = pending.split('\\n');
+  pending = lines.pop();
+  for (var i = 0; i < lines.length; i++) {
+    var words = lines[i].trim().split(' ');
+    var token = words.pop();
+    var answer;
+    try { answer = words.join(' ') === 'volume' ? volume() : 'ERROR unknown command'; }
+    catch (error) { answer = 'ERROR ' + error; }
+    emit(answer + '\\n' + token + '\\n');
+  }
+}
+`;
+
+const VolumeReader = CreateCommandHost('VolumeReader', {
+  Command: 'osascript',
+  Args: ['-l', 'JavaScript', '-e', VOLUME_READER_SCRIPT],
+  Frame: (command, token) => `${command} ${token}\n`,
+});
+const VOLUME_READER_TIMEOUT_MS = 3000;
+
+/** `get volume settings`, from the resident reader if it answers sensibly, else a one-shot osascript. */
+async function ReadVolumeSettings(): Promise<Result<string>> {
+  if (!VolumeReader.IsUnavailable()) {
+    const [Error_, Text] = await VolumeReader.Run('volume', VOLUME_READER_TIMEOUT_MS);
+    if (!Error_ && Text !== null && /^output volume:/.test(Text)) return [null, Text];
+  }
+  return RunCommand('osascript', ['-e', 'get volume settings']);
+}
+
+/** Stop the resident level reader (the monitor stopped). The next read starts a fresh one. */
+export function DisposeMacAudio(): void {
+  VolumeReader.Dispose();
+}
+
 export async function CollectMacAudio(
   Options: MacCollectOptions = {}
 ): Promise<Result<AudioSample>> {
@@ -198,7 +262,7 @@ export async function CollectMacAudio(
   let Endpoints: AudioEndpoint[] = Listed;
   // A failed level read still leaves a useful device list, so it degrades to
   // "level unknown" rather than failing the whole sample.
-  const [VolumeError, VolumeText] = await RunCommand('osascript', ['-e', 'get volume settings']);
+  const [VolumeError, VolumeText] = await ReadVolumeSettings();
   if (!VolumeError && VolumeText !== null) {
     Endpoints = ApplyVolumeSettings(Endpoints, ParseVolumeSettings(VolumeText));
   }
@@ -254,6 +318,8 @@ export async function SetMacAudioLevel(
 
 export const _internal = {
   DEVICE_LIST_TTL_MS,
+  VolumeReader,
+  VOLUME_READER_SCRIPT,
   /** Test seam: forget the cached device list. */
   ResetDeviceList(): void {
     DeviceList.Endpoints = null;

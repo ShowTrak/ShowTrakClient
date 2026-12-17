@@ -1,6 +1,6 @@
 import type { AudioEndpoint } from '@showtrak/protocol';
 import type { Result } from '../../types/client';
-import { CollectMacAudio, SetMacAudioLevel } from './macos';
+import { CollectMacAudio, DisposeMacAudio, SetMacAudioLevel } from './macos';
 import { CollectWindowsAudio, DisposeWindowsAudio, SetWindowsAudioLevel } from './windows';
 import { CollectLinuxAudio, NoLinuxAudioStackError, SetLinuxAudioLevel } from './linux';
 import type { AudioLevelChange, AudioSample } from './shared';
@@ -45,7 +45,8 @@ export function SetAudioLevel(
   return Promise.resolve([new Error(`Audio control is not available on ${Platform}`), null]);
 }
 
-/** Release resident sampler state (the Windows PowerShell host). */
+/** Release resident sampler state (the Windows PowerShell host, the macOS level reader). */
 export function DisposeAudioSamplers(): void {
   DisposeWindowsAudio();
+  DisposeMacAudio();
 }

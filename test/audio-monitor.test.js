@@ -442,7 +442,11 @@ function loadSamplers(outcomes = {}) {
     };
   class NoLinuxAudioStackError extends Error {}
   const mod = loadWithMocks(path.join(DIST, 'samplers.js'), {
-    './macos': { CollectMacAudio: backend('mac'), SetMacAudioLevel: backend('setMac') },
+    './macos': {
+      CollectMacAudio: backend('mac'),
+      SetMacAudioLevel: backend('setMac'),
+      DisposeMacAudio: () => calls.push(['disposeMac']),
+    },
     './windows': {
       CollectWindowsAudio: backend('win'),
       SetWindowsAudioLevel: backend('setWin'),
@@ -514,7 +518,7 @@ test('CollectAudio substitutes an error when a backend returns neither value nor
   assert.match(result.Error.message, /Audio sample failed/);
 });
 
-test('SetAudioLevel routes by platform and refuses elsewhere; Dispose releases Windows', async () => {
+test('SetAudioLevel routes by platform and refuses elsewhere; Dispose releases both hosts', async () => {
   const { mod, calls } = loadSamplers();
   const ep = endpoint();
   await mod.SetAudioLevel(ep, { Volume: 1 }, 'darwin');
@@ -525,7 +529,7 @@ test('SetAudioLevel routes by platform and refuses elsewhere; Dispose releases W
   mod.DisposeAudioSamplers();
   assert.deepEqual(
     calls.map((c) => c[0]),
-    ['setMac', 'setWin', 'setLinux', 'disposeWin']
+    ['setMac', 'setWin', 'setLinux', 'disposeWin', 'disposeMac']
   );
   assert.deepEqual(calls[1][2], { Volume: 2 });
 });

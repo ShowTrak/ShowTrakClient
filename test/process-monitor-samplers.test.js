@@ -50,9 +50,39 @@ function withEnv(values) {
 
 // ---------------------------------------------------------------------------
 
-function loadSamplers({ execFile } = {}) {
+// A scripted stand-in for the resident lsappinfo (src/Modules/CommandHost, which
+// has its own tests): `answer(command)` returns the text the helper would print,
+// an Error for a failed request, or null for "never started" (unavailable).
+function createFakeCommandHost(answer) {
+  const host = {
+    runs: [],
+    disposed: 0,
+    unavailable: false,
+    Run: async (command) => {
+      host.runs.push(command);
+      const result = answer(command);
+      if (result === null) {
+        host.unavailable = true;
+        return [new Error('lsappinfo unavailable'), null];
+      }
+      if (result instanceof Error) return [result, null];
+      return [null, result];
+    },
+    Dispose: () => {
+      host.disposed += 1;
+    },
+    IsRunning: () => !host.unavailable,
+    IsUnavailable: () => host.unavailable,
+    _reset() {},
+  };
+  return host;
+}
+
+function loadSamplers({ execFile, commandHost } = {}) {
   const calls = [];
+  const fakeHost = createFakeCommandHost(commandHost || (() => null));
   const module = loadWithMocks(SAMPLERS_PATH, {
+    '../CommandHost': { CreateCommandHost: () => fakeHost },
     child_process: {
       execFile: (command, args, _opts, callback) => {
         calls.push([command, args]);
@@ -65,11 +95,77 @@ function loadSamplers({ execFile } = {}) {
     os: { userInfo: () => ({ username: 'tester' }) },
     '../Logger': loggerStub,
   });
-  return { ...module, calls };
+  return { ...module, calls, host: fakeHost };
 }
 
 const VISIBLE_LIST =
   'ASN:0x0-0x64d04ca-"Code": ASN:0x0-0x654b545-"GitHub_Desktop": ASN:0x0-0x27027-"Finder":';
+
+// What the resident lsappinfo prints for each command a sample sends it.
+function residentLsAppInfo(command) {
+  if (command === 'visibleProcessList') return `${VISIBLE_LIST}\n`;
+  if (command === 'front') return 'ASN:0x0-0x654b545:\n';
+  if (command.endsWith('654b545')) return '"LSDisplayName"="GitHub Desktop"\n';
+  if (command.endsWith('64d04ca')) return '"LSDisplayName"="Code"\n';
+  return '"LSDisplayName"="Finder"\n';
+}
+
+test('macOS sampler asks the resident lsappinfo instead of starting one per call', async () => {
+  const { collectMacApplications, calls, host } = loadSamplers({
+    commandHost: residentLsAppInfo,
+  });
+
+  const [err, sample] = await collectMacApplications();
+  assert.equal(err, null);
+  assert.deepEqual(
+    sample.Processes.map((p) => p.Name),
+    ['Code', 'GitHub Desktop', 'Finder']
+  );
+  assert.equal(sample.Foreground, 'GitHub Desktop');
+  assert.equal(sample.Capabilities.Foreground, true);
+  assert.deepEqual(calls, [], 'no process is started while the helper answers');
+  assert.deepEqual(host.runs.slice(0, 2), ['visibleProcessList', 'front']);
+  assert.equal(host.runs.length, 5, 'the listing, the front query and one lookup per application');
+
+  await collectMacApplications();
+  assert.equal(host.runs.length, 7, 'a repeat sample only lists and asks what is in front');
+  assert.deepEqual(calls, []);
+});
+
+test('an answer the resident lsappinfo cannot vouch for is asked again the one-shot way', async () => {
+  // The helper cannot report an exit status, so an empty listing, an unknown
+  // front or a lookup that found nothing are each re-run as a one-shot, which
+  // then decides (fallback, Foreground capability) exactly as it always did.
+  const { collectMacApplications, calls } = loadSamplers({
+    commandHost: (command) =>
+      command === 'visibleProcessList' ? 'ASN:0x0-0x27027-"Finder":\n' : '',
+    execFile: (command, args) => {
+      if (args[0] === 'front') return [new Error('no GUI session'), ''];
+      return [null, '"LSDisplayName"="Finder"'];
+    },
+  });
+
+  const [err, sample] = await collectMacApplications();
+  assert.equal(err, null);
+  assert.deepEqual(
+    sample.Processes.map((p) => p.Name),
+    ['Finder']
+  );
+  assert.equal(sample.Capabilities.Foreground, false, 'the one-shot failure still decides');
+  assert.deepEqual(
+    calls.map(([command, args]) => [command, args[0]]),
+    [
+      ['lsappinfo', 'front'],
+      ['lsappinfo', 'info'],
+    ]
+  );
+});
+
+test('the resident lsappinfo goes when the monitor stops', () => {
+  const { disposeSamplers, host } = loadSamplers({ commandHost: residentLsAppInfo });
+  disposeSamplers();
+  assert.equal(host.disposed, 1);
+});
 
 test('macOS sampler resolves real display names, not the underscored listing', async () => {
   const { collectMacApplications } = loadSamplers({
