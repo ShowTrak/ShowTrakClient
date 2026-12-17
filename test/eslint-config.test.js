@@ -115,3 +115,16 @@ test('an `any` from JSON.parse is reported in each typed program', async () => {
     );
   }
 });
+
+test('functions over 150 lines and files over 750 are lint errors in the source, tests and scripts', async () => {
+  for (const File of [
+    'src/main.ts',
+    'src/UI/js/app/main.ts',
+    'test/test-helpers.js',
+    'scripts/copy-assets.js',
+  ]) {
+    const Config = await linter().calculateConfigForFile(path.join(REPO, File));
+    assert.deepEqual(Config.rules['max-lines-per-function'], [2, { max: 150, IIFEs: true }], File);
+    assert.deepEqual(Config.rules['max-lines'], [2, { max: 750 }], File);
+  }
+});
