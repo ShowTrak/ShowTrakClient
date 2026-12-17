@@ -82,34 +82,11 @@ function reachedDiscovery(H) {
   return () => H.states().includes('Discovering');
 }
 
-/**
- * Load main.js with a controllable environment.
- *
- * @param profile         the stored client profile (may carry ManualServer)
- * @param discover        records handed to the Bonjour OnFind callback
- * @param onCandidate     (broadcast, IP, Port) => void - what happens after
- *                        MainClient.Init for a NON-primary endpoint. Default:
- *                        the endpoint connects successfully.
- * @param primaryFailures how many times the primary refuses to connect before
- *                        it starts succeeding. Keeping this finite is what stops
- *                        RecoveryFailed -> restartService() -> Main() looping
- *                        forever and hanging the test process.
- */
-function createHarness({ profile, discover = [], onCandidate, primaryFailures = 1 } = {}) {
-  const broadcast = new EventEmitter();
-  // The module registers a lot of listeners across reloads; the default cap
-  // would emit spurious MaxListeners warnings.
-  broadcast.setMaxListeners(0);
-
-  const initCalls = [];
-  const profileUpdates = [];
-  const statuses = [];
-  const bonjourStops = [];
-  let currentProfile = JSON.parse(JSON.stringify(profile));
-  let onFind = null;
-  let primaryAttempts = 0;
-
-  const fakeWindow = {
+// The window main.ts opens when it cannot put an icon in the tray (see the
+// electron stand-in below). What it is sent about recovery is recorded in
+// `statuses`.
+function createFakeWindow(statuses) {
+  return {
     webContents: {
       send: (channel, payload) => {
         if (channel === 'ServerRecoveryStatus') statuses.push(payload);
@@ -133,55 +110,155 @@ function createHarness({ profile, discover = [], onCandidate, primaryFailures = 
     minimize: () => {},
     removeAllListeners: () => {},
   };
+}
+
+// electron, handing out the window above, with no system tray at all.
+function createElectronStub(fakeWindow) {
+  return {
+    app: {
+      requestSingleInstanceLock: () => true,
+      quit: () => {},
+      whenReady: () => Promise.resolve(),
+      on: () => {},
+      isPackaged: false,
+      dock: { hide: () => {}, show: () => {} },
+    },
+    BrowserWindow: function BrowserWindow() {
+      return fakeWindow;
+    },
+    Menu: { buildFromTemplate: () => ({}) },
+    // Deliberately unavailable, on every platform.
+    //
+    // Recovery status is only pushed to an open window, and main.ts only
+    // creates one when it CANNOT put an icon in the tray (with a tray, the
+    // window appears when the operator opens it). So a working tray means
+    // these statuses are computed and dropped, and there is nothing to
+    // observe.
+    //
+    // This was previously implicit and only worked by accident: the
+    // nativeImage stub below returned a resized image with no isEmpty(), so
+    // tray creation threw on macOS and took the fallback path - while on
+    // Linux the tray succeeded and every test in this file saw nothing at
+    // all. Failing it explicitly makes the harness behave the same
+    // everywhere.
+    Tray: function Tray() {
+      throw new Error('no system tray in this environment');
+    },
+    nativeImage: {
+      createFromPath: () => ({
+        isEmpty: () => false,
+        resize: () => ({ isEmpty: () => false, setTemplateImage: () => {} }),
+      }),
+      createEmpty: () => ({ isEmpty: () => true }),
+    },
+    shell: { openExternal: () => {} },
+    ipcMain: { handle: () => {} },
+    autoUpdater: {
+      on: () => {},
+      setFeedURL: () => {},
+      checkForUpdates: () => {},
+      quitAndInstall: () => {},
+    },
+  };
+}
+
+// ./Modules/ProfileManager over a copy of `profile`. Every endpoint saved is
+// recorded in `profileUpdates`.
+function createProfileManagerStub(profile, profileUpdates) {
+  let currentProfile = JSON.parse(JSON.stringify(profile));
+  return {
+    Manager: {
+      GetProfile: async () => currentProfile,
+      UpdateServerEndpoint: async (IP, Port) => {
+        currentProfile = { ...currentProfile, Server: { ...currentProfile.Server, IP, Port } };
+        profileUpdates.push([IP, Port]);
+      },
+      ResetAdoption: async () => {
+        currentProfile = { UUID: currentProfile.UUID, Adopted: false };
+      },
+    },
+  };
+}
+
+// ./Modules/Bonjour: each record of `discover` is handed to the browser's
+// callback, which is kept in `discovery.onFind` for any handed over later.
+// Every Stop is recorded in `bonjourStops`.
+function createBonjourStub(discover, discovery, bonjourStops) {
+  return {
+    Manager: {
+      OnFind: (cb) => {
+        discovery.onFind = cb;
+        for (const Record of discover) setTimeout(() => cb(Record), 0);
+      },
+      Stop: async () => {
+        bonjourStops.push(Date.now());
+      },
+    },
+  };
+}
+
+// ./Modules/MainClient: the primary refuses `primaryFailures` times and then
+// connects; any other endpoint does what `onCandidate` makes it do, or else
+// connects. Every Init is recorded in `initCalls`.
+function createMainClientStub({ broadcast, initCalls, onCandidate, primaryFailures }) {
+  let primaryAttempts = 0;
+  return {
+    Manager: {
+      Init: async (UUID, IP, Port) => {
+        initCalls.push([UUID, IP, Port]);
+        if (IP === PRIMARY_IP) {
+          primaryAttempts += 1;
+          // Fail once to trigger recovery, then succeed so restartService()
+          // cannot spin forever and leave the test process alive.
+          const Event =
+            primaryAttempts <= primaryFailures
+              ? ['ServerConnectFailed', { IP, Port, Error: 'ECONNREFUSED' }]
+              : ['MainClientConnectionStatus', { State: 'connected', IP, Port }];
+          setTimeout(() => broadcast.emit(Event[0], Event[1]), 0);
+          return;
+        }
+        if (typeof onCandidate === 'function') {
+          onCandidate(broadcast, IP, Port);
+          return;
+        }
+        setTimeout(
+          () => broadcast.emit('MainClientConnectionStatus', { State: 'connected', IP, Port }),
+          0
+        );
+      },
+      Terminate: async () => {},
+    },
+  };
+}
+
+/**
+ * Load main.js with a controllable environment.
+ *
+ * @param profile         the stored client profile (may carry ManualServer)
+ * @param discover        records handed to the Bonjour OnFind callback
+ * @param onCandidate     (broadcast, IP, Port) => void - what happens after
+ *                        MainClient.Init for a NON-primary endpoint. Default:
+ *                        the endpoint connects successfully.
+ * @param primaryFailures how many times the primary refuses to connect before
+ *                        it starts succeeding. Keeping this finite is what stops
+ *                        RecoveryFailed -> restartService() -> Main() looping
+ *                        forever and hanging the test process.
+ */
+function createHarness({ profile, discover = [], onCandidate, primaryFailures = 1 } = {}) {
+  const broadcast = new EventEmitter();
+  // The module registers a lot of listeners across reloads; the default cap
+  // would emit spurious MaxListeners warnings.
+  broadcast.setMaxListeners(0);
+
+  const initCalls = [];
+  const profileUpdates = [];
+  const statuses = [];
+  const bonjourStops = [];
+  const discovery = { onFind: null };
 
   const { release } = trackLoadTimeListeners(() =>
     loadWithMocks(MODULE_PATH, {
-      electron: {
-        app: {
-          requestSingleInstanceLock: () => true,
-          quit: () => {},
-          whenReady: () => Promise.resolve(),
-          on: () => {},
-          isPackaged: false,
-          dock: { hide: () => {}, show: () => {} },
-        },
-        BrowserWindow: function BrowserWindow() {
-          return fakeWindow;
-        },
-        Menu: { buildFromTemplate: () => ({}) },
-        // Deliberately unavailable, on every platform.
-        //
-        // Recovery status is only pushed to an open window, and main.ts only
-        // creates one when it CANNOT put an icon in the tray (with a tray, the
-        // window appears when the operator opens it). So a working tray means
-        // these statuses are computed and dropped, and there is nothing to
-        // observe.
-        //
-        // This was previously implicit and only worked by accident: the
-        // nativeImage stub below returned a resized image with no isEmpty(), so
-        // tray creation threw on macOS and took the fallback path - while on
-        // Linux the tray succeeded and every test in this file saw nothing at
-        // all. Failing it explicitly makes the harness behave the same
-        // everywhere.
-        Tray: function Tray() {
-          throw new Error('no system tray in this environment');
-        },
-        nativeImage: {
-          createFromPath: () => ({
-            isEmpty: () => false,
-            resize: () => ({ isEmpty: () => false, setTemplateImage: () => {} }),
-          }),
-          createEmpty: () => ({ isEmpty: () => true }),
-        },
-        shell: { openExternal: () => {} },
-        ipcMain: { handle: () => {} },
-        autoUpdater: {
-          on: () => {},
-          setFeedURL: () => {},
-          checkForUpdates: () => {},
-          quitAndInstall: () => {},
-        },
-      },
+      electron: createElectronStub(createFakeWindow(statuses)),
       'electron-squirrel-startup': false,
       './Modules/Logger': {
         CreateLogger: () => createSilentLogger(),
@@ -195,59 +272,17 @@ function createHarness({ profile, discover = [], onCandidate, primaryFailures = 
           OpenFolder: () => true,
         },
       },
-      './Modules/ProfileManager': {
-        Manager: {
-          GetProfile: async () => currentProfile,
-          UpdateServerEndpoint: async (IP, Port) => {
-            currentProfile = { ...currentProfile, Server: { ...currentProfile.Server, IP, Port } };
-            profileUpdates.push([IP, Port]);
-          },
-          ResetAdoption: async () => {
-            currentProfile = { UUID: currentProfile.UUID, Adopted: false };
-          },
-        },
-      },
-      './Modules/Bonjour': {
-        Manager: {
-          OnFind: (cb) => {
-            onFind = cb;
-            for (const Record of discover) setTimeout(() => cb(Record), 0);
-          },
-          Stop: async () => {
-            bonjourStops.push(Date.now());
-          },
-        },
-      },
+      './Modules/ProfileManager': createProfileManagerStub(profile, profileUpdates),
+      './Modules/Bonjour': createBonjourStub(discover, discovery, bonjourStops),
       './Modules/AdoptionClient': {
         Manager: { Init: async () => {}, Terminate: async () => {} },
       },
-      './Modules/MainClient': {
-        Manager: {
-          Init: async (UUID, IP, Port) => {
-            initCalls.push([UUID, IP, Port]);
-            if (IP === PRIMARY_IP) {
-              primaryAttempts += 1;
-              // Fail once to trigger recovery, then succeed so restartService()
-              // cannot spin forever and leave the test process alive.
-              const Event =
-                primaryAttempts <= primaryFailures
-                  ? ['ServerConnectFailed', { IP, Port, Error: 'ECONNREFUSED' }]
-                  : ['MainClientConnectionStatus', { State: 'connected', IP, Port }];
-              setTimeout(() => broadcast.emit(Event[0], Event[1]), 0);
-              return;
-            }
-            if (typeof onCandidate === 'function') {
-              onCandidate(broadcast, IP, Port);
-              return;
-            }
-            setTimeout(
-              () => broadcast.emit('MainClientConnectionStatus', { State: 'connected', IP, Port }),
-              0
-            );
-          },
-          Terminate: async () => {},
-        },
-      },
+      './Modules/MainClient': createMainClientStub({
+        broadcast,
+        initCalls,
+        onCandidate,
+        primaryFailures,
+      }),
       './Modules/ProcessMonitor': { Manager: { GetStatus: () => ({ State: 'ok' }) } },
       './Modules/Config': { Config: { Application: { Version: '1.0.0' } } },
       './Modules/Utils': { ...REAL_UTILS, Wait: async () => {} },
@@ -263,7 +298,7 @@ function createHarness({ profile, discover = [], onCandidate, primaryFailures = 
     statuses,
     bonjourStops,
     /** Hand a Bonjour record to the live discovery callback. */
-    deliver: (Record) => onFind && onFind(Record),
+    deliver: (Record) => discovery.onFind && discovery.onFind(Record),
     /** Every recovery State pushed to the renderer, in order. */
     states: () => statuses.map((S) => S.State),
     /** The last status carrying the given State, if any. */

@@ -29,63 +29,68 @@ function loadWithMocks(modulePath, mocks) {
   }
 }
 
-test('MainClient reinit clears timers and does not re-register USB listeners', async () => {
+// The interval timers, as the test controls them: setInterval hands back a
+// handle that is kept as active until clearInterval is called with it, and every
+// clearInterval call is counted. `restore` puts the real timers back.
+function installFakeIntervals() {
   const originalSetInterval = global.setInterval;
   const originalClearInterval = global.clearInterval;
 
   let intervalId = 0;
-  const activeIntervals = new Set();
-  let clearIntervalCalls = 0;
+  const intervals = {
+    activeIntervals: new Set(),
+    clearIntervalCalls: 0,
+    restore() {
+      global.setInterval = originalSetInterval;
+      global.clearInterval = originalClearInterval;
+    },
+  };
 
   global.setInterval = (callback, _delay) => {
     intervalId += 1;
     const handle = { id: intervalId, callback };
-    activeIntervals.add(handle);
+    intervals.activeIntervals.add(handle);
     return handle;
   };
 
   global.clearInterval = (handle) => {
-    clearIntervalCalls += 1;
-    activeIntervals.delete(handle);
+    intervals.clearIntervalCalls += 1;
+    intervals.activeIntervals.delete(handle);
   };
 
-  let onUsbConnectRegistrations = 0;
-  let onUsbDisconnectRegistrations = 0;
-  let processStarts = 0;
-  let processStops = 0;
-  let networkStarts = 0;
-  let networkStops = 0;
+  return intervals;
+}
 
-  function createSocket() {
-    const handlers = new Map();
-    return {
-      connected: true,
-      volatile: { emit: () => {} },
-      on(event, callback) {
-        handlers.set(event, callback);
-      },
-      emit(event, ...args) {
-        const maybeCb = args[args.length - 1];
-        if (event === 'GetScripts' && typeof maybeCb === 'function') {
-          maybeCb([]);
-        }
-      },
-      disconnect() {
-        const disconnectHandler = handlers.get('disconnect');
-        if (disconnectHandler) disconnectHandler();
-      },
-      trigger(event, ...args) {
-        const handler = handlers.get(event);
-        if (handler) return handler(...args);
-      },
-    };
-  }
+function createSocket() {
+  const handlers = new Map();
+  return {
+    connected: true,
+    volatile: { emit: () => {} },
+    on(event, callback) {
+      handlers.set(event, callback);
+    },
+    emit(event, ...args) {
+      const maybeCb = args[args.length - 1];
+      if (event === 'GetScripts' && typeof maybeCb === 'function') {
+        maybeCb([]);
+      }
+    },
+    disconnect() {
+      const disconnectHandler = handlers.get('disconnect');
+      if (disconnectHandler) disconnectHandler();
+    },
+    trigger(event, ...args) {
+      const handler = handlers.get(event);
+      if (handler) return handler(...args);
+    },
+  };
+}
 
-  const createdSockets = [];
-  let usbWatching = false;
-
-  const modulePath = path.join(__dirname, '..', 'dist', 'Modules', 'MainClient', 'index.js');
-  const { Manager } = loadWithMocks(modulePath, {
+// Everything MainClient loads, as stand-ins. What the test watches is counted
+// into `seen`: the USB listeners registered and whether the USB watcher runs,
+// the process and network monitors started and stopped, and every socket opened.
+function createMainClientMocks(seen) {
+  return {
     '../Logger': {
       CreateLogger: () => createSilentLogger(),
     },
@@ -93,7 +98,7 @@ test('MainClient reinit clears timers and does not re-register USB listeners', a
     'socket.io-client': {
       io: () => {
         const socket = createSocket();
-        createdSockets.push(socket);
+        seen.createdSockets.push(socket);
         return socket;
       },
     },
@@ -109,17 +114,17 @@ test('MainClient reinit clears timers and does not re-register USB listeners', a
     '../USBMonitor': {
       Manager: {
         Start: () => {
-          usbWatching = true;
+          seen.usbWatching = true;
         },
         Stop: () => {
-          usbWatching = false;
+          seen.usbWatching = false;
         },
         GetUSBDevices: async () => [null, []],
         OnUSBConnect: () => {
-          onUsbConnectRegistrations += 1;
+          seen.onUsbConnectRegistrations += 1;
         },
         OnUSBDisconnect: () => {
-          onUsbDisconnectRegistrations += 1;
+          seen.onUsbDisconnectRegistrations += 1;
         },
       },
     },
@@ -164,49 +169,65 @@ test('MainClient reinit clears timers and does not re-register USB listeners', a
     '../ProcessMonitor': {
       Manager: {
         Start: async () => {
-          processStarts += 1;
+          seen.processStarts += 1;
         },
         Stop: async () => {
-          processStops += 1;
+          seen.processStops += 1;
         },
       },
     },
     '../NetworkMonitor': {
       Manager: {
         Start: async () => {
-          networkStarts += 1;
+          seen.networkStarts += 1;
         },
         Stop: async () => {
-          networkStops += 1;
+          seen.networkStops += 1;
         },
       },
     },
     '../Utils': { ...REAL_UTILS, Wait: async () => {} },
-  });
+  };
+}
+
+test('MainClient reinit clears timers and does not re-register USB listeners', async () => {
+  const intervals = installFakeIntervals();
+  const seen = {
+    createdSockets: [],
+    usbWatching: false,
+    onUsbConnectRegistrations: 0,
+    onUsbDisconnectRegistrations: 0,
+    processStarts: 0,
+    processStops: 0,
+    networkStarts: 0,
+    networkStops: 0,
+  };
+
+  const modulePath = path.join(__dirname, '..', 'dist', 'Modules', 'MainClient', 'index.js');
+  const { Manager } = loadWithMocks(modulePath, createMainClientMocks(seen));
 
   try {
     await Manager.Init('uuid-1', '127.0.0.1', 3000);
-    await createdSockets[0].trigger('connect');
-    const clearsAfterFirstConnect = clearIntervalCalls;
+    await seen.createdSockets[0].trigger('connect');
+    const clearsAfterFirstConnect = intervals.clearIntervalCalls;
 
     await Manager.Init('uuid-1', '127.0.0.1', 3000);
-    await createdSockets[1].trigger('connect');
+    await seen.createdSockets[1].trigger('connect');
 
-    assert.equal(onUsbConnectRegistrations, 1);
-    assert.equal(onUsbDisconnectRegistrations, 1);
-    assert.equal(usbWatching, true, 'the USB hotplug watcher runs once the client is adopted');
-    assert.ok(clearIntervalCalls > clearsAfterFirstConnect);
-    assert.ok(processStarts >= 2);
-    assert.ok(networkStarts >= 2);
+    assert.equal(seen.onUsbConnectRegistrations, 1);
+    assert.equal(seen.onUsbDisconnectRegistrations, 1);
+    assert.equal(seen.usbWatching, true, 'the USB hotplug watcher runs once the client is adopted');
+    assert.ok(intervals.clearIntervalCalls > clearsAfterFirstConnect);
+    assert.ok(seen.processStarts >= 2);
+    assert.ok(seen.networkStarts >= 2);
 
     await Manager.Terminate();
-    assert.ok(processStops >= 1);
-    assert.ok(networkStops >= 1);
-    assert.equal(activeIntervals.size, 0);
-    assert.equal(usbWatching, false, 'and stops with the client');
+    assert.ok(seen.processStops >= 1);
+    assert.ok(seen.networkStops >= 1);
+    assert.equal(intervals.activeIntervals.size, 0);
+    assert.equal(seen.usbWatching, false, 'and stops with the client');
   } finally {
-    global.setInterval = originalSetInterval;
-    global.clearInterval = originalClearInterval;
+    intervals.restore();
   }
 });
 

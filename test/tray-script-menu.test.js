@@ -15,24 +15,9 @@ function waitForTick(ms = 0) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-test('tray menu exposes run script submenu and refreshes on ScriptsUpdated', async () => {
-  const broadcast = new EventEmitter();
-  const trayMenus = [];
-  const updateChecks = [];
-  const scriptEntries = [
-    {
-      Script: { ID: 'script-ready', Name: 'Ready Script' },
-      Enabled: true,
-      DisabledReason: '',
-    },
-    {
-      Script: { ID: 'script-blocked', Name: 'Blocked Script' },
-      Enabled: false,
-      DisabledReason: 'No script is configured for this operating system',
-    },
-  ];
-
-  const fakeWindow = {
+// The window main.ts opens; it does nothing the test looks at.
+function createFakeWindow() {
+  return {
     webContents: {
       send: () => {},
       setWindowOpenHandler: () => {},
@@ -54,58 +39,83 @@ test('tray menu exposes run script submenu and refreshes on ScriptsUpdated', asy
     minimize: () => {},
     removeAllListeners: () => {},
   };
+}
+
+// electron, handing out the window above. app.whenReady() runs its callback
+// straight away, menus are built as their plain templates so the test can read
+// them, and every context menu the tray is given is recorded in `trayMenus`.
+function createElectronStub(fakeWindow, trayMenus) {
+  return {
+    app: {
+      requestSingleInstanceLock: () => true,
+      quit: () => {},
+      whenReady: () => ({
+        then: (callback) => {
+          const result = typeof callback === 'function' ? callback() : undefined;
+          return Promise.resolve(result);
+        },
+      }),
+      on: () => {},
+      isPackaged: false,
+      dock: { hide: () => {}, show: () => {} },
+    },
+    BrowserWindow: function BrowserWindow() {
+      return fakeWindow;
+    },
+    Menu: {
+      buildFromTemplate: (template) => template,
+    },
+    Tray: function Tray() {
+      return {
+        destroy: () => {},
+        setToolTip: () => {},
+        setTitle: () => {},
+        setContextMenu: (menu) => {
+          trayMenus.push(menu);
+        },
+        setIgnoreDoubleClickEvents: () => {},
+      };
+    },
+    nativeImage: {
+      createFromPath: () => ({
+        isEmpty: () => false,
+        resize: () => ({
+          isEmpty: () => false,
+          setTemplateImage: () => {},
+        }),
+      }),
+      createEmpty: () => ({ isEmpty: () => true }),
+    },
+    shell: { openExternal: () => {} },
+    ipcMain: { handle: () => {} },
+    autoUpdater: {
+      on: () => {},
+      setFeedURL: () => {},
+      checkForUpdates: () => {},
+      quitAndInstall: () => {},
+    },
+  };
+}
+
+test('tray menu exposes run script submenu and refreshes on ScriptsUpdated', async () => {
+  const broadcast = new EventEmitter();
+  const trayMenus = [];
+  const updateChecks = [];
+  const scriptEntries = [
+    {
+      Script: { ID: 'script-ready', Name: 'Ready Script' },
+      Enabled: true,
+      DisabledReason: '',
+    },
+    {
+      Script: { ID: 'script-blocked', Name: 'Blocked Script' },
+      Enabled: false,
+      DisabledReason: 'No script is configured for this operating system',
+    },
+  ];
 
   loadWithMocks(path.join(__dirname, '..', 'dist', 'main.js'), {
-    electron: {
-      app: {
-        requestSingleInstanceLock: () => true,
-        quit: () => {},
-        whenReady: () => ({
-          then: (callback) => {
-            const result = typeof callback === 'function' ? callback() : undefined;
-            return Promise.resolve(result);
-          },
-        }),
-        on: () => {},
-        isPackaged: false,
-        dock: { hide: () => {}, show: () => {} },
-      },
-      BrowserWindow: function BrowserWindow() {
-        return fakeWindow;
-      },
-      Menu: {
-        buildFromTemplate: (template) => template,
-      },
-      Tray: function Tray() {
-        return {
-          destroy: () => {},
-          setToolTip: () => {},
-          setTitle: () => {},
-          setContextMenu: (menu) => {
-            trayMenus.push(menu);
-          },
-          setIgnoreDoubleClickEvents: () => {},
-        };
-      },
-      nativeImage: {
-        createFromPath: () => ({
-          isEmpty: () => false,
-          resize: () => ({
-            isEmpty: () => false,
-            setTemplateImage: () => {},
-          }),
-        }),
-        createEmpty: () => ({ isEmpty: () => true }),
-      },
-      shell: { openExternal: () => {} },
-      ipcMain: { handle: () => {} },
-      autoUpdater: {
-        on: () => {},
-        setFeedURL: () => {},
-        checkForUpdates: () => {},
-        quitAndInstall: () => {},
-      },
-    },
+    electron: createElectronStub(createFakeWindow(), trayMenus),
     'electron-squirrel-startup': false,
     './Modules/Logger': {
       CreateLogger: () => createSilentLogger(),

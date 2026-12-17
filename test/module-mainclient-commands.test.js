@@ -58,56 +58,103 @@ function createSocket() {
   return socket;
 }
 
-test('MainClient handles command events and reconnect lifecycle branches', async () => {
+// The interval timers, as the test controls them: every handle setInterval hands
+// out is kept, and clearInterval does nothing. `restore` puts the real timers
+// back.
+function installFakeIntervals() {
   const originalSetInterval = global.setInterval;
   const originalClearInterval = global.clearInterval;
+  const intervals = {
+    intervalHandles: [],
+    restore() {
+      global.setInterval = originalSetInterval;
+      global.clearInterval = originalClearInterval;
+    },
+  };
 
-  const intervalHandles = [];
   global.setInterval = (callback) => {
     const handle = { callback };
-    intervalHandles.push(handle);
+    intervals.intervalHandles.push(handle);
     return handle;
   };
   global.clearInterval = () => {};
+  return intervals;
+}
 
-  let createdSocket = null;
-  let processStops = 0;
-  let networkStops = 0;
-  let setScriptsCalls = 0;
-  let deleteScriptsCalls = 0;
-  let downloadCalls = 0;
-  let executeCalls = 0;
-  let executeShouldFail = false;
-  const broadcastEvents = [];
-  let onUsbConnect = null;
-  let onUsbDisconnect = null;
+// What the stand-ins below record, and the one thing the test switches
+// (`executeShouldFail`).
+function createCommandState() {
+  return {
+    createdSocket: null,
+    processStops: 0,
+    networkStops: 0,
+    setScriptsCalls: 0,
+    deleteScriptsCalls: 0,
+    downloadCalls: 0,
+    executeCalls: 0,
+    executeShouldFail: false,
+    broadcastEvents: [],
+    onUsbConnect: null,
+    onUsbDisconnect: null,
+  };
+}
 
-  const modulePath = path.join(__dirname, '..', 'dist', 'Modules', 'MainClient', 'index.js');
-  const { Manager } = loadWithMocks(modulePath, {
+// ../Broadcast: records every event, and answers the software updates at once.
+function createBroadcastStub(state) {
+  return {
+    Manager: {
+      emit: (event, ...args) => {
+        state.broadcastEvents.push([event, ...args]);
+        if (event === 'UpdateSoftware') {
+          const cb = args[0];
+          if (typeof cb === 'function') cb(null);
+        }
+        if (event === 'UpdateSoftwareFromLAN') {
+          const progressCb = args[1];
+          const doneCb = args[2];
+          if (typeof progressCb === 'function') progressCb(45, 'Downloading');
+          if (typeof doneCb === 'function') doneCb(null);
+        }
+      },
+    },
+  };
+}
+
+// ../ScriptManager: counts what it is asked to do; Execute fails while
+// `state.executeShouldFail` is set.
+function createScriptManagerStub(state) {
+  return {
+    Manager: {
+      SetScripts: async () => {
+        state.setScriptsCalls += 1;
+      },
+      DownloadScripts: async () => {
+        state.downloadCalls += 1;
+      },
+      DeleteScripts: async () => {
+        state.deleteScriptsCalls += 1;
+      },
+      GetLastAppliedDeploymentFingerprint: async () => 'fp-123',
+      Execute: async () => {
+        state.executeCalls += 1;
+        if (state.executeShouldFail) return ['failed', false];
+        return [null, true];
+      },
+    },
+  };
+}
+
+// Everything MainClient loads, as stand-ins recording into `state`.
+function createCommandMocks(state) {
+  return {
     '../Logger': {
       CreateLogger: () => createSilentLogger(),
     },
-    '../Broadcast': {
-      Manager: {
-        emit: (event, ...args) => {
-          broadcastEvents.push([event, ...args]);
-          if (event === 'UpdateSoftware') {
-            const cb = args[0];
-            if (typeof cb === 'function') cb(null);
-          }
-          if (event === 'UpdateSoftwareFromLAN') {
-            const progressCb = args[1];
-            const doneCb = args[2];
-            if (typeof progressCb === 'function') progressCb(45, 'Downloading');
-            if (typeof doneCb === 'function') doneCb(null);
-          }
-        },
-      },
-    },
+    '../Broadcast': createBroadcastStub(state),
     'socket.io-client': {
       io: () => {
-        createdSocket = createSocket();
-        return createdSocket;
+        state.createdSocket = createSocket();
+        return state.createdSocket;
       },
     },
     '../OS': {
@@ -124,10 +171,10 @@ test('MainClient handles command events and reconnect lifecycle branches', async
       Manager: {
         GetUSBDevices: async () => [null, [{ ProductID: 2 }]],
         OnUSBConnect: (cb) => {
-          onUsbConnect = cb;
+          state.onUsbConnect = cb;
         },
         OnUSBDisconnect: (cb) => {
-          onUsbDisconnect = cb;
+          state.onUsbDisconnect = cb;
         },
       },
     },
@@ -137,25 +184,7 @@ test('MainClient handles command events and reconnect lifecycle branches', async
         OnDisplayChange: () => {},
       },
     },
-    '../ScriptManager': {
-      Manager: {
-        SetScripts: async () => {
-          setScriptsCalls += 1;
-        },
-        DownloadScripts: async () => {
-          downloadCalls += 1;
-        },
-        DeleteScripts: async () => {
-          deleteScriptsCalls += 1;
-        },
-        GetLastAppliedDeploymentFingerprint: async () => 'fp-123',
-        Execute: async () => {
-          executeCalls += 1;
-          if (executeShouldFail) return ['failed', false];
-          return [null, true];
-        },
-      },
-    },
+    '../ScriptManager': createScriptManagerStub(state),
     '../AudioMonitor': {
       Manager: {
         Start: async () => {},
@@ -175,7 +204,7 @@ test('MainClient handles command events and reconnect lifecycle branches', async
       Manager: {
         Start: async () => {},
         Stop: async () => {
-          processStops += 1;
+          state.processStops += 1;
         },
       },
     },
@@ -183,7 +212,7 @@ test('MainClient handles command events and reconnect lifecycle branches', async
       Manager: {
         Start: async () => {},
         Stop: async () => {
-          networkStops += 1;
+          state.networkStops += 1;
         },
       },
     },
@@ -197,57 +226,65 @@ test('MainClient handles command events and reconnect lifecycle branches', async
         }),
       },
     },
-  });
+  };
+}
+
+test('MainClient handles command events and reconnect lifecycle branches', async () => {
+  const intervals = installFakeIntervals();
+  const state = createCommandState();
+
+  const modulePath = path.join(__dirname, '..', 'dist', 'Modules', 'MainClient', 'index.js');
+  const { Manager } = loadWithMocks(modulePath, createCommandMocks(state));
 
   try {
     await Manager.Init('uuid-main', '127.0.0.1', 3000);
-    await createdSocket.trigger('connect');
+    await state.createdSocket.trigger('connect');
 
-    assert.equal(setScriptsCalls, 1);
+    assert.equal(state.setScriptsCalls, 1);
     assert.equal(
-      createdSocket.getVolatileEmits().some(([event]) => event === 'Heartbeat'),
+      state.createdSocket.getVolatileEmits().some(([event]) => event === 'Heartbeat'),
       true
     );
     assert.equal(
-      createdSocket.getEmits().some(([event]) => event === 'SystemInfo'),
+      state.createdSocket.getEmits().some(([event]) => event === 'SystemInfo'),
       true
     );
     assert.equal(
-      createdSocket.getEmits().some(([event]) => event === 'NetworkInterfaces'),
+      state.createdSocket.getEmits().some(([event]) => event === 'NetworkInterfaces'),
       true
     );
 
-    await createdSocket.trigger('UpdateSoftware', 'r-1');
+    await state.createdSocket.trigger('UpdateSoftware', 'r-1');
     assert.equal(
-      createdSocket
+      state.createdSocket
         .getEmits()
         .some(([event, requestId]) => event === 'ScriptExecutionResponse' && requestId === 'r-1'),
       true
     );
 
-    await createdSocket.trigger('UpdateSoftwareFromLAN', 'r-2', {
+    await state.createdSocket.trigger('UpdateSoftwareFromLAN', 'r-2', {
       FeedPath: '/feed',
       ReleaseVersion: '1.2.3',
     });
     assert.equal(
-      createdSocket
+      state.createdSocket
         .getEmits()
         .some(([event, requestId]) => event === 'ScriptExecutionProgress' && requestId === 'r-2'),
       true
     );
 
-    await createdSocket.trigger('DeleteScripts', 'r-3');
-    assert.equal(deleteScriptsCalls, 1);
+    await state.createdSocket.trigger('DeleteScripts', 'r-3');
+    assert.equal(state.deleteScriptsCalls, 1);
 
-    await createdSocket.trigger('UpdateScripts', 'r-4');
-    assert.equal(downloadCalls, 1);
+    await state.createdSocket.trigger('UpdateScripts', 'r-4');
+    assert.equal(state.downloadCalls, 1);
 
-    await createdSocket.trigger('Unadopt', {
+    await state.createdSocket.trigger('Unadopt', {
       Reason: 'server_identity_mismatch',
       ServerIdentity: 'different-server-token',
     });
     assert.equal(
-      broadcastEvents.some(
+      state.broadcastEvents.some(
         ([event, payload]) =>
           event === 'ServerAdoptionRejected' &&
           payload &&
@@ -257,32 +294,31 @@ test('MainClient handles command events and reconnect lifecycle branches', async
       true
     );
 
-    await createdSocket.trigger('connect_error', new Error('ECONNREFUSED'));
-    await createdSocket.trigger('connect_error', new Error('ECONNREFUSED'));
-    await createdSocket.trigger('connect_error', new Error('ECONNREFUSED'));
+    await state.createdSocket.trigger('connect_error', new Error('ECONNREFUSED'));
+    await state.createdSocket.trigger('connect_error', new Error('ECONNREFUSED'));
+    await state.createdSocket.trigger('connect_error', new Error('ECONNREFUSED'));
     assert.equal(
-      broadcastEvents.some(([event]) => event === 'ServerConnectFailed'),
+      state.broadcastEvents.some(([event]) => event === 'ServerConnectFailed'),
       true
     );
 
-    executeShouldFail = true;
-    await createdSocket.trigger('ExecuteScript', 'r-5', 'script-a');
-    executeShouldFail = false;
-    await createdSocket.trigger('ExecuteScript', 'r-6', 'script-a');
-    assert.equal(executeCalls, 2);
+    state.executeShouldFail = true;
+    await state.createdSocket.trigger('ExecuteScript', 'r-5', 'script-a');
+    state.executeShouldFail = false;
+    await state.createdSocket.trigger('ExecuteScript', 'r-6', 'script-a');
+    assert.equal(state.executeCalls, 2);
 
-    createdSocket.connected = false;
-    await onUsbConnect({ ProductID: 9 });
-    await onUsbDisconnect({ ProductID: 9 });
+    state.createdSocket.connected = false;
+    await state.onUsbConnect({ ProductID: 9 });
+    await state.onUsbDisconnect({ ProductID: 9 });
 
-    await createdSocket.trigger('disconnect');
-    assert.equal(processStops >= 1, true);
-    assert.equal(networkStops >= 1, true);
+    await state.createdSocket.trigger('disconnect');
+    assert.equal(state.processStops >= 1, true);
+    assert.equal(state.networkStops >= 1, true);
 
     await Manager.Terminate();
   } finally {
-    global.setInterval = originalSetInterval;
-    global.clearInterval = originalClearInterval;
+    intervals.restore();
   }
 });
 
