@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'child_process';
 
 import type { Result } from '../../types/client';
-import { CreateLogger } from '../Logger';
+import { CreateLogger, type Logger } from '../Logger';
 import { LowerChildPriority } from '../Utils/process-priority';
 
 /**
@@ -110,6 +110,29 @@ interface ActiveRequest {
   Timer: NodeJS.Timeout | null;
 }
 
+/** One host's own: its powershell.exe, and the requests for it. */
+interface HostState {
+  readonly Logger: Logger;
+  readonly IdleMs: number;
+  readonly StartupAllowanceMs: number;
+  child: ChildProcess | null;
+  buffer: string;
+  active: ActiveRequest | null;
+  readonly queue: QueuedRequest[];
+  /** Preludes already sent to the running powershell.exe. Reset with every spawn. */
+  preludes: Set<string>;
+  /** True until the running powershell.exe has answered once. */
+  cold: boolean;
+  idleTimer: NodeJS.Timeout | null;
+  /**
+   * Set when a spawn attempt fails outright (no powershell.exe on PATH, blocked by
+   * policy). Once unavailable we stop retrying the spawn on every request - the
+   * caller's one-shot fallback would fail for the same reason anyway, and retrying
+   * a failing spawn every few seconds is its own performance problem.
+   */
+  unavailable: boolean;
+}
+
 export interface PowerShellHost {
   readonly Name: string;
   Run(Script: string, Options: RunOptions | number): Promise<Result<string>>;
@@ -128,6 +151,217 @@ export interface HostOptions {
   StartupAllowanceMs?: number;
 }
 
+function clearIdle(Host: HostState): void {
+  if (Host.idleTimer) clearTimeout(Host.idleTimer);
+  Host.idleTimer = null;
+}
+
+function armIdle(Host: HostState): void {
+  clearIdle(Host);
+  if (!Host.IdleMs || !Host.child) return;
+  Host.idleTimer = setTimeout(() => {
+    Host.idleTimer = null;
+    if (Host.active || Host.queue.length) return;
+    if (!Host.child) return;
+    killChild(Host, 'PowerShell host idle');
+    Host.Logger.debug(`PowerShell host stopped after ${Math.round(Host.IdleMs / 1000)}s idle`);
+  }, Host.IdleMs);
+  // Never the reason the app cannot quit.
+  if (typeof Host.idleTimer.unref === 'function') Host.idleTimer.unref();
+}
+
+function settle(Host: HostState, result: Result<string>): void {
+  const request = Host.active;
+  Host.active = null;
+  if (!request) return;
+  if (request.Timer) clearTimeout(request.Timer);
+  request.Resolve(result);
+}
+
+function killChild(Host: HostState, reason: string, code?: string): void {
+  const dying = Host.child;
+  Host.child = null;
+  Host.buffer = '';
+  Host.preludes = new Set();
+  Host.cold = true;
+  if (dying) {
+    dying.removeAllListeners();
+    if (dying.stdout) dying.stdout.removeAllListeners();
+    if (dying.stderr) dying.stderr.removeAllListeners();
+    try {
+      dying.kill();
+    } catch (_error) {
+      // Already gone; nothing to do.
+    }
+  }
+  settle(Host, [TaggedError(reason, code), null]);
+}
+
+/**
+ * The host died or was killed under the active request. Requests still queued
+ * were never sent, so they get a fresh powershell.exe rather than the error.
+ */
+function failActive(Host: HostState, reason: string, code?: string): void {
+  killChild(Host, reason, code);
+  setImmediate(pump, Host);
+}
+
+// Drain whole responses out of the rolling stdout buffer. Anything before a
+// BEGIN token is noise from the host itself and is discarded.
+function consumeBuffer(Host: HostState): void {
+  for (;;) {
+    const beginAt = Host.buffer.indexOf(BEGIN_TOKEN);
+    if (beginAt === -1) {
+      // Keep only a token's worth of tail, so a BEGIN split across two chunks
+      // still matches while the buffer cannot grow without bound.
+      if (Host.buffer.length > BEGIN_TOKEN.length) {
+        Host.buffer = Host.buffer.slice(Host.buffer.length - BEGIN_TOKEN.length);
+      }
+      return;
+    }
+    const endAt = Host.buffer.indexOf(END_TOKEN, beginAt);
+    if (endAt === -1) return; // Response still arriving.
+
+    const body = Host.buffer.slice(beginAt + BEGIN_TOKEN.length, endAt);
+    Host.buffer = Host.buffer.slice(endAt + END_TOKEN.length);
+    Host.cold = false;
+
+    const errorAt = body.indexOf(ERROR_PREFIX);
+    if (errorAt !== -1) {
+      const message = body.slice(errorAt + ERROR_PREFIX.length).trim();
+      settle(Host, [TaggedError(message || 'PowerShell script failed', SCRIPT_FAILED), null]);
+    } else {
+      settle(Host, [null, body]);
+    }
+    pump(Host);
+  }
+}
+
+function ensureChild(Host: HostState): ChildProcess | null {
+  if (Host.child) return Host.child;
+  if (Host.unavailable) return null;
+
+  let spawned: ChildProcess;
+  try {
+    spawned = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-NoLogo', '-ExecutionPolicy', 'Bypass', '-Command', '-'],
+      { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }
+    );
+  } catch (error) {
+    Host.unavailable = true;
+    Host.Logger.warn(
+      'Could not start the PowerShell host; falling back to one-shot samples',
+      error
+    );
+    return null;
+  }
+
+  if (!spawned.stdin || !spawned.stdout) {
+    Host.unavailable = true;
+    Host.Logger.warn(
+      'PowerShell host started without usable pipes; falling back to one-shot samples'
+    );
+    try {
+      spawned.kill();
+    } catch (_error) {
+      // Nothing useful to do.
+    }
+    return null;
+  }
+
+  spawned.stdout.setEncoding('utf8');
+  spawned.stdout.on('data', (chunk: string) => {
+    Host.buffer += chunk;
+    consumeBuffer(Host);
+  });
+  // stderr is drained but not surfaced: PowerShell writes non-terminating error
+  // records there, and the script's own try/catch already reports the failures
+  // that matter. Leaving it unread would eventually block the child on a full pipe.
+  if (spawned.stderr) spawned.stderr.resume();
+
+  spawned.on('error', (error: Error) => {
+    if (spawned !== Host.child) return;
+    // A spawn-time ENOENT lands here rather than as a throw. An error before
+    // the host ever answered means it cannot start here; stop trying.
+    if (Host.cold) Host.unavailable = true;
+    failActive(Host, `PowerShell host error: ${error.message}`);
+  });
+  spawned.on('exit', () => {
+    // Not marked unavailable: an exit can be a one-off crash, and the next
+    // request is allowed to try again.
+    if (spawned === Host.child) failActive(Host, 'PowerShell host exited');
+  });
+
+  Host.child = spawned;
+  Host.preludes = new Set();
+  Host.cold = true;
+  // The samplers are background work; the show must win any contention for
+  // the CPU. The client's own process keeps its priority, since the scripts it
+  // launches inherit it.
+  LowerChildPriority(spawned);
+  try {
+    spawned.stdin.write(`${INIT_SCRIPT}\n`);
+  } catch (error) {
+    killChild(Host, `PowerShell host init failed: ${(error as Error).message}`);
+    return null;
+  }
+  Host.Logger.log('PowerShell host started');
+  return spawned;
+}
+
+/** Send the next queued request, if the host is free. */
+function pump(Host: HostState): void {
+  if (Host.active) return;
+  const next = Host.queue.shift();
+  if (!next) {
+    armIdle(Host);
+    return;
+  }
+  clearIdle(Host);
+
+  const running = ensureChild(Host);
+  if (!running || !running.stdin) {
+    next.Resolve([new Error('PowerShell host unavailable'), null]);
+    // Everything else queued would meet the same fate; answer it now.
+    setImmediate(pump, Host);
+    return;
+  }
+
+  const { Script, Options } = next;
+  const prelude =
+    Options.Prelude && !Host.preludes.has(Options.Prelude.Key) ? Options.Prelude : null;
+  const timeoutMs =
+    Math.max(1, Number(Options.TimeoutMs) || 0) +
+    (Host.cold ? Host.StartupAllowanceMs : 0) +
+    (prelude ? Math.max(0, prelude.ExtraTimeoutMs || 0) : 0);
+
+  const timer = setTimeout(() => {
+    failActive(Host, `PowerShell host timed out after ${timeoutMs}ms`, SCRIPT_TIMED_OUT);
+  }, timeoutMs);
+  // Do not hold the event loop open on a sampler's account; the app should
+  // still be able to quit between samples.
+  if (typeof timer.unref === 'function') timer.unref();
+  Host.active = { Resolve: next.Resolve, Timer: timer };
+
+  // One line, so the host evaluates it as a single statement chunk. The
+  // try/catch keeps a failing script from taking down a host we want to reuse.
+  // A prelude's output is discarded and its failure swallowed: the script that
+  // needs it checks for what it provides and says so when it is missing.
+  const setup = prelude ? `try { $null = & { ${prelude.Script} } } catch { }; ` : '';
+  const wrapped =
+    `${setup}Write-Output '${BEGIN_TOKEN}'; ` +
+    `try { ${Script} } catch { Write-Output ('${ERROR_PREFIX}' + $_.Exception.Message) }; ` +
+    `Write-Output '${END_TOKEN}'\n`;
+
+  if (prelude) Host.preludes.add(prelude.Key);
+  try {
+    running.stdin.write(wrapped);
+  } catch (error) {
+    failActive(Host, `PowerShell host write failed: ${(error as Error).message}`);
+  }
+}
+
 /** Create an independent host. Nothing is spawned until the first Run(). */
 export function CreatePowerShellHost(
   Name = 'PowerShellHost',
@@ -137,227 +371,19 @@ export function CreatePowerShellHost(
   const IdleMs = Options.IdleMs ?? DEFAULT_IDLE_MS;
   const StartupAllowanceMs = Options.StartupAllowanceMs ?? STARTUP_ALLOWANCE_MS;
 
-  let child: ChildProcess | null = null;
-  let buffer = '';
-  let active: ActiveRequest | null = null;
-  const queue: QueuedRequest[] = [];
-  /** Preludes already sent to the running powershell.exe. Reset with every spawn. */
-  let preludes = new Set<string>();
-  /** True until the running powershell.exe has answered once. */
-  let cold = true;
-  let idleTimer: NodeJS.Timeout | null = null;
-  /**
-   * Set when a spawn attempt fails outright (no powershell.exe on PATH, blocked by
-   * policy). Once unavailable we stop retrying the spawn on every request - the
-   * caller's one-shot fallback would fail for the same reason anyway, and retrying
-   * a failing spawn every few seconds is its own performance problem.
-   */
-  let unavailable = false;
-
-  function clearIdle(): void {
-    if (idleTimer) clearTimeout(idleTimer);
-    idleTimer = null;
-  }
-
-  function armIdle(): void {
-    clearIdle();
-    if (!IdleMs || !child) return;
-    idleTimer = setTimeout(() => {
-      idleTimer = null;
-      if (active || queue.length) return;
-      if (!child) return;
-      killChild('PowerShell host idle');
-      Logger.debug(`PowerShell host stopped after ${Math.round(IdleMs / 1000)}s idle`);
-    }, IdleMs);
-    // Never the reason the app cannot quit.
-    if (typeof idleTimer.unref === 'function') idleTimer.unref();
-  }
-
-  function settle(result: Result<string>): void {
-    const request = active;
-    active = null;
-    if (!request) return;
-    if (request.Timer) clearTimeout(request.Timer);
-    request.Resolve(result);
-  }
-
-  function killChild(reason: string, code?: string): void {
-    const dying = child;
-    child = null;
-    buffer = '';
-    preludes = new Set();
-    cold = true;
-    if (dying) {
-      dying.removeAllListeners();
-      if (dying.stdout) dying.stdout.removeAllListeners();
-      if (dying.stderr) dying.stderr.removeAllListeners();
-      try {
-        dying.kill();
-      } catch (_error) {
-        // Already gone; nothing to do.
-      }
-    }
-    settle([TaggedError(reason, code), null]);
-  }
-
-  /**
-   * The host died or was killed under the active request. Requests still queued
-   * were never sent, so they get a fresh powershell.exe rather than the error.
-   */
-  function failActive(reason: string, code?: string): void {
-    killChild(reason, code);
-    setImmediate(pump);
-  }
-
-  // Drain whole responses out of the rolling stdout buffer. Anything before a
-  // BEGIN token is noise from the host itself and is discarded.
-  function consumeBuffer(): void {
-    for (;;) {
-      const beginAt = buffer.indexOf(BEGIN_TOKEN);
-      if (beginAt === -1) {
-        // Keep only a token's worth of tail, so a BEGIN split across two chunks
-        // still matches while the buffer cannot grow without bound.
-        if (buffer.length > BEGIN_TOKEN.length) {
-          buffer = buffer.slice(buffer.length - BEGIN_TOKEN.length);
-        }
-        return;
-      }
-      const endAt = buffer.indexOf(END_TOKEN, beginAt);
-      if (endAt === -1) return; // Response still arriving.
-
-      const body = buffer.slice(beginAt + BEGIN_TOKEN.length, endAt);
-      buffer = buffer.slice(endAt + END_TOKEN.length);
-      cold = false;
-
-      const errorAt = body.indexOf(ERROR_PREFIX);
-      if (errorAt !== -1) {
-        const message = body.slice(errorAt + ERROR_PREFIX.length).trim();
-        settle([TaggedError(message || 'PowerShell script failed', SCRIPT_FAILED), null]);
-      } else {
-        settle([null, body]);
-      }
-      pump();
-    }
-  }
-
-  function ensureChild(): ChildProcess | null {
-    if (child) return child;
-    if (unavailable) return null;
-
-    let spawned: ChildProcess;
-    try {
-      spawned = spawn(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-NoLogo', '-ExecutionPolicy', 'Bypass', '-Command', '-'],
-        { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }
-      );
-    } catch (error) {
-      unavailable = true;
-      Logger.warn('Could not start the PowerShell host; falling back to one-shot samples', error);
-      return null;
-    }
-
-    if (!spawned.stdin || !spawned.stdout) {
-      unavailable = true;
-      Logger.warn('PowerShell host started without usable pipes; falling back to one-shot samples');
-      try {
-        spawned.kill();
-      } catch (_error) {
-        // Nothing useful to do.
-      }
-      return null;
-    }
-
-    spawned.stdout.setEncoding('utf8');
-    spawned.stdout.on('data', (chunk: string) => {
-      buffer += chunk;
-      consumeBuffer();
-    });
-    // stderr is drained but not surfaced: PowerShell writes non-terminating error
-    // records there, and the script's own try/catch already reports the failures
-    // that matter. Leaving it unread would eventually block the child on a full pipe.
-    if (spawned.stderr) spawned.stderr.resume();
-
-    spawned.on('error', (error: Error) => {
-      if (spawned !== child) return;
-      // A spawn-time ENOENT lands here rather than as a throw. An error before
-      // the host ever answered means it cannot start here; stop trying.
-      if (cold) unavailable = true;
-      failActive(`PowerShell host error: ${error.message}`);
-    });
-    spawned.on('exit', () => {
-      // Not marked unavailable: an exit can be a one-off crash, and the next
-      // request is allowed to try again.
-      if (spawned === child) failActive('PowerShell host exited');
-    });
-
-    child = spawned;
-    preludes = new Set();
-    cold = true;
-    // The samplers are background work; the show must win any contention for
-    // the CPU. The client's own process keeps its priority, since the scripts it
-    // launches inherit it.
-    LowerChildPriority(spawned);
-    try {
-      spawned.stdin.write(`${INIT_SCRIPT}\n`);
-    } catch (error) {
-      killChild(`PowerShell host init failed: ${(error as Error).message}`);
-      return null;
-    }
-    Logger.log('PowerShell host started');
-    return spawned;
-  }
-
-  /** Send the next queued request, if the host is free. */
-  function pump(): void {
-    if (active) return;
-    const next = queue.shift();
-    if (!next) {
-      armIdle();
-      return;
-    }
-    clearIdle();
-
-    const running = ensureChild();
-    if (!running || !running.stdin) {
-      next.Resolve([new Error('PowerShell host unavailable'), null]);
-      // Everything else queued would meet the same fate; answer it now.
-      setImmediate(pump);
-      return;
-    }
-
-    const { Script, Options } = next;
-    const prelude = Options.Prelude && !preludes.has(Options.Prelude.Key) ? Options.Prelude : null;
-    const timeoutMs =
-      Math.max(1, Number(Options.TimeoutMs) || 0) +
-      (cold ? StartupAllowanceMs : 0) +
-      (prelude ? Math.max(0, prelude.ExtraTimeoutMs || 0) : 0);
-
-    const timer = setTimeout(() => {
-      failActive(`PowerShell host timed out after ${timeoutMs}ms`, SCRIPT_TIMED_OUT);
-    }, timeoutMs);
-    // Do not hold the event loop open on a sampler's account; the app should
-    // still be able to quit between samples.
-    if (typeof timer.unref === 'function') timer.unref();
-    active = { Resolve: next.Resolve, Timer: timer };
-
-    // One line, so the host evaluates it as a single statement chunk. The
-    // try/catch keeps a failing script from taking down a host we want to reuse.
-    // A prelude's output is discarded and its failure swallowed: the script that
-    // needs it checks for what it provides and says so when it is missing.
-    const setup = prelude ? `try { $null = & { ${prelude.Script} } } catch { }; ` : '';
-    const wrapped =
-      `${setup}Write-Output '${BEGIN_TOKEN}'; ` +
-      `try { ${Script} } catch { Write-Output ('${ERROR_PREFIX}' + $_.Exception.Message) }; ` +
-      `Write-Output '${END_TOKEN}'\n`;
-
-    if (prelude) preludes.add(prelude.Key);
-    try {
-      running.stdin.write(wrapped);
-    } catch (error) {
-      failActive(`PowerShell host write failed: ${(error as Error).message}`);
-    }
-  }
+  const Host: HostState = {
+    Logger,
+    IdleMs,
+    StartupAllowanceMs,
+    child: null,
+    buffer: '',
+    active: null,
+    queue: [],
+    preludes: new Set<string>(),
+    cold: true,
+    idleTimer: null,
+    unavailable: false,
+  };
 
   return {
     Name,
@@ -373,23 +399,23 @@ export function CreatePowerShellHost(
     Run(Script: string, Options: RunOptions | number): Promise<Result<string>> {
       const RunOptions_: RunOptions =
         typeof Options === 'number' ? { TimeoutMs: Options } : Options;
-      if (unavailable && !child) {
+      if (Host.unavailable && !Host.child) {
         return Promise.resolve([new Error('PowerShell host unavailable'), null]);
       }
-      if (queue.length >= MAX_QUEUED) {
+      if (Host.queue.length >= MAX_QUEUED) {
         return Promise.resolve([TaggedError('PowerShell host is busy', HOST_BUSY), null]);
       }
       return new Promise<Result<string>>((resolve) => {
-        queue.push({ Script, Options: RunOptions_, Resolve: resolve });
-        pump();
+        Host.queue.push({ Script, Options: RunOptions_, Resolve: resolve });
+        pump(Host);
       });
     },
 
     Dispose(): void {
-      clearIdle();
-      const pending = queue.splice(0);
-      if (child) {
-        killChild('PowerShell host disposed');
+      clearIdle(Host);
+      const pending = Host.queue.splice(0);
+      if (Host.child) {
+        killChild(Host, 'PowerShell host disposed');
         Logger.log('PowerShell host stopped');
       }
       for (const request of pending) {
@@ -398,17 +424,17 @@ export function CreatePowerShellHost(
     },
 
     IsRunning(): boolean {
-      return !!child;
+      return !!Host.child;
     },
 
     _reset(): void {
-      clearIdle();
-      const pending = queue.splice(0);
-      killChild('PowerShell host reset');
+      clearIdle(Host);
+      const pending = Host.queue.splice(0);
+      killChild(Host, 'PowerShell host reset');
       for (const request of pending) {
         request.Resolve([new Error('PowerShell host reset'), null]);
       }
-      unavailable = false;
+      Host.unavailable = false;
     },
   };
 }
