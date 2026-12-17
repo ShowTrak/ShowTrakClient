@@ -42,7 +42,8 @@ test('every module that starts a helper process lowers its priority', () => {
     const Code = fs.readFileSync(File, 'utf8');
     // A call, not a mention in a comment or a type import.
     const Spawns = /^(?!\s*(?:\/\/|\*)).*\b(?:execFile|spawn|exec|fork)\s*\(/m.test(Code);
-    if (!/from '(?:node:)?child_process'/.test(Code)) continue;
+    // Imported at the top, or required lazily where it is used.
+    if (!/from '(?:node:)?child_process'|require\('(?:node:)?child_process'\)/.test(Code)) continue;
     if (Spawns && !Code.includes('LowerChildPriority(')) Missing.push(Relative);
   }
   assert.deepEqual(Missing, [], 'these modules spawn helpers at normal priority');
