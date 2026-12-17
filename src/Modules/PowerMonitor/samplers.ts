@@ -35,6 +35,13 @@ function Percent(Value: unknown): number | null {
   return Math.max(0, Math.min(100, Math.round(Number_)));
 }
 
+/** The batteries' mean charge, rounded, or null when none of them gave one. */
+function MeanPercent(Percents: number[]): number | null {
+  return Percents.length
+    ? Math.round(Percents.reduce((Sum, Value) => Sum + Value, 0) / Percents.length)
+    : null;
+}
+
 /** Whole minutes, or null for anything that is not a plausible estimate. */
 function Minutes(Value: unknown): number | null {
   if (Value === null || Value === undefined) return null;
@@ -136,9 +143,7 @@ export function MapWin32Battery(Rows: Win32BatteryRow[]): Omit<PowerReading, 'Ba
   );
   return {
     Battery: {
-      Percent: Percents.length
-        ? Math.round(Percents.reduce((Sum, Value) => Sum + Value, 0) / Percents.length)
-        : null,
+      Percent: MeanPercent(Percents),
       Charging: AnyCharging,
       TimeRemainingMinutes: OnBatteryAny === false || AnyCharging ? null : Minutes(RunTime),
     },
@@ -333,9 +338,7 @@ export function ReadLinuxPowerSupply(
   if (BatteryCount === 0) return { Battery: null, OnBattery };
   return {
     Battery: {
-      Percent: Percents.length
-        ? Math.round(Percents.reduce((Sum, Value) => Sum + Value, 0) / Percents.length)
-        : null,
+      Percent: MeanPercent(Percents),
       Charging,
       TimeRemainingMinutes:
         Discharging && HaveRate && PowerNow > 0 ? Minutes((EnergyNow / PowerNow) * 60) : null,
