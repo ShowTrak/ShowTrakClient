@@ -174,6 +174,33 @@ async function installElevationFromTray(): Promise<void> {
   }
 }
 
+let StopQuestionOpen = false;
+
+// The same question the config window asks, with Cancel as the default: the item
+// sits next to others that are safe to click, and quitting takes the machine
+// off the show.
+async function stopServiceFromTray(): Promise<void> {
+  if (StopQuestionOpen) return;
+  StopQuestionOpen = true;
+  try {
+    if (process.platform === 'darwin') app.focus({ steal: true });
+    const Confirm = await dialog.showMessageBox({
+      type: 'question',
+      title: 'Stop Service',
+      message: 'Stop ShowTrak Client?',
+      detail:
+        'This machine shows as offline in ShowTrak Server, and cannot be controlled from it, until ShowTrak Client is started again.',
+      buttons: ['Stop Service', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (Confirm.response === 0) app.quit();
+  } finally {
+    StopQuestionOpen = false;
+  }
+}
+
 // Where running as administrator stands on this machine: a line to read when
 // there is nothing to do, or the item that installs the helper when there is.
 // Removing it stays in the config window, beside what that changes.
@@ -248,10 +275,8 @@ function buildTrayContextMenuTemplate(): MenuItemConstructorOptions[] {
       type: 'separator',
     },
     {
-      label: 'Stop Service',
-      click: async () => {
-        app.quit();
-      },
+      label: 'Stop Service...',
+      click: stopServiceFromTray,
     },
     {
       label: 'Check for Updates',

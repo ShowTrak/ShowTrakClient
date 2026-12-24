@@ -296,6 +296,26 @@
       </div>
     </dialog>
 
+    <dialog
+      id="STOP_SERVICE_DIALOG"
+      class="dialog"
+      role="alertdialog"
+      aria-labelledby="STOP_SERVICE_TITLE"
+      aria-describedby="STOP_SERVICE_TEXT"
+    >
+      <h2 id="STOP_SERVICE_TITLE">Stop ShowTrak Client?</h2>
+      <p id="STOP_SERVICE_TEXT">
+        This machine shows as offline in ShowTrak Server, and cannot be controlled from it, until
+        ShowTrak Client is started again.
+      </p>
+      <div class="dialog-actions">
+        <button id="BTN_STOP_SERVICE_CANCEL" type="button" class="btn">Cancel</button>
+        <button id="BTN_STOP_SERVICE_CONFIRM" type="button" class="btn btn-danger">
+          Stop Service
+        </button>
+      </div>
+    </dialog>
+
     <script src="./js/app/main.js"></script>
   </body>
 </html>

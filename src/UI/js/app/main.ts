@@ -337,6 +337,18 @@ function BindUpdates(): void {
 
 // ---- About and the footer -----------------------------------------------------
 
+// Asked first: one stray click would otherwise take this machine off the show.
+// The dialog opens with Cancel focused, so Enter does not stop it either.
+function BindStopService(): void {
+  const Dialog = byId<HTMLDialogElement>('STOP_SERVICE_DIALOG');
+  if (!Dialog) return;
+  onOnly(byId('BTN_SHUTDOWN'), 'click', () => Dialog.showModal());
+  onOnly(byId('BTN_STOP_SERVICE_CANCEL'), 'click', () => Dialog.close());
+  onOnly(byId('BTN_STOP_SERVICE_CONFIRM'), 'click', () => {
+    void window.API.Shutdown();
+  });
+}
+
 function BindFactoryReset(): void {
   const Dialog = byId<HTMLDialogElement>('FACTORY_RESET_DIALOG');
   const Confirm = byId<HTMLButtonElement>('BTN_FACTORY_RESET_CONFIRM');
@@ -435,9 +447,7 @@ async function Main(): Promise<void> {
   BindAccess();
   BindUpdates();
   BindFactoryReset();
-  onOnly(byId('BTN_SHUTDOWN'), 'click', () => {
-    void window.API.Shutdown();
-  });
+  BindStopService();
   await LoadFirstFrame();
 }
 
