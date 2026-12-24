@@ -13,13 +13,13 @@
 // client up for a month wrote a month into the file named after its first day,
 // and nothing was ever deleted. Files are now one per calendar day, rotated as
 // the day changes, and those older than RETENTION_DAYS are removed.
-import pc from 'picocolors';
 import fs from 'fs';
 import path from 'path';
 
 import IsInInstallation from 'electron-squirrel-startup';
 
 import {
+  CreateConsoleColors,
   GetDatestampLabel,
   GetDateTimeStamp,
   IsLevelEnabled as IsLevelEnabledFor,
@@ -28,6 +28,11 @@ import {
   type LoggerConfigureOptions,
 } from '@showtrak/protocol/runtime';
 import { Manager as AppDataManager } from '../AppData';
+
+// The colours of the console tags. Whether to colour at all is decided once,
+// here: an operator's terminal, a Windows console and a CI log are coloured,
+// and NO_COLOR turns it off.
+const Colors = CreateConsoleColors();
 
 const LogDirectory = AppDataManager.GetLogsDirectory();
 console.log(`Log Directory: ${LogDirectory}`);
@@ -100,19 +105,19 @@ function SinkFor(Now: Date): number | null {
 if (!IsInInstallation) SinkFor(new Date());
 
 const Types = {
-  Info: pc.cyan(Pad('INFO')),
-  Warn: pc.magenta(Pad('WARN')),
-  Error: pc.red(Pad('ERROR')),
-  Trace: pc.magenta(Pad('TRACE')),
-  Debug: pc.gray(Pad('DEBUG')),
-  Success: pc.green(Pad('SUCCESS')),
-  Database: pc.gray(Pad('DATABASE')),
+  Info: Colors.cyan(Pad('INFO')),
+  Warn: Colors.magenta(Pad('WARN')),
+  Error: Colors.red(Pad('ERROR')),
+  Trace: Colors.magenta(Pad('TRACE')),
+  Debug: Colors.gray(Pad('DEBUG')),
+  Success: Colors.green(Pad('SUCCESS')),
+  Database: Colors.gray(Pad('DATABASE')),
 };
 
 type LogType = keyof typeof Types;
 
 function Tag(Text: string, Type: LogType): string {
-  return `[${pc.cyan('ShowTrakClient')}] [${pc.cyan(Pad(Text))}] [${Object.prototype.hasOwnProperty.call(Types, Type) ? Types[Type] : Types['Info']}]`;
+  return `[${Colors.cyan('ShowTrakClient')}] [${Colors.cyan(Pad(Text))}] [${Object.prototype.hasOwnProperty.call(Types, Type) ? Types[Type] : Types['Info']}]`;
 }
 
 // --- Log level gating -------------------------------------------------------
@@ -248,7 +253,7 @@ class Logger {
   // chatter, it is the reason the client will misbehave next.
   databaseError(...args: unknown[]): void {
     if (!IsLevelEnabled('error')) return;
-    args.forEach((arg) => WriteToConsole(Tag(this.Alias, 'Database'), pc.red(String(arg))));
+    args.forEach((arg) => WriteToConsole(Tag(this.Alias, 'Database'), Colors.red(String(arg))));
     args.forEach(WriteToFile);
   }
 }

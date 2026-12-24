@@ -627,13 +627,6 @@ test('Logger writes file lines and supports all log levels', async () => {
 
   const modulePath = path.join(__dirname, '..', 'dist', 'Modules', 'Logger', 'index.js');
   const { CreateLogger } = loadWithMocks(modulePath, {
-    picocolors: {
-      cyan: (value) => String(value),
-      magenta: (value) => String(value),
-      red: (value) => String(value),
-      gray: (value) => String(value),
-      green: (value) => String(value),
-    },
     fs: {
       existsSync: (target) => createdFiles.has(target) || fs.existsSync(target),
       mkdirSync: (target, options) => {

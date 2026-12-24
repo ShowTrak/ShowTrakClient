@@ -4,6 +4,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+const Runtime = require('@showtrak/protocol/runtime');
+
 const { loadWithMocks, trackLoadTimeListeners } = require('./test-helpers');
 
 // Each fresh Logger attaches its stdout/stderr 'error' latch; detach them after
@@ -31,19 +33,14 @@ test.afterEach(() => {
 
 const LOGGER_PATH = path.join(__dirname, '..', 'dist', 'Modules', 'Logger', 'index.js');
 
-// Every `pc.x()` becomes a pass-through, so assertions read plain text.
-// `__esModule` must answer undefined: TypeScript's __importDefault helper checks
-// it, and a Proxy that returns a function for EVERY key makes the helper treat
-// this stub as an ES module and hand back the Proxy itself as `.default`.
-const IDENTITY_COLORS = new Proxy(
-  {},
-  {
-    get: (_target, prop) => {
-      if (prop === '__esModule' || typeof prop === 'symbol') return undefined;
-      return (value) => String(value);
-    },
-  }
-);
+/**
+ * The shared runtime as the Logger sees it, with whether the console is
+ * coloured scripted: a CI log and a Windows console are, a developer's piped
+ * test run is not.
+ */
+function scriptedRuntime({ colored = false } = {}) {
+  return { ...Runtime, CreateConsoleColors: () => Runtime.CreateConsoleColors(colored) };
+}
 
 /**
  * Load Logger with a scripted environment and capture both sinks.
@@ -52,7 +49,7 @@ const IDENTITY_COLORS = new Proxy(
  * app was launched from a checkout - its absence is what the module reads as
  * "this is a shipped build".
  */
-function loadLogger({ level, nodeEnv, packaged = false } = {}) {
+function loadLogger({ level, nodeEnv, packaged = false, colored } = {}) {
   const LogRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'showtrak-logger-'));
   const printed = [];
   const appended = [];
@@ -75,7 +72,7 @@ function loadLogger({ level, nodeEnv, packaged = false } = {}) {
   try {
     const Loaded = trackLoadTimeListeners(() =>
       loadWithMocks(LOGGER_PATH, {
-        picocolors: IDENTITY_COLORS,
+        '@showtrak/protocol/runtime': scriptedRuntime({ colored }),
         'electron-squirrel-startup': false,
         '../AppData': { Manager: { GetLogsDirectory: () => LogRoot } },
         fs: {
@@ -116,7 +113,7 @@ function loadLogger({ level, nodeEnv, packaged = false } = {}) {
     return { console: printed.length > 0, file: appended.length > 0 };
   };
 
-  return { Mod, emit };
+  return { Mod, emit, printed, appended };
 }
 
 const CHATTY = ['log', 'info', 'success'];
@@ -264,6 +261,48 @@ test('a logger created before configure() still honours the new level', () => {
   }
 });
 
+// --- The console tags -------------------------------------------------------
+
+test('the console tags carry the colour codes they always had, and the file none', () => {
+  // What the picocolors package wrote and Node's util.styleText (through the
+  // shared runtime) writes now: the colour, then "default foreground".
+  const paint = (code, text) => `\x1b[${code}m${text}\x1b[39m`;
+  const tag = (code, label) =>
+    `[${paint(36, 'ShowTrakClient')}] [${paint(36, Runtime.Pad('Unit'))}] [${paint(code, Runtime.Pad(label))}]`;
+  const { emit, printed, appended } = loadLogger({ colored: true });
+
+  const Expected = {
+    log: [36, 'INFO'],
+    info: [36, 'INFO'],
+    warn: [35, 'WARN'],
+    error: [31, 'ERROR'],
+    debug: [90, 'DEBUG'],
+    success: [32, 'SUCCESS'],
+    database: [90, 'DATABASE'],
+  };
+  for (const [Method, [Code, Label]] of Object.entries(Expected)) {
+    emit(Method, 'hello');
+    assert.deepEqual(printed, [[tag(Code, Label), 'hello']], Method);
+    assert.equal(appended.length, 1, Method);
+    assert.equal(appended[0].includes('\x1b'), false, `${Method}: the file line is plain text`);
+  }
+
+  // A database error is red as well as tagged.
+  emit('databaseError', 'no such table');
+  assert.deepEqual(printed, [[tag(90, 'DATABASE'), paint(31, 'no such table')]]);
+  assert.equal(appended[0].includes('\x1b'), false);
+});
+
+test('with colour off the console tags are plain text', () => {
+  const { emit, printed } = loadLogger({ colored: false });
+  emit('warn', 'hello');
+  assert.deepEqual(printed, [
+    [`[ShowTrakClient] [${Runtime.Pad('Unit')}] [${Runtime.Pad('WARN')}]`, 'hello'],
+  ]);
+  emit('databaseError', 'no such table');
+  assert.equal(printed[0][1], 'no such table');
+});
+
 test('the file sink keeps one descriptor, rotates daily and keeps fourteen days', () => {
   const fs = require('node:fs');
   const os = require('node:os');
@@ -271,7 +310,7 @@ test('the file sink keeps one descriptor, rotates daily and keeps fourteen days'
   const opens = [];
   const writes = [];
   const Mod = loadWithMocks(LOGGER_PATH, {
-    picocolors: IDENTITY_COLORS,
+    '@showtrak/protocol/runtime': scriptedRuntime(),
     'electron-squirrel-startup': false,
     '../AppData': { Manager: { GetLogsDirectory: () => root } },
     fs: {
