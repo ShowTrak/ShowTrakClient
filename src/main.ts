@@ -41,12 +41,16 @@ import squirrelStartup from 'electron-squirrel-startup';
 
 import { CreateLogger } from './Modules/Logger';
 import { installProcessGuards } from './Modules/ProcessGuards';
+import { Manager as NetworkUsage } from './Modules/NetworkUsage';
 
 if (squirrelStartup) app.quit();
 
 // Installed before anything else can throw: an unattended agent must survive a
 // NIC flap or a closed stdout rather than dying somewhere nobody is watching.
 installProcessGuards();
+
+// Before anything can open a connection: one opened earlier is never counted.
+NetworkUsage.Start();
 
 const Logger = CreateLogger('Main');
 

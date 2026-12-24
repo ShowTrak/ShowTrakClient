@@ -37,6 +37,17 @@
           <span id="TAB_CONNECTION_DOT" class="dot tab-dot" aria-hidden="true"></span>
         </button>
         <button
+          id="TAB_NETWORK"
+          class="tab"
+          type="button"
+          role="tab"
+          aria-controls="PANEL_NETWORK"
+          aria-selected="false"
+          tabindex="-1"
+        >
+          Network
+        </button>
+        <button
           id="TAB_ACCESS"
           class="tab"
           type="button"
@@ -140,6 +151,84 @@
               </form>
               <div id="MANUAL_SERVER_ERROR" class="hint hint-error" role="alert" hidden></div>
             </div>
+          </div>
+        </section>
+
+        <!-- Network: what this app itself sends and receives -->
+        <section
+          id="PANEL_NETWORK"
+          class="panel"
+          role="tabpanel"
+          aria-labelledby="TAB_NETWORK"
+          hidden
+        >
+          <div class="graph">
+            <div class="graph-scale" aria-hidden="true">
+              <span id="NETWORK_SCALE_TOP"></span>
+              <span id="NETWORK_SCALE_MIDDLE"></span>
+              <span>0</span>
+            </div>
+            <div id="NETWORK_PLOT" class="graph-plot">
+              <svg
+                viewBox="0 -1 450 122"
+                preserveAspectRatio="none"
+                role="img"
+                aria-label="Data received and sent over the last 60 seconds"
+              >
+                <path id="NETWORK_RECEIVED_AREA" class="graph-area" data-series="received" />
+                <path id="NETWORK_SENT_AREA" class="graph-area" data-series="sent" />
+                <path id="NETWORK_RECEIVED_LINE" class="graph-line" data-series="received" />
+                <path id="NETWORK_SENT_LINE" class="graph-line" data-series="sent" />
+              </svg>
+              <div id="NETWORK_MARKER" class="graph-marker" hidden>
+                <div class="graph-tip">
+                  <div id="NETWORK_MARKER_TIME" class="graph-tip-time"></div>
+                  <div>
+                    <span class="key" data-series="received"></span>
+                    <span id="NETWORK_RECEIVED_MARKED"></span>
+                  </div>
+                  <div>
+                    <span class="key" data-series="sent"></span>
+                    <span id="NETWORK_SENT_MARKED"></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="graph-times" aria-hidden="true">
+              <span>60 s ago</span>
+              <span>Now</span>
+            </div>
+          </div>
+          <table class="figures">
+            <thead>
+              <tr>
+                <td></td>
+                <th scope="col">Last 5 s</th>
+                <th scope="col">Last 60 s</th>
+                <th scope="col">60 s peak</th>
+                <th scope="col">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row"><span class="key" data-series="received"></span>Received</th>
+                <td id="NETWORK_RECEIVED_NOW" class="is-now">-</td>
+                <td id="NETWORK_RECEIVED_AVERAGE">-</td>
+                <td id="NETWORK_RECEIVED_PEAK">-</td>
+                <td id="NETWORK_RECEIVED_TOTAL">-</td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="key" data-series="sent"></span>Sent</th>
+                <td id="NETWORK_SENT_NOW" class="is-now">-</td>
+                <td id="NETWORK_SENT_AVERAGE">-</td>
+                <td id="NETWORK_SENT_PEAK">-</td>
+                <td id="NETWORK_SENT_TOTAL">-</td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="hint">
+            Only what ShowTrak Client itself sends and receives. Scripts it runs are not counted.
+            Total is since it was started.
           </div>
         </section>
 

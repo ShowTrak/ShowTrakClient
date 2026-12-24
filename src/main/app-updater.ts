@@ -33,6 +33,7 @@ import path from 'path';
 import type { AppUpdateStatus } from '@showtrak/protocol/client';
 import { CreateLogger } from '../Modules/Logger';
 import { Config } from '../Modules/Config';
+import { Manager as NetworkUsage } from '../Modules/NetworkUsage';
 import { Manager as UpdateChannel } from '../Modules/UpdateChannel';
 import { ResolveChannelRelease } from '@showtrak/protocol/runtime';
 import { PushToRenderer } from './renderer-bus';
@@ -319,6 +320,8 @@ function bindElectronUpdaterHandlers(Updater: import('electron-updater').AppUpda
       transferred: p && p.transferred ? p.transferred : null,
       total: p && p.total ? p.total : null,
     });
+    // Fetched by Chromium, so the Network tab only hears of it from here.
+    NetworkUsage.AddReceived(p && p.delta ? p.delta : 0);
     sendAppUpdateStatus({ state: 'downloading', percent: p && p.percent ? p.percent : 0 });
   });
   Updater.on('update-downloaded', async (info) => {

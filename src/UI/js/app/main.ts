@@ -36,6 +36,7 @@ import {
 } from './lib/status-models';
 import { byId, onOnly, setNotice, setText, setTone, setValue, valueOf } from './lib/dom';
 import { BindTabs } from './lib/tabs';
+import { BindNetworkUsage } from './network-tab';
 
 const UNKNOWN_MONITOR_STATUS: ProcessMonitorStatus = {
   State: 'unknown',
@@ -444,6 +445,7 @@ async function Main(): Promise<void> {
   SubscribeToMainProcess();
   BindTabs();
   BindManualServer();
+  BindNetworkUsage();
   BindAccess();
   BindUpdates();
   BindFactoryReset();

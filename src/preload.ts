@@ -38,6 +38,7 @@ const INVOKE_CHANNEL_LIST = [
   'Terminal:SetAllowed',
   'Elevation:Install',
   'Elevation:Remove',
+  'Network:Usage',
 ] as const;
 
 const SUBSCRIBE_CHANNEL_LIST = [
@@ -106,6 +107,7 @@ const API: ClientPreloadAPI = {
   SetTerminalAllowed: async (Allowed) => invoke('Terminal:SetAllowed', Allowed),
   InstallAdministratorHelper: async () => invoke('Elevation:Install'),
   RemoveAdministratorHelper: async () => invoke('Elevation:Remove'),
+  GetNetworkUsage: async () => invoke('Network:Usage'),
   OnAppUpdateStatus: (cb) => subscribe('AppUpdate:Status', cb),
   OnProcessMonitorStatus: (cb) => subscribe('ProcessMonitorStatus', cb),
   OnServerRecoveryStatus: (cb) => subscribe('ServerRecoveryStatus', cb),

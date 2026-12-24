@@ -36,6 +36,9 @@
   --tone-danger: #f04646;
   --tone-muted: #8a959b;
   --danger-text: #ff9a9a;
+  /* The graph's two lines, told apart by any eye and clear of the tones above. */
+  --series-received: #3b9be0;
+  --series-sent: #dd7d33;
   --warning-text: #ffd48a;
 
   /* Outer radius = inner radius + the padding between them. */
@@ -485,6 +488,141 @@ a {
 }
 .help:hover {
   background: var(--control-bg-hover);
+}
+
+/* --- The network graph --------------------------------------------------------- */
+
+.graph {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  column-gap: 8px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+}
+/* Each number centred on the line it names. */
+.graph-scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  margin: -7px 0;
+  text-align: right;
+  white-space: nowrap;
+}
+.graph-plot {
+  position: relative;
+  height: 124px;
+  /* The lines at the top and the middle of the scale, and the one it stands on. */
+  border-block: 1px solid var(--border-subtle);
+  border-bottom-color: var(--border-default);
+  background: linear-gradient(var(--border-subtle), var(--border-subtle)) 0 50% / 100% 1px no-repeat;
+}
+.graph-plot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.graph-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.graph-area {
+  opacity: 0.12;
+}
+.graph-line[data-series='received'] {
+  stroke: var(--series-received);
+}
+.graph-line[data-series='sent'] {
+  stroke: var(--series-sent);
+}
+.graph-area[data-series='received'] {
+  fill: var(--series-received);
+}
+.graph-area[data-series='sent'] {
+  fill: var(--series-sent);
+}
+.graph-times {
+  grid-column: 2;
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+
+/* A short piece of the line, beside what it stands for. */
+.key {
+  display: inline-block;
+  width: 12px;
+  height: 2px;
+  margin-right: 8px;
+  border-radius: 1px;
+  vertical-align: middle;
+}
+.key[data-series='received'] {
+  background: var(--series-received);
+}
+.key[data-series='sent'] {
+  background: var(--series-sent);
+}
+
+.graph-marker {
+  position: absolute;
+  inset-block: 0;
+  width: 1px;
+  background: rgb(255 255 255 / 0.4);
+  pointer-events: none;
+}
+.graph-tip {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--item-r);
+  background: var(--surface-dialog);
+  color: var(--text-strong);
+  font-size: 12px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+.graph-marker.is-flipped .graph-tip {
+  right: 8px;
+  left: auto;
+}
+.graph-tip-time {
+  color: var(--text-muted);
+}
+
+.figures {
+  width: 100%;
+  margin-top: 12px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-variant-numeric: tabular-nums;
+}
+.figures th,
+.figures td {
+  padding: 3px 0;
+  color: var(--text-secondary);
+  font-weight: 400;
+  text-align: right;
+}
+.figures thead th {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.figures tbody th {
+  text-align: left;
+}
+.figures .is-now {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+.figures + .hint {
+  margin-top: 8px;
 }
 
 /* --- Asking first: factory reset and Stop Service ------------------------------ */

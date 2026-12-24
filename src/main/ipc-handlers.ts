@@ -14,6 +14,7 @@ import { app } from 'electron';
 
 import { CreateLogger } from '../Modules/Logger';
 import { Config } from '../Modules/Config';
+import { Manager as NetworkUsage } from '../Modules/NetworkUsage';
 import { Manager as ProcessMonitor } from '../Modules/ProcessMonitor';
 import { Manager as ProfileManager } from '../Modules/ProfileManager';
 import { Manager as ScriptManager } from '../Modules/ScriptManager';
@@ -52,6 +53,11 @@ function registerWindowHandlers(): void {
         Elevation: Elevation.Status(),
       },
     ];
+  });
+
+  Handle('Network:Usage', (args) => {
+    assertNoArgs('Network:Usage', args);
+    return [null, NetworkUsage.Read()];
   });
 
   Handle('Minimise', (args) => {

@@ -24,6 +24,10 @@ const UI_DIR = path.join(__dirname, '..', 'src', 'UI');
 const ENTRY_POINTS = [
   { script: path.join(UI_DIR, 'js', 'app', 'main.ts'), html: path.join(UI_DIR, 'index.html') },
   {
+    script: path.join(UI_DIR, 'js', 'app', 'network-tab.ts'),
+    html: path.join(UI_DIR, 'index.html'),
+  },
+  {
     script: path.join(UI_DIR, 'js', 'app', 'identify-overlay.ts'),
     html: path.join(UI_DIR, 'identify-overlay.html'),
   },
@@ -136,7 +140,7 @@ test('every tone a status can have has a colour', () => {
 test('the renderer never assembles markup, and the page would refuse injected script', () => {
   // The client ID and the endpoint come from a server payload, and building
   // markup out of them made this an injection sink in a context-isolated window.
-  for (const file of ['main.ts', 'lib/dom.ts', 'lib/tabs.ts']) {
+  for (const file of ['main.ts', 'network-tab.ts', 'lib/dom.ts', 'lib/tabs.ts']) {
     const source = fs.readFileSync(path.join(UI_DIR, 'js', 'app', file), 'utf8');
     assert.equal(
       /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\.html\(/.test(source),

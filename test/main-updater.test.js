@@ -39,6 +39,7 @@ function buildMocks({
   feedCalls = [],
   updater = {},
   windowCalls = [],
+  downloads = [],
 } = {}) {
   // electron-updater must be mocked, not just electron: it dereferences
   // app.getVersion() the moment its `autoUpdater` getter is touched, so the real
@@ -72,6 +73,7 @@ function buildMocks({
     },
     'electron-updater': electronUpdaterMock,
     '../Modules/Logger': { CreateLogger: () => silentLogger },
+    '../Modules/NetworkUsage': { Manager: { AddReceived: (bytes) => downloads.push(bytes) } },
     '../Modules/UpdateChannel': { Manager: { Get: () => channel } },
     '../Modules/Config': { Config: { Application: { Version: version, Name: 'ShowTrak Client' } } },
     './renderer-bus': {
@@ -248,6 +250,22 @@ test('sendAppUpdateStatus records the status and pushes it to the renderer', asy
     assert.deepEqual(getAppUpdateStatus(), { state: 'downloading', percent: 50 });
     assert.equal(pushes.length, 2);
   });
+});
+
+test("what an update downloads is counted as this app's own traffic", async () => {
+  // Chromium fetches it, so the sockets NetworkUsage watches never see it.
+  const downloads = [];
+  const handlers = {};
+  const updater = { on: (event, handler) => (handlers[event] = handler) };
+  await withUpdater(
+    { isPackaged: true, platform: 'darwin', updater, downloads },
+    async ({ checkForUpdatesFromRenderer }) => {
+      await checkForUpdatesFromRenderer();
+      handlers['download-progress']({ percent: 50, delta: 4096, transferred: 4096, total: 8000 });
+      handlers['download-progress']({ percent: 100, delta: 3904, transferred: 8000, total: 8000 });
+    }
+  );
+  assert.deepEqual(downloads, [4096, 3904]);
 });
 
 test('an unpackaged build refuses a remote self-update instead of pretending', async () => {
