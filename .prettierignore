@@ -6,9 +6,3 @@ shared/
 build/
 logs/
 **/*.lock
-
-# Bootstrap's published CSS, kept byte-for-byte as upstream ships it: the input
-# to scripts/purge-bootstrap-css.js, never shipped itself. Its output is
-# generated too, and regenerated rather than edited.
-scripts/vendor/
-src/UI/bootstrap-subset.css

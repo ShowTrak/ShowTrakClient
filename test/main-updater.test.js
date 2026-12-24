@@ -81,7 +81,7 @@ function buildMocks({
     './app-window': {
       hasMainWindow: () => false,
       isAppQuitRequested: () => false,
-      openConfigureWindow: () => windowCalls.push('open'),
+      openConfigureWindow: (tab) => windowCalls.push(tab ? `open ${tab}` : 'open'),
       removeCloseGuard: () => {},
       setAppQuitRequested: () => {},
     },
@@ -551,13 +551,17 @@ test(
       async ({ checkForUpdatesFromTray, ...mod }) => {
         loaded = mod;
         await checkForUpdatesFromTray();
-        assert.deepEqual(calls, ['open', 'check'], 'the window is opened before the check starts');
+        assert.deepEqual(
+          calls,
+          ['open updates', 'check'],
+          'the window is opened before the check starts'
+        );
         // A window still loading missed the push; it reads this when it loads.
         assert.deepEqual(statusAtCheck, { state: 'checking' });
 
         // The tray used to stop here: downloaded, and never installed.
         emit('update-downloaded', { version: '9.9.9' });
-        assert.deepEqual(calls, ['open', 'check', 'install']);
+        assert.deepEqual(calls, ['open updates', 'check', 'install']);
         assert.deepEqual(pushes.at(-1), ['AppUpdate:Status', { state: 'installing' }]);
       }
     );
@@ -632,7 +636,7 @@ for (const [Name, Entry] of [
     });
     // The updater is never asked (it would say nothing, for ever), and the
     // panel is never left at "checking".
-    assert.deepEqual(calls, Entry === 'checkForUpdatesFromTray' ? ['open'] : []);
+    assert.deepEqual(calls, Entry === 'checkForUpdatesFromTray' ? ['open updates'] : []);
     assert.deepEqual(
       pushes.map(([, Payload]) => Payload.state),
       ['error']

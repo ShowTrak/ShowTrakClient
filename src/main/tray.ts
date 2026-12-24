@@ -204,7 +204,7 @@ function buildTrayElevationMenuItems(): MenuItemConstructorOptions[] {
       {
         label: 'Install Administrator Helper...',
         click: () => {
-          openConfigureWindow();
+          openConfigureWindow('access');
         },
       },
     ];

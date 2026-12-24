@@ -532,14 +532,14 @@ async function checkForUpdatesFromRenderer(): Promise<void> {
 }
 
 // The tray's "Check for Updates" item: exactly what the config window's own
-// button does, with that window opened first. The tray has nowhere to show
+// button does, with that window opened first, on its Updates tab. The tray has nowhere to show
 // progress or a result, and a check started from it used to download an update
 // without ever installing it. Nothing sent while the window is still loading is
 // lost: every status is recorded, and the window asks for the current one when
 // it loads.
 async function checkForUpdatesFromTray(): Promise<void> {
   try {
-    openConfigureWindow();
+    openConfigureWindow('updates');
   } catch (Err) {
     // The check still runs: an update it finds is installed either way.
     Logger.warn('[Updater] Failed to open the config window for a tray update check', String(Err));

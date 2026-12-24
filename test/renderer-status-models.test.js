@@ -23,13 +23,14 @@ const MODELS_PATH = path.join(
 
 const {
   GetAdoptionBadgeModel,
-  GetServerRecoveryBannerModel,
+  GetServerStatusMessage,
   GetProcessMonitorWarningModel,
+  GetAppUpdatePercent,
   GetAppUpdateStatusText,
   GetManualServerModel,
   GetProfileServerModel,
+  ReadManualServerEntry,
   DEFAULT_SERVER_PORT,
-  ADOPTION_BADGE_CLASSES,
 } = require(MODELS_PATH);
 
 const adopted = (O = {}) => ({ Adopted: true, Server: { IP: '10.0.0.10', Port: 3000 }, ...O });
@@ -50,7 +51,7 @@ test('an unadopted client reads as pending, whatever the recovery status says', 
   ]) {
     const Model = GetAdoptionBadgeModel(Profile, recovery('reconnected', 'Recovered'));
     assert.equal(Model.label, 'Pending Adoption', `profile ${JSON.stringify(Profile)}`);
-    assert.equal(Model.className, 'bg-primary');
+    assert.equal(Model.tone, 'info');
   }
 });
 
@@ -58,7 +59,7 @@ test('an adopted client with a healthy connection reads as connected', () => {
   for (const Recovery of [null, undefined, recovery('idle'), recovery('idle', '  ')]) {
     const Model = GetAdoptionBadgeModel(adopted(), Recovery);
     assert.equal(Model.label, 'Adopted, Connected', `recovery ${JSON.stringify(Recovery)}`);
-    assert.equal(Model.className, 'bg-success');
+    assert.equal(Model.tone, 'ok');
   }
 });
 
@@ -68,7 +69,7 @@ test('a client mid-recovery reads as disconnected, in red', () => {
   for (const State of ['primaryfailed', 'discovering', 'validatingidentity', 'recoveryfailed']) {
     const Model = GetAdoptionBadgeModel(adopted(), recovery(State, 'Searching for server'));
     assert.equal(Model.label, 'Adopted, Disconnected', `state ${State}`);
-    assert.equal(Model.className, 'bg-danger');
+    assert.equal(Model.tone, 'danger');
   }
 });
 
@@ -104,67 +105,62 @@ test('a non-string recovery message does not throw', () => {
   }
 });
 
-// --- Recovery banner --------------------------------------------------------
+// --- The message under the status --------------------------------------------
 
-test('a healthy client shows a reassuring green banner', () => {
+test('a healthy client has nothing to add to its status', () => {
   for (const Recovery of [null, undefined, recovery('idle'), recovery('idle', 'ignored')]) {
-    const Model = GetServerRecoveryBannerModel(Recovery);
     assert.equal(
-      Model.text,
-      'Connected to ShowTrak Server.',
+      GetServerStatusMessage(adopted(), Recovery),
+      null,
       `recovery ${JSON.stringify(Recovery)}`
     );
-    assert.equal(Model.className, 'alert-success');
   }
 });
 
-test('each recovery state gets the severity colour it deserves', () => {
-  assert.equal(
-    GetServerRecoveryBannerModel(recovery('recoveryfailed', 'Gave up')).className,
-    'alert-danger'
-  );
-  assert.equal(
-    GetServerRecoveryBannerModel(recovery('primaryfailed', 'Unreachable')).className,
-    'alert-warning'
-  );
-  assert.equal(
-    GetServerRecoveryBannerModel(recovery('reconnected', 'Recovered')).className,
-    'alert-success'
-  );
-  assert.equal(
-    GetServerRecoveryBannerModel(recovery('discovering', 'Searching')).className,
-    'alert-info'
-  );
+test('a client with no server never claims to be connected to one', () => {
+  // The old banner read "Connected to ShowTrak Server." whenever there was no
+  // recovery to report, which includes a client nobody has adopted yet.
+  for (const Profile of [null, undefined, {}, { Adopted: false }, { Adopted: true }]) {
+    for (const Recovery of [null, recovery('idle'), recovery('connectingprimary', '  ')]) {
+      assert.equal(
+        GetServerStatusMessage(Profile, Recovery),
+        'Waiting to be adopted in ShowTrak Server.'
+      );
+    }
+  }
 });
 
-test('the banner shows the message the badge hides', () => {
+test('the message says what the client is doing, adopted or not', () => {
+  const Recovery = recovery('Discovering', ' Searching for ShowTrak Server for adoption… ');
+  for (const Profile of [adopted(), { Adopted: false }]) {
+    assert.equal(
+      GetServerStatusMessage(Profile, Recovery),
+      'Searching for ShowTrak Server for adoption…'
+    );
+  }
+});
+
+test('the message shows the recovery the badge hides', () => {
   // Deliberate asymmetry with the badge: 'reconnected' counts as connected for
-  // the badge, but the banner still reports what happened, so a recovery does
+  // the badge, but the message still reports what happened, so a recovery does
   // not silently vanish before anyone notices it occurred.
   const Recovery = recovery('reconnected', 'Recovered connection to 10.0.0.9:3000');
   assert.equal(GetAdoptionBadgeModel(adopted(), Recovery).label, 'Adopted, Connected');
   assert.equal(
-    GetServerRecoveryBannerModel(Recovery).text,
+    GetServerStatusMessage(adopted(), Recovery),
     'Recovered connection to 10.0.0.9:3000'
   );
 });
 
-test('the banner and the badge never disagree about being disconnected', () => {
-  // A green badge over a red banner is worse than either alone - it tells the
-  // operator the screen is lying and they cannot trust any of it.
+test('a disconnected client always says something about it', () => {
+  // Red with nothing under it would leave the operator with nothing to act on.
   for (const State of ['primaryfailed', 'discovering', 'recoveryfailed', 'validatingidentity']) {
-    const Recovery = recovery(State, 'Something is wrong');
-    const Badge = GetAdoptionBadgeModel(adopted(), Recovery);
-    const Banner = GetServerRecoveryBannerModel(Recovery);
-
-    assert.equal(Badge.className, 'bg-danger', `state ${State}`);
-    assert.notEqual(Banner.className, 'alert-success', `state ${State} showed a green banner`);
+    for (const Message of ['Something is wrong', '', '   ']) {
+      const Badge = GetAdoptionBadgeModel(adopted(), recovery(State, Message));
+      const Text = GetServerStatusMessage(adopted(), recovery(State, Message));
+      assert.equal(Badge.tone === 'danger', Text !== null, `state ${State} "${Message}"`);
+    }
   }
-});
-
-test('a whitespace-only message is treated as no message', () => {
-  const Model = GetServerRecoveryBannerModel(recovery('primaryfailed', '   '));
-  assert.equal(Model.text, 'Connected to ShowTrak Server.');
 });
 
 // --- Application monitoring warning ----------------------------------------
@@ -290,6 +286,17 @@ test('an array payload reads as "no updates" - behaviour preserved from main.ts'
   assert.equal(GetAppUpdateStatusText([]), 'No updates available.');
 });
 
+test('only a download has a progress bar, always between 0 and 100', () => {
+  assert.equal(GetAppUpdatePercent({ state: 'downloading', percent: 43.7 }), 43);
+  assert.equal(GetAppUpdatePercent({ state: 'downloading' }), 0);
+  assert.equal(GetAppUpdatePercent({ state: 'downloading', percent: 'x' }), 0);
+  assert.equal(GetAppUpdatePercent({ state: 'downloading', percent: 140 }), 100);
+  assert.equal(GetAppUpdatePercent({ state: 'downloading', percent: -3 }), 0);
+  for (const Payload of [null, undefined, 'x', {}, { state: 'checking', percent: 50 }]) {
+    assert.equal(GetAppUpdatePercent(Payload), null, JSON.stringify(Payload));
+  }
+});
+
 // --- Manual server ----------------------------------------------------------
 
 test('a configured manual endpoint is shown as such', () => {
@@ -299,8 +306,6 @@ test('a configured manual endpoint is shown as such', () => {
   assert.equal(Model.isManual, true);
   assert.equal(Model.host, '192.168.9.5');
   assert.equal(Model.port, 4000);
-  assert.equal(Model.statusText, 'Manual');
-  assert.equal(Model.addClass, 'bg-success');
 });
 
 test('a manual endpoint with no port falls back to the default', () => {
@@ -310,7 +315,7 @@ test('a manual endpoint with no port falls back to the default', () => {
   }
 });
 
-test('no manual endpoint reads as Not Set, with empty fields', () => {
+test('no manual endpoint reads as automatic, with empty fields', () => {
   for (const Profile of [
     null,
     undefined,
@@ -322,10 +327,8 @@ test('no manual endpoint reads as Not Set, with empty fields', () => {
   ]) {
     const Model = GetManualServerModel(Profile);
     assert.equal(Model.isManual, false, `profile ${JSON.stringify(Profile)}`);
-    assert.equal(Model.statusText, 'Not Set');
     assert.equal(Model.host, '');
     assert.equal(Model.port, DEFAULT_SERVER_PORT);
-    assert.equal(Model.addClass, 'bg-secondary');
   }
 });
 
@@ -338,12 +341,31 @@ test('a port-only manual entry never reads as configured', () => {
   assert.equal(Model.port, DEFAULT_SERVER_PORT, 'the orphan port must not be presented as live');
 });
 
-test('the classes added and removed are always opposites', () => {
-  // main.ts applies both; if they ever matched, the badge would keep a stale
-  // colour from the previous render.
-  for (const Profile of [{ ManualServer: { Host: 'h' } }, {}]) {
-    const Model = GetManualServerModel(Profile);
-    assert.notEqual(Model.addClass, Model.removeClass);
+test('a typed address is trimmed, and an empty port means the default', () => {
+  assert.deepEqual(ReadManualServerEntry('  10.0.0.5 ', ' 3100 '), {
+    ok: true,
+    host: '10.0.0.5',
+    port: 3100,
+  });
+  assert.deepEqual(ReadManualServerEntry('show-server.lan', '  '), {
+    ok: true,
+    host: 'show-server.lan',
+    port: DEFAULT_SERVER_PORT,
+  });
+});
+
+test('an address that cannot be used says what to change', () => {
+  assert.deepEqual(ReadManualServerEntry('   ', '3000'), {
+    ok: false,
+    error: 'Enter the server IP address or hostname.',
+  });
+  // Number() reads '3e3' and '0x10' as ports; somebody typing them did not mean one.
+  for (const Port of ['0', '65536', '-1', '30.5', 'x', '3e3', '0x10', '30 00']) {
+    assert.deepEqual(
+      ReadManualServerEntry('10.0.0.5', Port),
+      { ok: false, error: 'Enter a valid port between 1 and 65535.' },
+      `port ${Port}`
+    );
   }
 });
 
@@ -360,86 +382,56 @@ test('an adopted profile with a complete endpoint shows it', () => {
     UUID: 'uuid-1',
     Server: { IP: '10.0.0.5', Port: 3000 },
   });
-  assert.equal(Model.hasServer, true);
-  assert.equal(Model.ip, '10.0.0.5');
-  assert.equal(Model.port, '3000');
-  assert.equal(Model.uuid, 'uuid-1');
+  assert.deepEqual(Model, { server: '10.0.0.5:3000', uuid: 'uuid-1' });
+});
+
+test('an IPv6 address is bracketed, so its last group does not read as the port', () => {
+  const server = (IP) =>
+    GetProfileServerModel({ Adopted: true, Server: { IP, Port: 3000 } }).server;
+  assert.equal(server('fe80::1'), '[fe80::1]:3000');
+  assert.equal(server('[fe80::1]'), '[fe80::1]:3000');
 });
 
 test('an unadopted profile shows no endpoint, but still shows its UUID', () => {
   // The UUID is how an operator matches this machine to a pending-adoption row on
   // the server, so it must survive the unadopted state.
-  const Model = GetProfileServerModel({ Adopted: false, UUID: 'uuid-2' });
-  assert.equal(Model.hasServer, false);
-  assert.equal(Model.ip, '');
-  assert.equal(Model.port, '');
-  assert.equal(Model.uuid, 'uuid-2');
+  assert.deepEqual(GetProfileServerModel({ Adopted: false, UUID: 'uuid-2' }), {
+    server: 'No Server Set',
+    uuid: 'uuid-2',
+  });
 });
 
 test('adopted but with no Server block reads as no server, not as a blank endpoint', () => {
   // A torn write or a reset mid-flight can leave Adopted true with Server missing.
-  // Painting empty badges there would read as "connected to nothing".
+  // A blank there would read as "connected to nothing".
   for (const Profile of [
     { Adopted: true, UUID: 'u' },
     { Adopted: true, UUID: 'u', Server: null },
   ]) {
-    const Model = GetProfileServerModel(Profile);
-    assert.equal(Model.hasServer, false, JSON.stringify(Profile));
-    assert.equal(Model.ip, '');
+    assert.equal(GetProfileServerModel(Profile).server, 'No Server Set', JSON.stringify(Profile));
   }
 });
 
 test('a partially written endpoint is labelled rather than shown blank', () => {
-  const noIp = GetProfileServerModel({ Adopted: true, UUID: 'u', Server: { Port: 3000 } });
-  assert.equal(noIp.hasServer, true);
-  assert.equal(noIp.ip, 'Unknown IP');
-  assert.equal(noIp.port, '3000');
-
-  const noPort = GetProfileServerModel({ Adopted: true, UUID: 'u', Server: { IP: '10.0.0.5' } });
-  assert.equal(noPort.ip, '10.0.0.5');
-  assert.equal(noPort.port, 'Unknown Port');
+  const server = (Server) => GetProfileServerModel({ Adopted: true, Server }).server;
+  assert.equal(server({ Port: 3000 }), 'Unknown IP:3000');
+  assert.equal(server({ IP: '10.0.0.5' }), '10.0.0.5:Unknown Port');
 });
 
 test('GetProfileServerModel survives a missing profile', () => {
   for (const Profile of [null, undefined, {}]) {
-    const Model = GetProfileServerModel(Profile);
-    assert.equal(Model.hasServer, false);
-    assert.equal(Model.uuid, '');
+    assert.deepEqual(GetProfileServerModel(Profile), { server: 'No Server Set', uuid: '' });
   }
 });
 
 test('GetProfileServerModel always returns strings, never raw numbers', () => {
-  // The painter passes these straight to .text(); a number would render fine but
-  // the type contract keeps the boundary honest.
   const Model = GetProfileServerModel({
     Adopted: true,
     UUID: 12345,
     Server: { IP: 167772165, Port: 3000 },
   });
-  assert.equal(typeof Model.ip, 'string');
-  assert.equal(typeof Model.port, 'string');
+  assert.equal(typeof Model.server, 'string');
   assert.equal(typeof Model.uuid, 'string');
-});
-
-test('ADOPTION_BADGE_CLASSES covers every class the badge model can return', () => {
-  // The painter clears this list before adding the new class. If a severity is
-  // added to GetAdoptionBadgeModel and not to this list, two colours end up
-  // stacked on one badge.
-  const listed = ADOPTION_BADGE_CLASSES.split(' ');
-  const produced = new Set([
-    GetAdoptionBadgeModel(null, null).className,
-    GetAdoptionBadgeModel({ Adopted: true, Server: {} }, { State: 'idle', Message: '' }).className,
-    GetAdoptionBadgeModel(
-      { Adopted: true, Server: {} },
-      { State: 'PrimaryFailed', Message: 'gone' }
-    ).className,
-  ]);
-  for (const className of produced) {
-    assert.ok(
-      listed.includes(className),
-      `${className} is produced by GetAdoptionBadgeModel but missing from ADOPTION_BADGE_CLASSES`
-    );
-  }
 });
 
 // --- Run as Administrator ----------------------------------------------------
@@ -450,7 +442,7 @@ test('ADOPTION_BADGE_CLASSES covers every class the badge model can return', () 
 // running as this account a way to administrator rights, so what the section
 // says, and when, is the only warning anybody at the machine gets.
 
-const { GetElevationModel, ELEVATION_BADGE_CLASSES } = require(MODELS_PATH);
+const { GetElevationModel } = require(MODELS_PATH);
 
 const elevation = (O = {}) => ({
   Mode: 'none',
@@ -482,7 +474,7 @@ const everyElevationStatus = () => {
 test('before the system has answered, the section says it is checking and offers nothing', () => {
   for (const Status of [null, undefined]) {
     assert.deepEqual(GetElevationModel(Status), {
-      badge: { label: 'Checking', className: 'bg-ghost' },
+      badge: { label: 'Checking', tone: 'muted' },
       hint: 'Checking...',
       consequence: null,
       showInstall: false,
@@ -496,7 +488,7 @@ test('before the system has answered, the section says it is checking and offers
 test('a machine that cannot have the helper says why, and offers nothing to press', () => {
   const Detail = 'This machine has no sudo, so there is nothing to start the helper with.';
   const Model = GetElevationModel(elevation({ Detail }));
-  assert.deepEqual(Model.badge, { label: 'Off', className: 'bg-ghost' });
+  assert.deepEqual(Model.badge, { label: 'Off', tone: 'muted' });
   assert.equal(Model.hint, Detail);
   assert.equal(Model.showInstall, false);
   assert.equal(Model.showRemove, false);
@@ -507,7 +499,7 @@ test('a machine that cannot have the helper says why, and offers nothing to pres
 
 test('a machine that can install the helper shows the button and what pressing it gives away', () => {
   const Model = GetElevationModel(elevation({ CanInstall: true, ManualCommand: MANUAL_COMMAND }));
-  assert.deepEqual(Model.badge, { label: 'Off', className: 'bg-ghost' });
+  assert.deepEqual(Model.badge, { label: 'Off', tone: 'muted' });
   assert.equal(Model.showInstall, true);
   assert.equal(Model.showRemove, false);
   assert.equal(Model.busy, false);
@@ -537,7 +529,7 @@ test('an installed helper reads as on, with the way to remove it and the warning
   const Detail =
     'Installed. The server can run scripts and Live Terminal sessions as administrator here.';
   const Model = GetElevationModel(elevation({ Mode: 'helper', CanRemove: true, Detail }));
-  assert.deepEqual(Model.badge, { label: 'On', className: 'bg-success' });
+  assert.deepEqual(Model.badge, { label: 'On', tone: 'ok' });
   assert.equal(Model.hint, Detail);
   assert.equal(Model.showRemove, true);
   assert.equal(Model.showInstall, false);
@@ -550,7 +542,7 @@ test('rights this app did not give are not its to remove, or to warn about', () 
   // An account that already has sudo without a password: on, and nothing here
   // changed how well the machine is protected.
   const Model = GetElevationModel(elevation({ Mode: 'helper', CanRemove: false }));
-  assert.deepEqual(Model.badge, { label: 'On', className: 'bg-success' });
+  assert.deepEqual(Model.badge, { label: 'On', tone: 'ok' });
   assert.equal(Model.showRemove, false);
   assert.equal(Model.showInstall, false);
   assert.equal(Model.consequence, null);
@@ -560,7 +552,7 @@ test('an app that is itself running as administrator is on, with nothing to inst
   const Detail = 'ShowTrak Client is itself running as administrator.';
   for (const O of [{}, { CanInstall: true, CanRemove: true, ManualCommand: MANUAL_COMMAND }]) {
     const Model = GetElevationModel(elevation({ Mode: 'native', Detail, ...O }));
-    assert.deepEqual(Model.badge, { label: 'On', className: 'bg-success' });
+    assert.deepEqual(Model.badge, { label: 'On', tone: 'ok' });
     assert.equal(Model.hint, Detail);
     assert.equal(Model.showInstall, false);
     assert.equal(Model.showRemove, false);
@@ -588,7 +580,7 @@ test('while approval is being waited for, the button that was pressed stays wher
   assert.equal(Installing.showRemove, false);
   assert.equal(Installing.hint, 'Waiting for approval on this machine...');
   assert.notEqual(Installing.consequence, null, 'the warning stays up while they decide');
-  assert.deepEqual(Installing.badge, { label: 'Off', className: 'bg-ghost' });
+  assert.deepEqual(Installing.badge, { label: 'Off', tone: 'muted' });
 
   const Removing = GetElevationModel(elevation({ Mode: 'helper', Busy: true, CanRemove: false }));
   assert.equal(Removing.busy, true);
@@ -623,7 +615,7 @@ test('not being busy is said as such, whatever stands in for false', () => {
 test('a mode this window does not know reads as off', () => {
   for (const Mode of ['something-new', '', null, undefined, 'Helper', 'NATIVE', 1]) {
     const Model = GetElevationModel(elevation({ Mode, CanRemove: true }));
-    assert.deepEqual(Model.badge, { label: 'Off', className: 'bg-ghost' }, `mode ${Mode}`);
+    assert.deepEqual(Model.badge, { label: 'Off', tone: 'muted' }, `mode ${Mode}`);
     assert.equal(Model.showRemove, false, `mode ${Mode}`);
   }
 });
@@ -634,7 +626,7 @@ test('a status with nothing to say falls back to checking, and never throws', ()
   }
   assert.equal(GetElevationModel(elevation({ Detail: '  Installed.  ' })).hint, 'Installed.');
   assert.doesNotThrow(() => GetElevationModel({}));
-  assert.deepEqual(GetElevationModel({}).badge, { label: 'Off', className: 'bg-ghost' });
+  assert.deepEqual(GetElevationModel({}).badge, { label: 'Off', tone: 'muted' });
 });
 
 test('a command that is blank or not text is no command', () => {
@@ -664,19 +656,10 @@ test('the two buttons never show together, and neither shows without its warning
   }
 });
 
-test('ELEVATION_BADGE_CLASSES covers every class the elevation badge can have', () => {
-  // The painter clears this list before adding the new class, as it does for
-  // the adoption badge: a class missing from it ends up stacked on another.
-  const Listed = ELEVATION_BADGE_CLASSES.split(' ');
-  const Produced = new Set(
-    everyElevationStatus().map((Status) => GetElevationModel(Status).badge.className)
-  );
-  assert.deepEqual([...Produced].sort(), ['bg-ghost', 'bg-success']);
-  for (const ClassName of Produced) {
-    assert.ok(
-      Listed.includes(ClassName),
-      `${ClassName} is produced by GetElevationModel but missing from ELEVATION_BADGE_CLASSES`
-    );
+test('the administrator dot is lit only when it is on', () => {
+  for (const Status of everyElevationStatus()) {
+    const { badge } = GetElevationModel(Status);
+    assert.equal(badge.tone, badge.label === 'On' ? 'ok' : 'muted', JSON.stringify(Status));
   }
 });
 

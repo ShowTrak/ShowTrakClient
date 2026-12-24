@@ -11,7 +11,7 @@
 // tsconfig.renderer.json; esbuild only transpiles+bundles.
 //
 // The renderer has no vendor scripts: the config window paints itself through
-// src/UI/js/app/lib/dom.ts and styles itself from src/UI/bootstrap-subset.css.
+// src/UI/js/app/lib/dom.ts and styles itself from src/UI/index.css alone.
 //
 // How a bundle is built is shared with ShowTrak Server and Timers
 // (shared/scripts/build-renderer.js); which bundles there are is this list.

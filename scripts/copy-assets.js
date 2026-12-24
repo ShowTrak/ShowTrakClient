@@ -19,10 +19,9 @@ const DIST_ROOT = path.resolve(__dirname, '..', 'dist');
 // that used one stylesheet. A file missing from here is missing from the app, so
 // a new asset must be listed - and the build fails loudly if one listed is gone.
 const ASSET_FILES = [
-  // The config window, and the stylesheet purged from Bootstrap for it.
+  // The config window.
   'UI/index.html',
   'UI/index.css',
-  'UI/bootstrap-subset.css',
   // The overlays carry their styles inline.
   'UI/identify-overlay.html',
   'UI/launch-countdown-overlay.html',

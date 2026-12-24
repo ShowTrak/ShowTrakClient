@@ -34,8 +34,6 @@ const NoShadowedErrorCatch: Linter.RulesRecord = {
 export default defineConfig([
   {
     ignores: [
-      // Bootstrap's published CSS, input to scripts/purge-bootstrap-css.js.
-      'scripts/vendor/**',
       'node_modules/**',
       'dist/**',
       'dist-test/**',

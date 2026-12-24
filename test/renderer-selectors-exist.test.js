@@ -33,13 +33,17 @@ const ENTRY_POINTS = [
   },
 ];
 
-/** IDs referenced as byId('FOO') (lib/dom.ts), $('#FOO'), or getElementById('FOO'). */
+/**
+ * IDs referenced as byId('FOO') (lib/dom.ts), $('#FOO'), or getElementById('FOO'),
+ * and any 'FOO_BAR' string: several are painted from a list.
+ */
 function extractReferencedIds(source) {
   const ids = new Set();
   const jqueryIdSelector = /\$\(\s*(['"`])#([A-Za-z0-9_-]+)\1\s*\)/g;
   const getElementById = /getElementById\(\s*(['"`])([A-Za-z0-9_-]+)\1\s*\)/g;
   const byId = /\bbyId(?:<[^>]+>)?\(\s*(['"`])([A-Za-z0-9_-]+)\1\s*\)/g;
-  for (const re of [jqueryIdSelector, getElementById, byId]) {
+  const listed = /(['"`])([A-Z]+(?:_[A-Z]+)+)\1/g;
+  for (const re of [jqueryIdSelector, getElementById, byId, listed]) {
     let match;
     while ((match = re.exec(source)) !== null) ids.add(match[2]);
   }
@@ -73,37 +77,74 @@ for (const { script, html } of ENTRY_POINTS) {
   });
 }
 
-test('the profile panel declares every ID ApplyProfile paints', () => {
-  // Spelled out explicitly as well as covered by the sweep above, because these
-  // five are the ones that replaced the old .html() interpolation. If one is
-  // renamed in only one of the two files, the panel silently stops updating.
-  const html = fs.readFileSync(path.join(UI_DIR, 'index.html'), 'utf8');
-  const declared = extractDeclaredIds(html);
-  for (const id of [
-    'PROFILE',
-    'PROFILE_ADOPTION_BADGE',
-    'PROFILE_SERVER_IP',
-    'PROFILE_SERVER_PORT',
-    'PROFILE_SERVER_NONE',
-    'PROFILE_UUID',
-  ]) {
-    assert.ok(declared.has(id), `index.html is missing #${id}`);
+// --- The config window's tabs -------------------------------------------------
+
+const INDEX_HTML = fs.readFileSync(path.join(UI_DIR, 'index.html'), 'utf8');
+
+/** Every start tag carrying `attribute="value"`. */
+function tagsWith(attribute, value) {
+  return [...INDEX_HTML.matchAll(/<[a-z][^>]*>/g)]
+    .map(([tag]) => tag)
+    .filter((tag) => tag.includes(`${attribute}="${value}"`));
+}
+
+const attribute = (tag, name) => (new RegExp(`\\s${name}="([^"]*)"`).exec(tag) || [])[1];
+
+test('every tab has its panel, and exactly the selected one starts shown', () => {
+  const tabs = tagsWith('role', 'tab');
+  const panels = tagsWith('role', 'tabpanel');
+  assert.ok(tabs.length > 1);
+  assert.equal(panels.length, tabs.length);
+  for (const tab of tabs) {
+    const panel = panels.find((one) => attribute(one, 'id') === attribute(tab, 'aria-controls'));
+    assert.ok(panel, `${attribute(tab, 'id')} has no panel`);
+    assert.equal(attribute(panel, 'aria-labelledby'), attribute(tab, 'id'));
+    const selected = attribute(tab, 'aria-selected') === 'true';
+    assert.equal(/\shidden(\s|>)/.test(panel), !selected, attribute(tab, 'id'));
+  }
+  assert.equal(tabs.filter((tab) => attribute(tab, 'aria-selected') === 'true').length, 1);
+});
+
+test('every tab the main process can open exists', () => {
+  // An unknown name is ignored by the page, so a renamed tab would silently
+  // open the window on Connection instead.
+  const source = fs.readFileSync(
+    path.join(__dirname, '..', 'src', 'main', 'app-window.ts'),
+    'utf8'
+  );
+  const [, names] = /type ConfigTab = ([^;]+);/.exec(source);
+  const tabs = [...names.matchAll(/'([a-z]+)'/g)].map((match) => match[1]);
+  assert.ok(tabs.length > 0);
+  const declared = extractDeclaredIds(INDEX_HTML);
+  for (const name of tabs) assert.ok(declared.has(`TAB_${name.toUpperCase()}`), name);
+});
+
+test('every tone a status can have has a colour', () => {
+  const models = fs.readFileSync(path.join(UI_DIR, 'js', 'app', 'lib', 'status-models.ts'), 'utf8');
+  const css = fs.readFileSync(path.join(UI_DIR, 'index.css'), 'utf8');
+  const [, names] = /export type Tone = ([^;]+);/.exec(models);
+  // Muted is what a dot looks like with no tone of its own.
+  const tones = [...names.matchAll(/'([a-z]+)'/g)].map((match) => match[1]);
+  assert.ok(tones.includes('muted'));
+  for (const tone of tones.filter((name) => name !== 'muted')) {
+    assert.ok(css.includes(`[data-tone='${tone}']`), tone);
   }
 });
 
-test('the profile panel is no longer built by interpolating into .html()', () => {
-  // Guards the actual fix: the UUID and endpoint come from a server payload, and
-  // building markup out of them made this an injection sink in a
-  // context-isolated window.
-  const source = fs.readFileSync(path.join(UI_DIR, 'js', 'app', 'main.ts'), 'utf8');
-  assert.equal(
-    /\$\(\s*['"]#PROFILE['"]\s*\)\s*\.html\(/.test(source),
-    false,
-    '#PROFILE must be painted with .text(), not assembled with .html()'
-  );
-  assert.equal(
-    /\.html\(\s*`/.test(source),
-    false,
-    'no template literal may be passed to .html() in the renderer'
-  );
+// --- Never markup from data ---------------------------------------------------
+
+test('the renderer never assembles markup, and the page would refuse injected script', () => {
+  // The client ID and the endpoint come from a server payload, and building
+  // markup out of them made this an injection sink in a context-isolated window.
+  for (const file of ['main.ts', 'lib/dom.ts', 'lib/tabs.ts']) {
+    const source = fs.readFileSync(path.join(UI_DIR, 'js', 'app', file), 'utf8');
+    assert.equal(
+      /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\.html\(/.test(source),
+      false,
+      file
+    );
+  }
+  assert.match(INDEX_HTML, /default-src 'none'; style-src 'self'; script-src 'self'/);
+  // The policy blocks these, so one written here would silently do nothing.
+  assert.equal(/\sstyle="|\son[a-z]+="|<style|<script(?![^>]*\ssrc=)/.test(INDEX_HTML), false);
 });

@@ -20,26 +20,23 @@ import type {
 
 export const DEFAULT_SERVER_PORT = 3000;
 
+/**
+ * What a state means, painted as the colour of the dot beside it (the
+ * `data-tone` attribute; index.css gives each its colour). One value replaces
+ * the last, so two colours can never end up stacked on one state.
+ */
+export type Tone = 'ok' | 'info' | 'danger' | 'muted';
+
 export interface BadgeModel {
   label: string;
-  className: string;
+  tone: Tone;
 }
-
-/**
- * Every className GetAdoptionBadgeModel can return.
- *
- * The painter has to clear the previous state class before adding the new one, and
- * hard-coding that list at the call site would silently rot the moment a new
- * severity is added here - leaving two colours stacked on one badge.
- */
-export const ADOPTION_BADGE_CLASSES = 'bg-primary bg-success bg-danger';
 
 /**
  * Read a recovery status into (normalised state, trimmed message).
  *
- * Shared by the badge and the banner so the two can never disagree about
- * whether the client is connected - which would put a green badge above a red
- * banner.
+ * Shared by the badge and the message under it so the two can never disagree
+ * about whether the client is connected.
  */
 function readRecovery(Status: ServerRecoveryStatus | null | undefined): {
   state: string;
@@ -61,106 +58,73 @@ export function GetAdoptionBadgeModel(
   Recovery: ServerRecoveryStatus | null | undefined
 ): BadgeModel {
   if (!Profile || !Profile.Adopted || !Profile.Server) {
-    return { label: 'Pending Adoption', className: 'bg-primary' };
+    return { label: 'Pending Adoption', tone: 'info' };
   }
 
   const { state, message } = readRecovery(Recovery);
   const isConnected = !message || state === 'idle' || state === 'reconnected';
 
   return isConnected
-    ? { label: 'Adopted, Connected', className: 'bg-success' }
-    : { label: 'Adopted, Disconnected', className: 'bg-danger' };
-}
-
-/** Every className GetServerLinkBadgeModel can return (see ADOPTION_BADGE_CLASSES). */
-export const SERVER_LINK_BADGE_CLASSES = 'bg-success bg-ghost';
-
-export interface ServerLinkBadgeModel {
-  /** Hidden unless adopted and connected: there is no link to describe otherwise. */
-  visible: boolean;
-  label: string;
-  className: string;
+    ? { label: 'Adopted, Connected', tone: 'ok' }
+    : { label: 'Adopted, Disconnected', tone: 'danger' };
 }
 
 /**
- * The badge beside the server endpoint saying whether the connection to it is
- * encrypted. Shown only for an adopted client with a live connection; a server
- * that predates encryption simply reads "Not encrypted".
+ * Whether the connection to the server is encrypted, or "-" while there is no
+ * connection to describe. A server that predates encryption reads "Off".
  */
-export function GetServerLinkBadgeModel(
+export function GetServerLinkText(
   Profile: ClientProfile | null | undefined,
   Link: ServerLinkStatus | null | undefined
-): ServerLinkBadgeModel {
+): string {
   const Adopted = !!(Profile && Profile.Adopted && Profile.Server);
-  if (!Adopted || !Link || Link.Connected !== true) {
-    return { visible: false, label: '', className: 'bg-ghost' };
-  }
-  return Link.Encrypted === true
-    ? { visible: true, label: 'Encrypted', className: 'bg-success' }
-    : { visible: true, label: 'Not encrypted', className: 'bg-ghost' };
+  if (!Adopted || !Link || Link.Connected !== true) return '-';
+  return Link.Encrypted === true ? 'On' : 'Off';
 }
 
 export interface ProfileServerModel {
-  /** Whether an adopted server endpoint should be shown at all. */
-  hasServer: boolean;
-  /** Display text for the endpoint badges; empty when hasServer is false. */
-  ip: string;
-  port: string;
+  /** The adopted server's address, or that there is none. */
+  server: string;
   uuid: string;
 }
 
 /**
- * The server endpoint + UUID badges beneath the adoption badge.
+ * The adopted server's address, and this client's ID.
  *
- * "Adopted" and "has an endpoint to show" are not the same thing: a profile can
+ * "Adopted" and "has an address to show" are not the same thing: a profile can
  * be marked adopted with a missing or half-written Server block (a torn write, or
- * a reset mid-flight). Showing a blank endpoint badge in that case reads as
- * "connected to nothing" rather than "no server set", so both conditions are
- * required here. The per-field 'Unknown IP'/'Unknown Port' fallbacks are what the
- * operator sees when the endpoint is present but incomplete.
+ * a reset mid-flight). Showing a blank address in that case reads as "connected
+ * to nothing" rather than "no server set", so both conditions are required here,
+ * and an address that is present but incomplete says which part is missing.
  */
 export function GetProfileServerModel(
   Profile: ClientProfile | null | undefined
 ): ProfileServerModel {
   const Server = Profile && Profile.Adopted && Profile.Server ? Profile.Server : null;
   const uuid = Profile && Profile.UUID ? String(Profile.UUID) : '';
-  if (!Server) {
-    return { hasServer: false, ip: '', port: '', uuid };
-  }
-  return {
-    hasServer: true,
-    ip: Server.IP ? String(Server.IP) : 'Unknown IP',
-    port: Server.Port ? String(Server.Port) : 'Unknown Port',
-    uuid,
-  };
-}
-
-export interface RecoveryBannerModel {
-  text: string;
-  className: string;
+  if (!Server) return { server: 'No Server Set', uuid };
+  // An IPv6 address needs its brackets, or its last group reads as the port.
+  const Host = Server.IP ? String(Server.IP) : 'Unknown IP';
+  const Address = Host.includes(':') && !Host.startsWith('[') ? `[${Host}]` : Host;
+  return { server: `${Address}:${Server.Port ? String(Server.Port) : 'Unknown Port'}`, uuid };
 }
 
 /**
- * The recovery banner beneath the badge.
+ * The line under the status saying what the client is doing about it, or null
+ * when the status says it all (adopted, connected and nothing to report).
  *
  * Note the deliberate asymmetry with the badge: 'reconnected' counts as
  * connected for the BADGE but still shows its message here, so the operator can
  * see that a recovery happened rather than having it silently vanish.
  */
-export function GetServerRecoveryBannerModel(
+export function GetServerStatusMessage(
+  Profile: ClientProfile | null | undefined,
   Recovery: ServerRecoveryStatus | null | undefined
-): RecoveryBannerModel {
+): string | null {
   const { state, message } = readRecovery(Recovery);
-  const isConnectedState = !message || state === 'idle';
-  const text = isConnectedState ? 'Connected to ShowTrak Server.' : message;
-
-  let className: string;
-  if (state === 'recoveryfailed') className = 'alert-danger';
-  else if (state === 'primaryfailed') className = 'alert-warning';
-  else if (state === 'reconnected' || isConnectedState) className = 'alert-success';
-  else className = 'alert-info';
-
-  return { text, className };
+  if (message && state !== 'idle') return message;
+  const Adopted = !!(Profile && Profile.Adopted && Profile.Server);
+  return Adopted ? null : 'Waiting to be adopted in ShowTrak Server.';
 }
 
 export interface ProcessMonitorWarningModel {
@@ -230,17 +194,21 @@ export function GetAppUpdateStatusText(Payload: AppUpdateStatus | null | undefin
   }
 }
 
+/** How far a download has got, 0 to 100, or null when nothing is downloading. */
+export function GetAppUpdatePercent(Payload: AppUpdateStatus | null | undefined): number | null {
+  if (!Payload || typeof Payload !== 'object' || Payload.state !== 'downloading') return null;
+  const Percent = Math.floor(Number(Payload.percent) || 0);
+  return Math.min(100, Math.max(0, Percent));
+}
+
 export interface ManualServerModel {
   isManual: boolean;
   host: string;
   port: number;
-  statusText: string;
-  addClass: string;
-  removeClass: string;
 }
 
 /**
- * The manual-server panel.
+ * The server address entered by hand, where there is one.
  *
  * A manual endpoint is the only way a client on a routed or VLAN'd network can
  * reach its server, since mDNS cannot cross the boundary - so whether one is
@@ -254,24 +222,27 @@ export function GetManualServerModel(Profile: ClientProfile | null | undefined):
       isManual: true,
       host: String(Manual.Host),
       port: Number(Manual.Port) || DEFAULT_SERVER_PORT,
-      statusText: 'Manual',
-      addClass: 'bg-success',
-      removeClass: 'bg-secondary',
     };
   }
 
-  return {
-    isManual: false,
-    host: '',
-    port: DEFAULT_SERVER_PORT,
-    statusText: 'Not Set',
-    addClass: 'bg-secondary',
-    removeClass: 'bg-success',
-  };
+  return { isManual: false, host: '', port: DEFAULT_SERVER_PORT };
 }
 
-/** Every className GetElevationModel can put on its badge. */
-export const ELEVATION_BADGE_CLASSES = 'bg-success bg-ghost';
+/** An address typed into the Address fields: usable, or why it is not. */
+export type ManualServerEntry =
+  { ok: true; host: string; port: number } | { ok: false; error: string };
+
+/** Read the Address fields. A port left empty means the default one. */
+export function ReadManualServerEntry(HostText: string, PortText: string): ManualServerEntry {
+  const host = HostText.trim();
+  const portText = PortText.trim();
+  if (!host) return { ok: false, error: 'Enter the server IP address or hostname.' };
+  const port = portText ? Number(portText) : DEFAULT_SERVER_PORT;
+  if (!/^\d*$/.test(portText) || port < 1 || port > 65535) {
+    return { ok: false, error: 'Enter a valid port between 1 and 65535.' };
+  }
+  return { ok: true, host, port };
+}
 
 export interface ElevationModel {
   badge: BadgeModel;
@@ -325,9 +296,7 @@ export function GetElevationModel(Status: ElevationStatus | null | undefined): E
     Consequence = ELEVATION_INSTALL_CONSEQUENCE;
   }
   return {
-    badge: On
-      ? { label: 'On', className: 'bg-success' }
-      : { label: Status ? 'Off' : 'Checking', className: 'bg-ghost' },
+    badge: On ? { label: 'On', tone: 'ok' } : { label: Status ? 'Off' : 'Checking', tone: 'muted' },
     hint: Busy ? 'Waiting for approval on this machine...' : Detail || 'Checking...',
     consequence: Consequence,
     showInstall: ShowInstall,

@@ -10,34 +10,28 @@ const {
 } = require('./test-helpers');
 
 // What the client shows and keeps about its encrypted connection, outside the
-// connection itself: the "Encrypted" badge in the config window, the status the
+// connection itself: the Encryption line in the config window, the status the
 // main process holds for it, pinning at adoption, and what a factory reset
 // leaves behind (nothing).
 
 const dist = (...p) => path.join(__dirname, '..', 'dist', ...p);
 
-// --- The badge ---------------------------------------------------------------------
+// --- The Encryption line ---------------------------------------------------------------------
 
-const { GetServerLinkBadgeModel, SERVER_LINK_BADGE_CLASSES } = require(
+const { GetServerLinkText } = require(
   path.join(__dirname, '..', 'dist-test', 'UI', 'js', 'app', 'lib', 'status-models.js')
 );
 
 const adopted = { Adopted: true, Server: { IP: '10.0.0.10', Port: 3000 } };
 
-test('the badge says whether a live connection is encrypted', () => {
-  assert.deepEqual(GetServerLinkBadgeModel(adopted, { Connected: true, Encrypted: true }), {
-    visible: true,
-    label: 'Encrypted',
-    className: 'bg-success',
-  });
-  assert.deepEqual(GetServerLinkBadgeModel(adopted, { Connected: true, Encrypted: false }), {
-    visible: true,
-    label: 'Not encrypted',
-    className: 'bg-ghost',
-  });
+test('the window says whether a live connection is encrypted', () => {
+  assert.equal(GetServerLinkText(adopted, { Connected: true, Encrypted: true }), 'On');
+  assert.equal(GetServerLinkText(adopted, { Connected: true, Encrypted: false }), 'Off');
+  // Only exactly true reads as encrypted.
+  assert.equal(GetServerLinkText(adopted, { Connected: true, Encrypted: 'yes' }), 'Off');
 });
 
-test('the badge is hidden when there is no connection to describe', () => {
+test('with no connection to describe there is only a hyphen', () => {
   for (const [Profile, Link] of [
     [adopted, { Connected: false, Encrypted: false }],
     // Stale "encrypted" from the last connection must not outlive it.
@@ -54,22 +48,7 @@ test('the badge is hidden when there is no connection to describe', () => {
     ],
     [null, { Connected: true, Encrypted: true }],
   ]) {
-    assert.equal(GetServerLinkBadgeModel(Profile, Link).visible, false);
-  }
-});
-
-test('only exactly true reads as encrypted, and every class is in the clear list', () => {
-  assert.equal(
-    GetServerLinkBadgeModel(adopted, { Connected: true, Encrypted: 'yes' }).label,
-    'Not encrypted'
-  );
-  const Listed = SERVER_LINK_BADGE_CLASSES.split(' ');
-  for (const Link of [
-    { Connected: true, Encrypted: true },
-    { Connected: true, Encrypted: false },
-    null,
-  ]) {
-    assert.ok(Listed.includes(GetServerLinkBadgeModel(adopted, Link).className));
+    assert.equal(GetServerLinkText(Profile, Link), '-');
   }
 });
 

@@ -57,7 +57,7 @@ function loadTray({
         },
       },
     },
-    './app-window': { openConfigureWindow: () => Calls.push('openConfigureWindow') },
+    './app-window': { openConfigureWindow: (Tab) => Calls.push(`openConfigureWindow ${Tab}`) },
   });
   return { Tray, Dialogs, Calls };
 }
@@ -130,14 +130,14 @@ test('nothing to install with: Not available, with the reason as its tooltip', (
   assert.equal(Item.toolTip, Detail);
 });
 
-test('only a command to run by hand: the item opens the config window that shows it', () => {
+test('only a command to run by hand: the item opens the config window on the tab that shows it', () => {
   const { Tray, Calls, Dialogs } = loadTray({
     status: { ...NOT_INSTALLED, CanInstall: false, ManualCommand: 'sudo sh install.sh' },
   });
   const Item = only(Tray.buildTrayElevationMenuItems());
   assert.equal(Item.label, 'Install Administrator Helper...');
   Item.click();
-  assert.deepEqual(Calls, ['openConfigureWindow']);
+  assert.deepEqual(Calls, ['openConfigureWindow access']);
   assert.equal(Dialogs.length, 0);
 });
 

@@ -1,214 +1,529 @@
+/* The Configure window.
+ *
+ * Laid out like a hardware control panel: tabs over one panel of labelled
+ * settings, labels right-aligned against their values, and a footer that never
+ * changes. The colours are ShowTrak Client's own (teal surfaces, the logo's
+ * blue for what is selected or pressed); the token names, the status hues and
+ * the nested corner rule are ShowTrak Server's.
+ */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces: 0 is the edge of the window, 1 the light behind the panel. */
+  --surface-0: #03161c;
+  --surface-1: #0a3945;
+  --surface-bar: #04191f;
+  --surface-dialog: #0b2a33;
+  --panel-bg: rgb(255 255 255 / 0.05);
+  --control-bg: rgb(255 255 255 / 0.1);
+  --control-bg-hover: rgb(255 255 255 / 0.17);
+  --track-bg: rgb(0 0 0 / 0.25);
+  --border-subtle: rgb(255 255 255 / 0.08);
+  --border-default: rgb(255 255 255 / 0.14);
+
+  /* The logo's gradient, dark enough at both ends for white text. */
+  --brand-text: #5cc0f5;
+  --brand-top: #0d7fc4;
+  --brand-bottom: #0064ab;
+  --focus-ring: #5cc0f5;
+
+  --text-strong: rgb(255 255 255 / 0.95);
+  --text-secondary: rgb(255 255 255 / 0.76);
+  --text-muted: rgb(255 255 255 / 0.64);
+
+  --tone-ok: #26d62c;
+  --tone-info: #3aa8f0;
+  --tone-danger: #f04646;
+  --tone-muted: #8a959b;
+  --danger-text: #ff9a9a;
+  --warning-text: #ffd48a;
+
+  /* Outer radius = inner radius + the padding between them. */
+  --item-r: 6px;
+  --track-pad: 2px;
+  --track-r: calc(var(--item-r) + var(--track-pad));
+  --panel-r: 12px;
+
+  --titlebar-height: 32px;
+  --tab-height: 28px;
+  --control-height: 28px;
+  --label-width: 148px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* Says so over any display an element's own class gives it. */
+[hidden] {
+  display: none !important;
+}
+
 body {
-  background: radial-gradient(circle at 50% 80%, #093541 0%, #03161c 100%) !important;
-  user-select: none;
-  -webkit-user-select: none;
-  -ms-user-select: none;
-  /* The title bar stays put: only the content below it scrolls. */
   height: 100vh;
   margin: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  background: radial-gradient(circle at 50% 80%, var(--surface-1) 0%, var(--surface-0) 100%);
+  color: var(--text-strong);
+  font:
+    13px/1.4 system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    'Helvetica Neue',
+    'Noto Sans',
+    'Liberation Sans',
+    Arial,
+    sans-serif;
+  cursor: default;
+  user-select: none;
 }
 
-.dragbar {
-  z-index: 1000000;
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: var(--brand-text);
+  text-underline-offset: 2px;
+}
+
+:focus {
+  outline: none;
+}
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* What somebody at this machine would want to copy. */
+.selectable {
+  user-select: text;
+  cursor: text;
+}
+
+.mono {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: 12px;
+}
+
+/* --- Title bar -------------------------------------------------------------- */
+
+/* The system draws its own window buttons over it: on the left on macOS, on
+   the right elsewhere (titleBarOverlay in src/main/app-window.ts). */
+.titlebar {
   flex: none;
-  width: 100%;
-  height: 2rem;
+  height: var(--titlebar-height);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  background: var(--surface-bar);
+  border-bottom: 1px solid var(--border-subtle);
   app-region: drag;
-  background: linear-gradient(90deg, #05222a 0%, #021318 100%) !important;
-  padding: 0.3rem 0.8rem !important;
-  color: #ffffff !important;
-  user-select: none !important;
-  -webkit-user-select: none !important;
-  -moz-user-select: none !important;
-  -ms-user-select: none !important;
 }
-
-#APPLICATION_NAVBAR_LOGO {
-  width: 18px;
+.titlebar-icon {
+  width: 13px;
   height: 18px;
 }
-
-#APPLICATION_NAVBAR_STATUS {
-  color: rgba(255, 255, 255, 0.5);
-}
-
-#APPLICATION_NAVBAR_VERSION {
-  color: rgba(255, 255, 255, 0.5);
-}
-
-#APPLICATION_CONTAINER {
-  flex: 1 1 auto;
-  min-height: 0;
-  width: 100%;
-  display: grid;
-  align-content: start;
-  overflow-x: hidden;
-  overflow-y: auto;
-}
-
-#LOGO {
-  width: 86px;
-  height: 86px;
-}
-
-.btn {
-  border: none !important;
-  border-radius: 0.5rem !important;
-  transition-duration: 100ms;
-}
-
-.btn-light {
-  background-color: rgba(255, 255, 255, 0.1) !important;
-  color: white !important;
-}
-
-.btn-light:hover {
-  background-color: rgba(255, 255, 255, 0.2) !important;
-}
-
-.bg-ghost {
-  background-color: rgba(255, 255, 255, 0.08) !important;
-}
-
-#MANUAL_SERVER_SECTION {
-  border-radius: 0.5rem !important;
-}
-
-.form-control {
-  background-color: rgba(255, 255, 255, 0.1) !important;
-  color: #ffffff !important;
-  border: 1px solid rgba(255, 255, 255, 0.14) !important;
-  border-radius: 0.5rem !important;
-  box-shadow: none !important;
-}
-
-.form-control::placeholder {
-  color: rgba(255, 255, 255, 0.55) !important;
-}
-
-.form-control:focus {
-  background-color: rgba(255, 255, 255, 0.14) !important;
-  color: #ffffff !important;
-  border-color: rgba(255, 255, 255, 0.3) !important;
-}
-
-.manual-server-label {
-  white-space: nowrap;
-}
-
-.manual-server-host {
-  flex: 1 1 15rem;
-  min-width: 12rem;
-  border-radius: 0.5rem !important;
-}
-
-.manual-server-port {
-  flex: 0 0 5.5rem;
-  border-radius: 0.5rem !important;
-}
-
-.manual-server-action {
-  flex: 0 0 auto;
-}
-
-#MANUAL_SERVER_HINT {
-  color: rgba(255, 255, 255, 0.68) !important;
-}
-
-#UPDATE_SECTION .text-muted {
-  color: rgba(255, 255, 255, 0.7) !important;
-}
-
-#BTN_CHECK_UPDATES,
-#UPDATE_SECTION {
-  height: calc(1.5em + 0.75rem + 2px);
-  min-height: calc(1.5em + 0.75rem + 2px);
-  max-height: calc(1.5em + 0.75rem + 2px);
-}
-
-#UPDATE_SECTION .card-body {
-  padding: 0.375rem 0.75rem !important;
-  height: 100%;
-  display: flex;
-  align-items: center;
-}
-
-#UPDATE_SECTION .card-body > .d-flex {
-  width: 100%;
-  align-items: center;
-}
-
-#SERVER_RECOVERY_STATUS {
-  background-color: rgba(255, 255, 255, 0.1) !important;
-  color: #ffffff !important;
-  border: none !important;
-  border-radius: 0.5rem !important;
-  min-height: 2.5rem;
-  max-height: 2.5rem;
-  overflow-y: auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  white-space: normal;
-}
-
-#UPDATE_CHANGELOG a {
-  color: #8ab4ff;
-  text-decoration: underline;
-}
-
-#UPDATE_CHANGELOG code {
-  background: rgba(255, 255, 255, 0.08);
-  padding: 0.1rem 0.25rem;
-  border-radius: 0.25rem;
-}
-
-/* Update channel: a two-way toggle (Stable / Beta). */
-.update-channel-toggle {
-  display: inline-flex;
-  gap: 4px;
-  padding: 2px;
-  border-radius: 0.5rem;
-  background: rgba(255, 255, 255, 0.06);
-}
-.update-channel-toggle .btn {
-  color: rgba(255, 255, 255, 0.75);
-  background: transparent;
-  border: 0;
-  border-radius: 0.4rem;
-  padding: 2px 12px;
-}
-.update-channel-toggle .btn:hover {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.08);
-}
-.update-channel-toggle .btn[aria-checked='true'] {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.2);
+.titlebar-title {
   font-weight: 600;
 }
-.update-channel-toggle .btn[data-update-channel='beta'][aria-checked='true'] {
-  background: rgba(255, 193, 7, 0.35);
+.is-mac .titlebar {
+  justify-content: center;
 }
-/* Live Terminal: off is the state worth noticing. */
-.update-channel-toggle .btn[data-terminal-allowed='false'][aria-checked='true'] {
-  background: rgba(220, 53, 69, 0.45);
+.is-mac .titlebar-icon {
+  display: none;
+}
+
+/* --- Tabs and the panel ------------------------------------------------------ */
+
+.window-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px 0;
+}
+
+/* The tabs sit across the panel's top edge, half in and half out. */
+.tabs {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  align-self: center;
+  display: flex;
+  gap: 2px;
+  padding: var(--track-pad);
+  margin-bottom: calc(var(--tab-height) / -2 - var(--track-pad));
+  border-radius: var(--track-r);
+  background: #0c2a33;
+  box-shadow: 0 0 0 1px var(--border-default);
+}
+.tab {
+  position: relative;
+  height: var(--tab-height);
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--item-r);
+  background: transparent;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.tab:hover {
+  color: var(--text-strong);
+  background: rgb(255 255 255 / 0.07);
+}
+.tab[aria-selected='true'] {
+  color: #ffffff;
+  background: linear-gradient(180deg, var(--brand-top), var(--brand-bottom));
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
+}
+
+.panels {
+  flex: 1 1 auto;
+  min-height: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--panel-r);
+  background: var(--panel-bg);
+  overflow: hidden;
+}
+.panel {
+  height: 100%;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.3) transparent;
+  padding: calc(var(--tab-height) / 2 + 20px) 20px 16px;
+}
+
+/* Labels right-aligned against their values. minmax(0, 1fr) keeps a long
+   unbroken value from widening its column. */
+.form {
+  display: grid;
+  grid-template-columns: var(--label-width) minmax(0, 1fr);
+  gap: 11px 14px;
+}
+.label {
+  color: var(--text-secondary);
+  text-align: right;
+}
+.value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.label,
+.status,
+.control-row {
+  display: flex;
+  align-items: center;
+}
+.label {
+  justify-content: flex-end;
+  align-self: start;
+}
+/* Beside a value that is a control rather than text. */
+.label-control,
+.control-row {
+  min-height: var(--control-height);
+}
+.control-row {
+  gap: 12px;
+}
+
+.hint {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.hint-warning {
+  color: var(--warning-text);
+}
+.hint-error {
+  color: var(--danger-text);
+}
+
+/* --- Status ------------------------------------------------------------------ */
+
+.dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--tone-muted);
+}
+[data-tone='ok'].dot,
+[data-tone='ok'] > .dot {
+  background: var(--tone-ok);
+}
+[data-tone='info'].dot,
+[data-tone='info'] > .dot {
+  background: var(--tone-info);
+}
+[data-tone='danger'].dot,
+[data-tone='danger'] > .dot {
+  background: var(--tone-danger);
+}
+
+.status {
+  gap: 8px;
+}
+.status-label {
+  font-weight: 600;
+}
+/* Room for two lines whatever it says: the wording changes every few seconds
+   while the server is away, and the fields under it must not move with it. */
+.status-message {
+  margin-top: 2px;
+  min-height: calc(2em * 1.4);
+}
+
+/* The connection's state, seen from the other tabs. */
+.tab-dot {
+  position: absolute;
+  top: 5px;
+  right: 7px;
+  width: 6px;
+  height: 6px;
+}
+.tab[aria-selected='true'] .tab-dot {
+  display: none;
+}
+
+.notice {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid rgb(255 181 77 / 0.35);
+  border-radius: var(--track-r);
+  background: rgb(255 181 77 / 0.12);
+  color: var(--warning-text);
+  overflow-wrap: anywhere;
+}
+
+/* --- Controls ---------------------------------------------------------------- */
+
+.btn {
+  height: var(--control-height);
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--item-r);
+  background: var(--control-bg);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.btn:hover {
+  background: var(--control-bg-hover);
+}
+.btn:active {
+  filter: brightness(0.88);
+}
+.btn-primary {
+  background: linear-gradient(180deg, var(--brand-top), var(--brand-bottom));
+  color: #ffffff;
+}
+.btn-primary:hover {
+  background: linear-gradient(180deg, #1089d2, #0070bd);
+}
+.btn-danger {
+  background: rgb(240 70 70 / 0.18);
+  color: #ffb3b3;
+}
+.btn-danger:hover {
+  background: rgb(240 70 70 / 0.32);
+  color: #ffffff;
+}
+.btn:disabled {
+  background: var(--control-bg);
+  color: rgb(255 255 255 / 0.4);
+  filter: none;
+}
+
+/* A choice of two. */
+.segmented {
+  display: inline-flex;
+  gap: 2px;
+  padding: var(--track-pad);
+  border-radius: var(--track-r);
+  background: var(--track-bg);
+}
+.segmented button {
+  height: calc(var(--control-height) - 2 * var(--track-pad));
+  min-width: 78px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--item-r);
+  background: transparent;
+  color: var(--text-secondary);
+}
+.segmented button:hover {
+  color: var(--text-strong);
+  background: rgb(255 255 255 / 0.07);
+}
+.segmented button[aria-checked='true'] {
+  color: #ffffff;
+  background: rgb(255 255 255 / 0.2);
+  font-weight: 600;
+}
+/* The two choices worth noticing: pre-releases, and a terminal switched off. */
+.segmented button[data-update-channel='beta'][aria-checked='true'] {
+  background: rgb(255 181 77 / 0.38);
+}
+.segmented button[data-terminal-allowed='false'][aria-checked='true'] {
+  background: rgb(240 70 70 / 0.45);
+}
+
+.address {
+  display: flex;
+  gap: 8px;
+}
+.field {
+  min-width: 0;
+  height: var(--control-height);
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--item-r);
+  background: rgb(0 0 0 / 0.25);
+  user-select: text;
+}
+.field::placeholder {
+  color: rgb(255 255 255 / 0.5);
+}
+.field:focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+.address-host {
+  flex: 1 1 auto;
+}
+.address-port {
+  flex: 0 0 64px;
 }
 
 /* The command that installs the administrator helper by hand: something to
    select and copy, and long enough that it has to wrap. */
-.elevation-command {
+.command {
   display: block;
-  padding: 0.25rem 0.4rem;
-  border-radius: 0.25rem;
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: var(--item-r);
+  background: rgb(0 0 0 / 0.3);
+  color: var(--text-strong);
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: 11px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  user-select: text;
-  -webkit-user-select: text;
+}
+
+.progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin-top: 8px;
+  appearance: none;
+  border: 0;
+  border-radius: 3px;
+  background: rgb(0 0 0 / 0.3);
+  overflow: hidden;
+}
+.progress::-webkit-progress-bar {
+  background: transparent;
+}
+.progress::-webkit-progress-value {
+  border-radius: 3px;
+  background: var(--tone-info);
+}
+
+/* --- Footer ------------------------------------------------------------------- */
+
+.footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px 14px;
+}
+/* Cropped to the mark itself: the artwork has a wide empty margin. */
+.footer-logo,
+.titlebar-icon {
+  object-view-box: inset(14% 25% 9% 20%);
+}
+.footer-logo {
+  flex: none;
+  width: 34px;
+  height: 48px;
+  margin: -4px 0;
+}
+.footer-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.3;
+}
+.footer-product {
+  font-weight: 700;
+}
+.footer-version {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.help {
+  flex: none;
+  width: var(--control-height);
+  height: var(--control-height);
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--control-bg);
+  color: var(--text-strong);
+  font-weight: 700;
+  text-decoration: none;
+}
+.help:hover {
+  background: var(--control-bg-hover);
+}
+
+/* --- Confirming a factory reset ------------------------------------------------ */
+
+.dialog {
+  width: 400px;
+  padding: 18px 20px 16px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--panel-r);
+  background: var(--surface-dialog);
+  color: var(--text-strong);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 0.5);
+}
+.dialog::backdrop {
+  background: rgb(0 0 0 / 0.55);
+}
+.dialog h2 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.dialog p {
+  margin: 0 0 14px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.dialog p.hint-error {
+  color: var(--danger-text);
+}
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --text-secondary: #ffffff;
+    --text-muted: rgb(255 255 255 / 0.88);
+    --border-subtle: rgb(255 255 255 / 0.4);
+    --border-default: rgb(255 255 255 / 0.55);
+  }
 }

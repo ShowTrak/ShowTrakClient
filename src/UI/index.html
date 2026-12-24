@@ -1,186 +1,301 @@
 <!doctype html>
-<html>
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:;"
+    />
     <title>ShowTrak Client</title>
-    <link rel="stylesheet" href="./bootstrap-subset.css" />
     <link rel="stylesheet" href="./index.css" />
   </head>
+  <!--
+    The Configure window: one row of tabs over one panel of labelled settings,
+    and a footer that is the same on every tab.
+
+    Static structure, painted by js/app/main.ts through textContent and
+    attributes only. Values such as the client ID and the server's address
+    arrive in a server payload, so nothing here may ever be assembled as markup.
+  -->
   <body>
-    <div class="dragbar d-flex justify-content-between align-items-center p-2">
-      <span></span>
-      <span id="APPLICATION_NAVBAR_TITLE">ShowTrak Client</span>
-      <img id="APPLICATION_NAVBAR_LOGO" src="../images/ui-icon.png" alt="ShowTrak Logo" />
-    </div>
-    <div id="APPLICATION_CONTAINER" class="d-grid gap-3 p-4">
-      <div class="d-flex justify-content-center">
-        <img id="LOGO" src="../images/ui-icon.png" alt="ShowTrak Logo" />
-      </div>
-      <!--
-        Static structure, painted by ApplyProfile() in js/app/main.ts via .text().
-        This used to be assembled with jQuery .html() and template interpolation of
-        Profile.UUID / Server.IP / Server.Port - values that arrive in a server
-        payload - which made it an injection sink inside a context-isolated window
-        for no benefit.
-      -->
-      <div id="PROFILE">
-        <div class="text-center text-white mb-2">
-          <span id="PROFILE_ADOPTION_BADGE" class="badge bg-primary">Pending Adoption</span>
-        </div>
-        <div class="text-center text-white mb-2">
-          <span id="PROFILE_SERVER_IP" class="badge bg-ghost d-none"></span>
-          <span id="PROFILE_SERVER_PORT" class="badge bg-ghost d-none"></span>
-          <span id="PROFILE_SERVER_NONE" class="badge bg-ghost">No Server Set</span>
-          <span id="PROFILE_SERVER_LINK" class="badge bg-ghost d-none"></span>
-        </div>
-        <div class="text-center text-white">
-          <span id="PROFILE_UUID" class="badge bg-ghost"></span>
-        </div>
-      </div>
-      <div id="PROCESS_MONITOR_WARNING" class="alert alert-warning d-none mb-0" role="alert"></div>
-      <div id="SERVER_RECOVERY_STATUS" class="alert alert-success mb-0" role="status"></div>
+    <header class="titlebar">
+      <img class="titlebar-icon" src="../images/ui-icon.png" alt="" />
+      <span class="titlebar-title">ShowTrak Client</span>
+    </header>
 
-      <div id="MANUAL_SERVER_SECTION" class="bg-ghost rounded text-white px-3 py-2 small d-none">
-        <div class="manual-server-row d-flex align-items-center gap-2 flex-wrap">
-          <div class="fw-semibold manual-server-label">Manual Server</div>
-          <span id="MANUAL_SERVER_STATUS" class="badge bg-secondary">Not Set</span>
-          <input
-            id="MANUAL_SERVER_HOST"
-            type="text"
-            class="form-control form-control-sm manual-server-host"
-            placeholder="Server IP or hostname"
-            autocomplete="off"
-            spellcheck="false"
-          />
-          <input
-            id="MANUAL_SERVER_PORT"
-            type="number"
-            min="1"
-            max="65535"
-            class="form-control form-control-sm manual-server-port"
-            placeholder="3000"
-            value="3000"
-          />
-          <button
-            id="BTN_MANUAL_SERVER_SAVE"
-            type="button"
-            class="btn btn-sm btn-primary manual-server-action"
-          >
-            Save
-          </button>
-          <button
-            id="BTN_MANUAL_SERVER_CLEAR"
-            type="button"
-            class="btn btn-sm btn-light manual-server-action d-none"
-          >
-            Clear
-          </button>
-        </div>
-        <div id="MANUAL_SERVER_HINT" class="text-muted small mt-2 d-none">
-          No port entered. The default port is 3000.
-        </div>
-        <div id="MANUAL_SERVER_ERROR" class="text-danger small mt-2 d-none"></div>
+    <main class="window-body">
+      <div class="tabs" role="tablist" aria-label="Settings">
+        <button
+          id="TAB_CONNECTION"
+          class="tab"
+          type="button"
+          role="tab"
+          aria-controls="PANEL_CONNECTION"
+          aria-selected="true"
+        >
+          Connection
+          <span id="TAB_CONNECTION_DOT" class="dot tab-dot" aria-hidden="true"></span>
+        </button>
+        <button
+          id="TAB_ACCESS"
+          class="tab"
+          type="button"
+          role="tab"
+          aria-controls="PANEL_ACCESS"
+          aria-selected="false"
+          tabindex="-1"
+        >
+          Access
+        </button>
+        <button
+          id="TAB_UPDATES"
+          class="tab"
+          type="button"
+          role="tab"
+          aria-controls="PANEL_UPDATES"
+          aria-selected="false"
+          tabindex="-1"
+        >
+          Updates
+        </button>
+        <button
+          id="TAB_ABOUT"
+          class="tab"
+          type="button"
+          role="tab"
+          aria-controls="PANEL_ABOUT"
+          aria-selected="false"
+          tabindex="-1"
+        >
+          About
+        </button>
       </div>
 
-      <div class="row g-3">
-        <div class="col-6 d-grid">
-          <a id="BTN_MINIMIZE" class="btn btn-light"> Minimise </a>
-        </div>
-        <div class="col-6 d-grid">
-          <a id="BTN_SHUTDOWN" class="btn btn-danger"> Stop Service </a>
-        </div>
-      </div>
-
-      <div class="d-grid">
-        <a id="BTN_FACTORY_RESET" class="btn btn-warning"> Factory Reset Client </a>
-      </div>
-
-      <div id="UPDATE_SECTION" class="card bg-ghost border-0 rounded d-none text-white">
-        <div class="card-body p-2 small">
-          <div class="d-flex justify-content-between align-items-center">
-            <div class="text-start">
-              <div id="UPDATE_STATUS" class="text-muted">No pending update</div>
+      <div class="panels">
+        <!-- Connection -->
+        <section
+          id="PANEL_CONNECTION"
+          class="panel"
+          role="tabpanel"
+          aria-labelledby="TAB_CONNECTION"
+        >
+          <div id="PROCESS_MONITOR_WARNING" class="notice" role="alert" hidden></div>
+          <div class="form">
+            <div class="label">Status:</div>
+            <div class="value">
+              <div id="PROFILE_STATUS" class="status">
+                <span class="dot" aria-hidden="true"></span>
+                <span id="PROFILE_ADOPTION_BADGE" class="status-label">Pending Adoption</span>
+              </div>
+              <div
+                id="SERVER_RECOVERY_STATUS"
+                class="hint status-message"
+                role="status"
+                hidden
+              ></div>
             </div>
-            <div class="d-flex gap-2">
-              <button type="button" class="btn btn-sm btn-success d-none" id="UPDATE_INSTALL_BTN">
-                Install & Restart
-              </button>
-              <button type="button" class="btn btn-sm btn-light d-none" id="UPDATE_LATER_BTN">
-                Later
-              </button>
+
+            <div class="label">Server:</div>
+            <div class="value">
+              <span id="PROFILE_SERVER" class="selectable">No Server Set</span>
+            </div>
+
+            <div class="label">Encryption:</div>
+            <div class="value"><span id="PROFILE_SERVER_LINK">-</span></div>
+
+            <div class="label label-control" id="MANUAL_SERVER_LABEL">Find Server:</div>
+            <div class="value">
+              <div class="segmented" role="radiogroup" aria-labelledby="MANUAL_SERVER_LABEL">
+                <button type="button" role="radio" data-server-mode="automatic">Automatic</button>
+                <button type="button" role="radio" data-server-mode="manual">Manual</button>
+              </div>
+              <div id="MANUAL_SERVER_MODE_HINT" class="hint"></div>
+            </div>
+
+            <div id="MANUAL_SERVER_ADDRESS_LABEL" class="label label-control" hidden>Address:</div>
+            <div id="MANUAL_SERVER_ADDRESS" class="value" hidden>
+              <form id="MANUAL_SERVER_FORM" class="address" novalidate>
+                <input
+                  id="MANUAL_SERVER_HOST"
+                  class="field address-host"
+                  type="text"
+                  placeholder="Server IP or hostname"
+                  aria-label="Server IP or hostname"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <input
+                  id="MANUAL_SERVER_PORT"
+                  class="field address-port"
+                  type="text"
+                  inputmode="numeric"
+                  maxlength="5"
+                  placeholder="3000"
+                  aria-label="Server port"
+                  autocomplete="off"
+                />
+                <button id="BTN_MANUAL_SERVER_SAVE" type="submit" class="btn btn-primary">
+                  Save
+                </button>
+              </form>
+              <div id="MANUAL_SERVER_ERROR" class="hint hint-error" role="alert" hidden></div>
             </div>
           </div>
-          <div id="UPDATE_NOTES_WRAPPER" class="mt-2 d-none">
-            <div class="fw-semibold small mb-1">Changelog</div>
-            <div
-              id="UPDATE_CHANGELOG"
-              class="border-0 rounded bg-ghost p-2 small text-white"
-              style="max-height: 160px; overflow: auto; white-space: pre-wrap"
-            ></div>
-          </div>
-        </div>
-      </div>
+        </section>
 
-      <div id="UPDATE_CHANNEL_SECTION" class="bg-ghost rounded text-white px-3 py-2 small">
-        <div class="d-flex align-items-center justify-content-between gap-2">
-          <div class="fw-semibold">Update Channel</div>
-          <div class="update-channel-toggle" role="radiogroup" aria-label="Update channel">
-            <button type="button" class="btn btn-sm" data-update-channel="stable" role="radio">
-              Stable
-            </button>
-            <button type="button" class="btn btn-sm" data-update-channel="beta" role="radio">
-              Beta
-            </button>
-          </div>
-        </div>
-        <div id="UPDATE_CHANNEL_HINT" class="text-muted mt-1"></div>
-      </div>
+        <!-- Access: what the server may do on this machine -->
+        <section
+          id="PANEL_ACCESS"
+          class="panel"
+          role="tabpanel"
+          aria-labelledby="TAB_ACCESS"
+          hidden
+        >
+          <div class="form">
+            <div class="label label-control" id="TERMINAL_LABEL">Live Terminal:</div>
+            <div class="value">
+              <div class="segmented" role="radiogroup" aria-labelledby="TERMINAL_LABEL">
+                <button type="button" role="radio" data-terminal-allowed="true">Allowed</button>
+                <button type="button" role="radio" data-terminal-allowed="false">Off</button>
+              </div>
+              <div id="TERMINAL_HINT" class="hint"></div>
+            </div>
 
-      <div id="TERMINAL_SECTION" class="bg-ghost rounded text-white px-3 py-2 small">
-        <div class="d-flex align-items-center justify-content-between gap-2">
-          <div class="fw-semibold">Live Terminal</div>
-          <div class="update-channel-toggle" role="radiogroup" aria-label="Live Terminal">
-            <button type="button" class="btn btn-sm" data-terminal-allowed="true" role="radio">
-              Allowed
-            </button>
-            <button type="button" class="btn btn-sm" data-terminal-allowed="false" role="radio">
-              Off
-            </button>
+            <div class="label label-control">Run as Administrator:</div>
+            <div class="value">
+              <div class="control-row">
+                <span id="ELEVATION_STATUS" class="status">
+                  <span class="dot" aria-hidden="true"></span>
+                  <span id="ELEVATION_BADGE" class="status-label">Checking</span>
+                </span>
+                <button id="BTN_ELEVATION_INSTALL" type="button" class="btn btn-primary" hidden>
+                  Install Helper
+                </button>
+                <button id="BTN_ELEVATION_REMOVE" type="button" class="btn" hidden>
+                  Remove Helper
+                </button>
+              </div>
+              <div id="ELEVATION_ERROR" class="hint hint-error" role="alert" hidden></div>
+              <div id="ELEVATION_HINT" class="hint"></div>
+              <div id="ELEVATION_CONSEQUENCE" class="hint hint-warning" hidden></div>
+              <div id="ELEVATION_MANUAL" class="hint" hidden>
+                Or run this as administrator on this machine:
+                <code id="ELEVATION_MANUAL_COMMAND" class="command selectable"></code>
+              </div>
+            </div>
           </div>
-        </div>
-        <div id="TERMINAL_HINT" class="text-muted mt-1"></div>
-      </div>
+        </section>
 
-      <div id="ELEVATION_SECTION" class="bg-ghost rounded text-white px-3 py-2 small">
-        <div class="d-flex align-items-center justify-content-between gap-2">
-          <div class="fw-semibold">
-            Run as Administrator
-            <span id="ELEVATION_BADGE" class="badge bg-ghost ms-1">Checking</span>
-          </div>
-          <div class="d-flex gap-2">
-            <button id="BTN_ELEVATION_INSTALL" type="button" class="btn btn-sm btn-primary d-none">
-              Install Helper
-            </button>
-            <button id="BTN_ELEVATION_REMOVE" type="button" class="btn btn-sm btn-light d-none">
-              Remove Helper
-            </button>
-          </div>
-        </div>
-        <div id="ELEVATION_HINT" class="text-muted mt-1"></div>
-        <div id="ELEVATION_CONSEQUENCE" class="text-warning mt-1 d-none"></div>
-        <div id="ELEVATION_MANUAL" class="mt-1 d-none">
-          <div class="text-muted">Or run this as administrator on this machine:</div>
-          <code id="ELEVATION_MANUAL_COMMAND" class="elevation-command"></code>
-        </div>
-        <div id="ELEVATION_ERROR" class="text-danger mt-1 d-none"></div>
-      </div>
+        <!-- Updates -->
+        <section
+          id="PANEL_UPDATES"
+          class="panel"
+          role="tabpanel"
+          aria-labelledby="TAB_UPDATES"
+          hidden
+        >
+          <div class="form">
+            <div class="label">Installed Version:</div>
+            <div class="value"><span id="UPDATE_VERSION" class="selectable"></span></div>
 
-      <div class="d-grid">
-        <a id="BTN_CHECK_UPDATES" class="btn btn-secondary"> Check for Updates </a>
+            <div class="label label-control" id="UPDATE_CHANNEL_LABEL">Update Channel:</div>
+            <div class="value">
+              <div class="segmented" role="radiogroup" aria-labelledby="UPDATE_CHANNEL_LABEL">
+                <button type="button" role="radio" data-update-channel="stable">Stable</button>
+                <button type="button" role="radio" data-update-channel="beta">Beta</button>
+              </div>
+              <div id="UPDATE_CHANNEL_HINT" class="hint"></div>
+            </div>
+
+            <div class="label label-control">New Version:</div>
+            <div class="value">
+              <button id="BTN_CHECK_UPDATES" type="button" class="btn">Check for Updates</button>
+              <div id="UPDATE_STATUS" class="hint" role="status"></div>
+              <progress id="UPDATE_PROGRESS" class="progress" max="100" hidden></progress>
+            </div>
+          </div>
+        </section>
+
+        <!-- About -->
+        <section id="PANEL_ABOUT" class="panel" role="tabpanel" aria-labelledby="TAB_ABOUT" hidden>
+          <div class="form">
+            <div class="label">Version:</div>
+            <div class="value"><span id="ABOUT_VERSION" class="selectable"></span></div>
+
+            <div class="label">Client ID:</div>
+            <div class="value"><span id="PROFILE_UUID" class="mono selectable"></span></div>
+
+            <div class="label">Website:</div>
+            <div class="value">
+              <a href="https://showtrak.co.uk" target="_blank" rel="noreferrer">showtrak.co.uk</a>
+            </div>
+
+            <div class="label">Source Code:</div>
+            <div class="value">
+              <a href="https://github.com/ShowTrak/ShowTrakClient" target="_blank" rel="noreferrer"
+                >github.com/ShowTrak/ShowTrakClient</a
+              >
+              <div class="hint">Open source, under the GNU AGPL v3 licence.</div>
+            </div>
+
+            <div class="label label-control">Reset:</div>
+            <div class="value">
+              <button id="BTN_FACTORY_RESET" type="button" class="btn btn-danger">
+                Factory Reset Client
+              </button>
+              <div class="hint">For moving this machine to a different show or server.</div>
+            </div>
+          </div>
+        </section>
       </div>
-    </div>
+    </main>
+
+    <footer class="footer">
+      <img class="footer-logo" src="../images/ui-icon.png" alt="ShowTrak" />
+      <div class="footer-name">
+        <div class="footer-product">ShowTrak Client</div>
+        <div id="FOOTER_VERSION" class="footer-version"></div>
+      </div>
+      <button
+        id="BTN_SHUTDOWN"
+        type="button"
+        class="btn"
+        title="Quits ShowTrak Client. This machine shows as offline in ShowTrak Server until it is started again."
+      >
+        Stop Service
+      </button>
+      <a
+        class="help"
+        href="https://showtrak.co.uk/docs/client"
+        target="_blank"
+        rel="noreferrer"
+        title="Open the user guide"
+        aria-label="Open the user guide"
+        >?</a
+      >
+    </footer>
+
+    <dialog
+      id="FACTORY_RESET_DIALOG"
+      class="dialog"
+      role="alertdialog"
+      aria-labelledby="FACTORY_RESET_TITLE"
+      aria-describedby="FACTORY_RESET_TEXT"
+    >
+      <h2 id="FACTORY_RESET_TITLE">Factory reset ShowTrak Client?</h2>
+      <p id="FACTORY_RESET_TEXT">
+        This machine stops being adopted, and its downloaded scripts, show variables and settings
+        are cleared. ShowTrak Server cannot reach it until it is adopted again.
+      </p>
+      <p id="FACTORY_RESET_ERROR" class="hint-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="BTN_FACTORY_RESET_CANCEL" type="button" class="btn">Cancel</button>
+        <button id="BTN_FACTORY_RESET_CONFIRM" type="button" class="btn btn-danger">
+          Factory Reset
+        </button>
+      </div>
+    </dialog>
+
+    <script src="./js/app/main.js"></script>
   </body>
-  <footer>
-    <script src="./js/app/main.js" defer></script>
-  </footer>
 </html>

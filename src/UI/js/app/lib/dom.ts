@@ -1,37 +1,31 @@
 /**
  * The handful of DOM operations the config window needs - what it used jQuery
- * for. jQuery (and Bootstrap's JavaScript, which nothing called) are no longer
- * loaded at all: ~240 KB of script parsed on every open for some forty calls.
+ * for.
  *
- * Every helper accepts a missing element and does nothing, which is the jQuery
- * behaviour the renderer relied on: a stale id must never break the rest of the
- * render.
+ * Every helper accepts a missing element and does nothing: a stale id must never
+ * break the rest of the render.
  */
+import type { Tone } from './status-models';
 
 export function byId<T extends HTMLElement = HTMLElement>(Id: string): T | null {
   return document.getElementById(Id) as T | null;
 }
 
-function classes(Names: string): string[] {
-  return Names.split(/\s+/).filter(Boolean);
-}
-
-export function addClass(Element: Element | null, Names: string): void {
-  if (Element) Element.classList.add(...classes(Names));
-}
-
-export function removeClass(Element: Element | null, Names: string): void {
-  if (Element) Element.classList.remove(...classes(Names));
-}
-
-/** Add `Name` when `On`, remove it otherwise. */
-export function toggleClass(Element: Element | null, Name: string, On: boolean): void {
-  if (Element) Element.classList.toggle(Name, On);
-}
-
 /** Set the element's text (never markup). */
 export function setText(Element: Element | null, Text: string): void {
   if (Element) Element.textContent = Text;
+}
+
+/** Show `Message` in the element, or empty and hide it with null. */
+export function setNotice(Element: HTMLElement | null, Message: string | null): void {
+  if (!Element) return;
+  Element.hidden = Message === null;
+  setText(Element, Message ?? '');
+}
+
+/** The colour the element's status dot takes (index.css). */
+export function setTone(Element: HTMLElement | null, Tone: Tone): void {
+  if (Element) Element.dataset.tone = Tone;
 }
 
 /** An input's current value, as a string. */
@@ -41,10 +35,6 @@ export function valueOf(Element: HTMLInputElement | null): string {
 
 export function setValue(Element: HTMLInputElement | null, Value: string | number): void {
   if (Element) Element.value = String(Value);
-}
-
-export function isFocused(Element: Element | null): boolean {
-  return !!Element && Element.ownerDocument.activeElement === Element;
 }
 
 /**

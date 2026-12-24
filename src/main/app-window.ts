@@ -9,7 +9,7 @@
 //
 // Mirrors ShowTrakServer's src/main/app-window.ts.
 
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, type BrowserWindowConstructorOptions } from 'electron';
 import path from 'path';
 
 import { applyWindowSecurityGuards } from '@showtrak/protocol/electron-main';
@@ -96,15 +96,38 @@ function getWindowIconPath(): string {
   return path.join(__dirname, '..', 'images', iconName);
 }
 
-function createMainWindow(): BrowserWindow {
+// The tabs of the config window somebody can be sent straight to: TAB_<NAME> in
+// src/UI/index.html, opened by the renderer from the page's hash (js/app/lib/tabs.ts).
+type ConfigTab = 'access' | 'updates';
+
+const CONFIG_PAGE = path.join(__dirname, '..', 'UI', 'index.html');
+
+// The page draws the title bar (.titlebar in src/UI/index.css) and the system
+// draws its own window buttons over it: always on macOS, and through the overlay
+// on Windows and Linux, which otherwise get none at all with a hidden title bar.
+// A pixel short of the page's 32, which leaves its bottom line showing.
+const WINDOW_BUTTONS_HEIGHT = 31;
+const WINDOW_CHROME: BrowserWindowConstructorOptions =
+  process.platform === 'darwin'
+    ? { titleBarStyle: 'hidden', trafficLightPosition: { x: 12, y: 10 } }
+    : {
+        titleBarStyle: 'hidden',
+        titleBarOverlay: {
+          color: '#04191f',
+          symbolColor: '#d5e0e3',
+          height: WINDOW_BUTTONS_HEIGHT,
+        },
+      };
+
+function createMainWindow(tab?: ConfigTab): BrowserWindow {
   mainWindow = new BrowserWindow({
     show: false,
-    backgroundColor: '#161618',
-    width: 800,
-    height: 550,
-    minWidth: 640,
-    minHeight: 380,
+    backgroundColor: '#03161c',
+    width: 600,
+    height: 460,
+    useContentSize: true,
     resizable: false,
+    maximizable: false,
     fullscreenable: false,
     webPreferences: {
       ...BASE_WEB_PREFERENCES,
@@ -113,11 +136,11 @@ function createMainWindow(): BrowserWindow {
     },
     icon: getWindowIconPath(),
     frame: true,
-    titleBarStyle: 'hidden',
+    ...WINDOW_CHROME,
   });
 
   const Window = mainWindow;
-  Window.loadFile(path.join(__dirname, '..', 'UI', 'index.html'));
+  loadConfigPage(Window, tab);
   applyWindowSecurityGuards(Window);
 
   // Keep explicit app shutdown behavior separate from native window close
@@ -127,9 +150,12 @@ function createMainWindow(): BrowserWindow {
     if (appQuitRequested) return;
     event.preventDefault();
 
-    const FocusedWindow = BrowserWindow.getFocusedWindow();
+    // On macOS only somebody closing the window sends this event, and the close
+    // button works on a window behind another app without focusing it first.
     const isUserInitiatedClose =
-      FocusedWindow === Window || (typeof Window.isFocused === 'function' && Window.isFocused());
+      process.platform === 'darwin' ||
+      BrowserWindow.getFocusedWindow() === Window ||
+      (typeof Window.isFocused === 'function' && Window.isFocused());
 
     // Only put the window away when the user closes the active client window.
     // Ignore non-user/native side-effect close events so connection/service
@@ -144,11 +170,19 @@ function createMainWindow(): BrowserWindow {
   return Window;
 }
 
-// Surface the config GUI, creating the window if it does not exist yet.
-function openConfigureWindow(): void {
-  if (!hasMainWindow()) {
-    createMainWindow();
-  }
+// Load the page, or in a window that already has it only change its hash: the
+// page stays as it is and opens the tab asked for.
+function loadConfigPage(Window: BrowserWindow, tab?: ConfigTab): void {
+  Promise.resolve(Window.loadFile(CONFIG_PAGE, tab ? { hash: tab } : undefined)).catch((Err) => {
+    Logger.debug('The config page did not finish loading', String(Err));
+  });
+}
+
+// Surface the config GUI, creating the window if it does not exist yet, on `tab`
+// when whoever asked is after something on it.
+function openConfigureWindow(tab?: ConfigTab): void {
+  if (!hasMainWindow()) createMainWindow(tab);
+  else if (tab && mainWindow) loadConfigPage(mainWindow, tab);
   const Window = mainWindow;
   if (!Window || Window.isDestroyed()) return;
 

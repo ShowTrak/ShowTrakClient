@@ -3,13 +3,15 @@
    convention in src/main.ts. */
 /**
  * @fileoverview
- * Handles the main UI logic for the ShowTrak Client application.
+ * The Configure window: what this client is connected to, what the server may do
+ * on this machine, its updates, and the factory reset.
  *
- * - Updates the navbar title.
- * - Listens for profile updates and updates the profile display accordingly.
- * - Handles minimize and shutdown button events.
+ * What to show for a state is decided in ./lib/status-models (plain functions,
+ * tested without a DOM); this file keeps the last state the main process pushed
+ * and paints it. Everything is painted as text or an attribute, never as markup:
+ * the client ID and the server's address come from a server payload.
  *
- * Plain DOM through ./lib/dom: no jQuery, no Bootstrap JavaScript.
+ * Plain DOM through ./lib/dom: no jQuery, no Bootstrap.
  */
 import type {
   AppUpdateStatus,
@@ -21,48 +23,198 @@ import type {
   UpdateChannel,
 } from '@showtrak/protocol/client';
 import {
-  ADOPTION_BADGE_CLASSES,
-  ELEVATION_BADGE_CLASSES,
-  SERVER_LINK_BADGE_CLASSES,
-  GetServerLinkBadgeModel,
-  DEFAULT_SERVER_PORT,
   GetAdoptionBadgeModel,
+  GetAppUpdatePercent,
   GetAppUpdateStatusText,
   GetElevationModel,
   GetManualServerModel,
   GetProcessMonitorWarningModel,
   GetProfileServerModel,
-  GetServerRecoveryBannerModel,
+  GetServerLinkText,
+  GetServerStatusMessage,
+  ReadManualServerEntry,
 } from './lib/status-models';
-import {
-  addClass,
-  byId,
-  isFocused,
-  onOnly,
-  removeClass,
-  setText,
-  setValue,
-  toggleClass,
-  valueOf,
-} from './lib/dom';
+import { byId, onOnly, setNotice, setText, setTone, setValue, valueOf } from './lib/dom';
+import { BindTabs } from './lib/tabs';
+
+const UNKNOWN_MONITOR_STATUS: ProcessMonitorStatus = {
+  State: 'unknown',
+  Message: null,
+  Platform: '',
+};
+const IDLE_RECOVERY_STATUS: ServerRecoveryStatus = { State: 'idle', Message: '' };
+const NO_LINK: ServerLinkStatus = { Connected: false, Encrypted: false };
 
 let Profile: ClientProfile = {};
-let UpdateChannelState: UpdateChannel = 'stable';
+let ServerRecoveryStatusState: ServerRecoveryStatus = IDLE_RECOVERY_STATUS;
+let ServerLinkStatusState: ServerLinkStatus = NO_LINK;
 
-const UPDATE_CHANNEL_HINTS = {
-  stable: 'Full releases only.',
-  beta: 'Pre-releases as well: always the newest release of any kind. Switching back to Stable keeps this version until a newer full release is out.',
+/** What went wrong, as text to show, from an error or whatever else was thrown. */
+function Reason(Err: unknown): string {
+  return String(Err && (Err as Error).message ? (Err as Error).message : Err);
+}
+
+// ---- Choices of two -----------------------------------------------------------
+// Each is a pair of buttons carrying the choice they stand for in an attribute.
+
+function ChoiceButtons(Attribute: string): NodeListOf<HTMLButtonElement> {
+  return document.querySelectorAll<HTMLButtonElement>(`[${Attribute}]`);
+}
+
+function RenderChoice(Attribute: string, Chosen: string): void {
+  for (const Button of ChoiceButtons(Attribute)) {
+    Button.setAttribute('aria-checked', String(Button.getAttribute(Attribute) === Chosen));
+  }
+}
+
+function BindChoice(Attribute: string, Choose: (Value: string) => Promise<void> | void): void {
+  for (const Button of ChoiceButtons(Attribute)) {
+    onOnly(Button, 'click', () => {
+      void Choose(Button.getAttribute(Attribute) || '');
+    });
+  }
+}
+
+// ---- Connection ---------------------------------------------------------------
+
+function RenderConnection(): void {
+  const Status = GetAdoptionBadgeModel(Profile, ServerRecoveryStatusState);
+  setTone(byId('PROFILE_STATUS'), Status.tone);
+  setTone(byId('TAB_CONNECTION_DOT'), Status.tone);
+  setText(byId('PROFILE_ADOPTION_BADGE'), Status.label);
+  setNotice(
+    byId('SERVER_RECOVERY_STATUS'),
+    GetServerStatusMessage(Profile, ServerRecoveryStatusState)
+  );
+
+  const Server = GetProfileServerModel(Profile);
+  setText(byId('PROFILE_SERVER'), Server.server);
+  setText(byId('PROFILE_UUID'), Server.uuid);
+  setText(byId('PROFILE_SERVER_LINK'), GetServerLinkText(Profile, ServerLinkStatusState));
+
+  RenderManualServer();
+}
+
+function RenderProcessMonitorWarning(Status: ProcessMonitorStatus): void {
+  const Model = GetProcessMonitorWarningModel(Status);
+  setNotice(byId('PROCESS_MONITOR_WARNING'), Model.visible ? Model.text : null);
+}
+
+// Manual was chosen in this window, but no address has been saved yet.
+let ManualChosen = false;
+// The Address fields hold something typed here. Until it is saved they are the
+// operator's: a status arriving from the main process must not overwrite them,
+// and while the server is away one arrives every few seconds.
+let AddressEdited = false;
+// An address is being saved or cleared, which restarts the service.
+let ManualServerBusy = false;
+
+const SERVER_MODE_HINTS = {
+  automatic: 'Looks for ShowTrak Server on this network.',
+  manual: 'For a server on another network or VLAN.',
 } as const;
 
-function RenderUpdateChannel(): void {
-  for (const Button of document.querySelectorAll<HTMLElement>('[data-update-channel]')) {
-    Button.setAttribute(
-      'aria-checked',
-      String(Button.getAttribute('data-update-channel') === UpdateChannelState)
-    );
+function RenderManualServer(): void {
+  const Model = GetManualServerModel(Profile);
+  const Mode = Model.isManual || ManualChosen ? 'manual' : 'automatic';
+  RenderChoice('data-server-mode', Mode);
+  setText(byId('MANUAL_SERVER_MODE_HINT'), SERVER_MODE_HINTS[Mode]);
+  for (const Id of ['MANUAL_SERVER_ADDRESS_LABEL', 'MANUAL_SERVER_ADDRESS']) {
+    const Row = byId(Id);
+    if (Row) Row.hidden = Mode !== 'manual';
   }
-  setText(byId('UPDATE_CHANNEL_HINT'), UPDATE_CHANNEL_HINTS[UpdateChannelState]);
+
+  const Host = byId<HTMLInputElement>('MANUAL_SERVER_HOST');
+  const Port = byId<HTMLInputElement>('MANUAL_SERVER_PORT');
+  if (!AddressEdited) {
+    setValue(Host, Model.host);
+    setValue(Port, Model.isManual ? Model.port : '');
+  }
+  // Nothing to save when the fields already say what is in force.
+  const Entry = ReadManualServerEntry(valueOf(Host), valueOf(Port));
+  const Saved =
+    Model.isManual && Entry.ok && Entry.host === Model.host && Entry.port === Model.port;
+  const Save = byId<HTMLButtonElement>('BTN_MANUAL_SERVER_SAVE');
+  if (Save) Save.disabled = Saved || ManualServerBusy;
 }
+
+function SetManualServerError(Message: string | null): void {
+  setNotice(byId('MANUAL_SERVER_ERROR'), Message);
+}
+
+/** Save or clear the address by hand, and show why if that did not work. */
+async function ChangeManualServer(
+  Step: () => ReturnType<typeof window.API.ClearManualServer>
+): Promise<boolean> {
+  ManualServerBusy = true;
+  RenderManualServer();
+  let Failure: string | null = null;
+  try {
+    const [Err] = (await Step()) || [];
+    if (Err) Failure = String(Err);
+  } catch (Err) {
+    Failure = Reason(Err);
+  }
+  ManualServerBusy = false;
+  SetManualServerError(Failure);
+  return Failure === null;
+}
+
+async function ChooseServerMode(Mode: string): Promise<void> {
+  if (ManualServerBusy) return;
+  SetManualServerError(null);
+  if (Mode === 'manual') {
+    ManualChosen = true;
+    RenderManualServer();
+    byId('MANUAL_SERVER_HOST')?.focus();
+    return;
+  }
+  if (GetManualServerModel(Profile).isManual) {
+    // The address stays in its field, so choosing Manual again offers it back.
+    AddressEdited = true;
+    if (!(await ChangeManualServer(() => window.API.ClearManualServer()))) {
+      RenderManualServer();
+      return;
+    }
+  }
+  ManualChosen = false;
+  RenderManualServer();
+}
+
+async function SaveManualServer(): Promise<void> {
+  if (ManualServerBusy) return;
+  const Entry = ReadManualServerEntry(
+    valueOf(byId<HTMLInputElement>('MANUAL_SERVER_HOST')),
+    valueOf(byId<HTMLInputElement>('MANUAL_SERVER_PORT'))
+  );
+  if (!Entry.ok) {
+    SetManualServerError(Entry.error);
+    return;
+  }
+  if (await ChangeManualServer(() => window.API.SetManualServer(Entry.host, Entry.port))) {
+    AddressEdited = false;
+    ManualChosen = false;
+  }
+  RenderManualServer();
+}
+
+function BindManualServer(): void {
+  BindChoice('data-server-mode', ChooseServerMode);
+  for (const Id of ['MANUAL_SERVER_HOST', 'MANUAL_SERVER_PORT']) {
+    onOnly(byId(Id), 'input', () => {
+      AddressEdited = true;
+      SetManualServerError(null);
+      RenderManualServer();
+    });
+  }
+  // A form, so Enter in either field saves.
+  onOnly(byId('MANUAL_SERVER_FORM'), 'submit', (Event) => {
+    Event.preventDefault();
+    void SaveManualServer();
+  });
+}
+
+// ---- Access -------------------------------------------------------------------
 
 let TerminalAllowedState = true;
 
@@ -73,12 +225,7 @@ const TERMINAL_HINTS = {
 } as const;
 
 function RenderTerminalAllowed(): void {
-  for (const Button of document.querySelectorAll<HTMLElement>('[data-terminal-allowed]')) {
-    Button.setAttribute(
-      'aria-checked',
-      String((Button.getAttribute('data-terminal-allowed') === 'true') === TerminalAllowedState)
-    );
-  }
+  RenderChoice('data-terminal-allowed', String(TerminalAllowedState));
   setText(byId('TERMINAL_HINT'), TERMINAL_HINTS[TerminalAllowedState ? 'allowed' : 'off']);
 }
 
@@ -89,25 +236,24 @@ let ElevationError: string | null = null;
 
 function RenderElevation(): void {
   const Model = GetElevationModel(ElevationState);
-  const Badge = byId('ELEVATION_BADGE');
-  removeClass(Badge, ELEVATION_BADGE_CLASSES);
-  addClass(Badge, Model.badge.className);
-  setText(Badge, Model.badge.label);
+  setTone(byId('ELEVATION_STATUS'), Model.badge.tone);
+  setText(byId('ELEVATION_BADGE'), Model.badge.label);
   setText(byId('ELEVATION_HINT'), Model.hint);
-  const Consequence = byId('ELEVATION_CONSEQUENCE');
-  toggleClass(Consequence, 'd-none', Model.consequence === null);
-  setText(Consequence, Model.consequence ?? '');
+  setNotice(byId('ELEVATION_CONSEQUENCE'), Model.consequence);
   const Install = byId<HTMLButtonElement>('BTN_ELEVATION_INSTALL');
   const Remove = byId<HTMLButtonElement>('BTN_ELEVATION_REMOVE');
-  toggleClass(Install, 'd-none', !Model.showInstall);
-  toggleClass(Remove, 'd-none', !Model.showRemove);
-  if (Install) Install.disabled = Model.busy;
-  if (Remove) Remove.disabled = Model.busy;
-  toggleClass(byId('ELEVATION_MANUAL'), 'd-none', Model.manualCommand === null);
+  if (Install) {
+    Install.hidden = !Model.showInstall;
+    Install.disabled = Model.busy;
+  }
+  if (Remove) {
+    Remove.hidden = !Model.showRemove;
+    Remove.disabled = Model.busy;
+  }
+  const Manual = byId('ELEVATION_MANUAL');
+  if (Manual) Manual.hidden = Model.manualCommand === null;
   setText(byId('ELEVATION_MANUAL_COMMAND'), Model.manualCommand ?? '');
-  const ErrorBox = byId('ELEVATION_ERROR');
-  toggleClass(ErrorBox, 'd-none', ElevationError === null);
-  setText(ErrorBox, ElevationError ?? '');
+  setNotice(byId('ELEVATION_ERROR'), ElevationError);
 }
 
 /** Install or remove the helper, and show how things stand afterwards. */
@@ -120,309 +266,179 @@ async function ChangeElevation(
     const [Err, Status] = (await Step()) || [];
     if (Err) ElevationError = String(Err);
     else if (Status) ElevationState = Status;
-  } catch (error) {
-    ElevationError = String(error && (error as Error).message ? (error as Error).message : error);
+  } catch (Err) {
+    ElevationError = Reason(Err);
   }
   RenderElevation();
 }
-let Version = '0.0.0';
-let ProcessMonitorStatusState: ProcessMonitorStatus = {
-  State: 'unknown',
-  Message: null,
-  Platform: '',
-};
-let ServerRecoveryStatusState: ServerRecoveryStatus = { State: 'idle', Message: '' };
-let ServerLinkStatusState: ServerLinkStatus = { Connected: false, Encrypted: false };
 
-// Paint the profile panel.
-//
-// Text is set with textContent against the static structure in index.html rather
-// than interpolated into markup: the UUID and endpoint come from a server payload, and
-// building markup out of them made this an injection sink inside a
-// context-isolated window for no benefit.
-function ApplyProfile(NewProfile: ClientProfile | null | undefined): void {
-  Profile = NewProfile || {};
-
-  const AdoptionBadge = GetAdoptionBadgeModel(Profile, ServerRecoveryStatusState);
-  const Badge = byId('PROFILE_ADOPTION_BADGE');
-  removeClass(Badge, ADOPTION_BADGE_CLASSES);
-  addClass(Badge, AdoptionBadge.className);
-  setText(Badge, AdoptionBadge.label);
-
-  const ServerModel = GetProfileServerModel(Profile);
-  const ServerIP = byId('PROFILE_SERVER_IP');
-  toggleClass(ServerIP, 'd-none', !ServerModel.hasServer);
-  setText(ServerIP, ServerModel.ip);
-  const ServerPort = byId('PROFILE_SERVER_PORT');
-  toggleClass(ServerPort, 'd-none', !ServerModel.hasServer);
-  setText(ServerPort, ServerModel.port);
-  toggleClass(byId('PROFILE_SERVER_NONE'), 'd-none', ServerModel.hasServer);
-  const LinkModel = GetServerLinkBadgeModel(Profile, ServerLinkStatusState);
-  const LinkBadge = byId('PROFILE_SERVER_LINK');
-  toggleClass(LinkBadge, 'd-none', !LinkModel.visible);
-  removeClass(LinkBadge, SERVER_LINK_BADGE_CLASSES);
-  addClass(LinkBadge, LinkModel.className);
-  setText(LinkBadge, LinkModel.label);
-  setText(byId('PROFILE_UUID'), ServerModel.uuid);
-
-  RenderManualServer();
-}
-
-/** Show the update section with its status line alone: no notes, no install or later buttons. */
-function ShowUpdateStatus(StatusText: string | null): void {
-  removeClass(byId('UPDATE_SECTION'), 'd-none');
-  addClass(byId('UPDATE_INSTALL_BTN'), 'd-none');
-  addClass(byId('UPDATE_LATER_BTN'), 'd-none');
-  addClass(byId('UPDATE_NOTES_WRAPPER'), 'd-none');
-  setText(byId('UPDATE_CHANGELOG'), '');
-  if (StatusText != null) setText(byId('UPDATE_STATUS'), StatusText);
-}
-
-function ApplyAppUpdateStatus(payload: AppUpdateStatus | null | undefined): void {
-  if (!payload || typeof payload !== 'object') return;
-  try {
-    ShowUpdateStatus(GetAppUpdateStatusText(payload));
-  } catch {}
-}
-
-/** Show `Message` under the manual server fields, or clear and hide it with null. */
-function SetManualServerError(Message: string | null): void {
-  const ErrorBox = byId('MANUAL_SERVER_ERROR');
-  toggleClass(ErrorBox, 'd-none', Message === null);
-  setText(ErrorBox, Message ?? '');
-}
-
-function RenderManualServerPortHint(): void {
-  const Port = byId<HTMLInputElement>('MANUAL_SERVER_PORT');
-  const Hint = byId('MANUAL_SERVER_HINT');
-  if (!Port || !Hint) return;
-  const isBlank = !valueOf(Port).trim();
-  toggleClass(Hint, 'd-none', !isBlank);
-}
-
-function RenderProcessMonitorWarning(): void {
-  const Warning = byId('PROCESS_MONITOR_WARNING');
-  if (!Warning) return;
-  const Model = GetProcessMonitorWarningModel(ProcessMonitorStatusState);
-  toggleClass(Warning, 'd-none', !Model.visible);
-  setText(Warning, Model.visible ? Model.text : '');
-}
-
-function RenderManualServer(): void {
-  const Section = byId('MANUAL_SERVER_SECTION');
-  const Status = byId('MANUAL_SERVER_STATUS');
-  const Host = byId<HTMLInputElement>('MANUAL_SERVER_HOST');
-  const Port = byId<HTMLInputElement>('MANUAL_SERVER_PORT');
-  if (!Status || !Section) return;
-
-  removeClass(Section, 'd-none');
-
-  const Model = GetManualServerModel(Profile);
-  removeClass(Status, Model.removeClass);
-  addClass(Status, Model.addClass);
-  setText(Status, Model.statusText);
-  toggleClass(byId('BTN_MANUAL_SERVER_CLEAR'), 'd-none', !Model.isManual);
-  if (!isFocused(Host)) setValue(Host, Model.host);
-  if (!isFocused(Port)) setValue(Port, Model.port);
-  RenderManualServerPortHint();
-}
-
-function RenderServerRecoveryStatus(): void {
-  const Status = byId('SERVER_RECOVERY_STATUS');
-  if (!Status) return;
-
-  const Model = GetServerRecoveryBannerModel(ServerRecoveryStatusState);
-  removeClass(Status, 'd-none alert-info alert-warning alert-success alert-danger');
-  addClass(Status, Model.className);
-  setText(Status, Model.text);
-}
-
-// What the main process pushes from here on: each kept and painted as it arrives.
-function SubscribeToMainProcess(): void {
-  window.API.OnAppUpdateStatus((payload) => {
-    ApplyAppUpdateStatus(payload);
+function BindAccess(): void {
+  BindChoice('data-terminal-allowed', async (Value) => {
+    const Next = Value === 'true';
+    if (Next === TerminalAllowedState) return;
+    try {
+      const [Err, Saved] = (await window.API.SetTerminalAllowed(Next)) || [];
+      if (!Err && typeof Saved === 'boolean') TerminalAllowedState = Saved;
+    } catch {}
+    RenderTerminalAllowed();
   });
-  window.API.OnProcessMonitorStatus((status) => {
-    ProcessMonitorStatusState = status || { State: 'unknown', Message: null, Platform: '' };
-    RenderProcessMonitorWarning();
+  onOnly(byId('BTN_ELEVATION_INSTALL'), 'click', () => {
+    void ChangeElevation(() => window.API.InstallAdministratorHelper());
   });
-  window.API.OnServerRecoveryStatus((status) => {
-    ServerRecoveryStatusState = status || { State: 'idle', Message: '' };
-    RenderServerRecoveryStatus();
-    ApplyProfile(Profile);
-  });
-  window.API.OnServerLinkStatus((status) => {
-    ServerLinkStatusState = status || { Connected: false, Encrypted: false };
-    ApplyProfile(Profile);
-  });
-  window.API.OnElevationStatus((status) => {
-    if (status && typeof status === 'object') ElevationState = status;
-    RenderElevation();
-  });
-  // Pushed by the main process on every ProfileUpdated broadcast - adoption,
-  // unadoption, a recovered endpoint, a manual server change. Registered here with
-  // the other subscriptions rather than at module top level, so all renderer wiring
-  // happens in one place.
-  window.API.SetProfile(async (NewProfile) => {
-    Version = await window.API.GetVersion();
-    ApplyProfile(NewProfile);
+  onOnly(byId('BTN_ELEVATION_REMOVE'), 'click', () => {
+    void ChangeElevation(() => window.API.RemoveAdministratorHelper());
   });
 }
 
-// The two settings chosen with a pair of buttons, and the administrator helper.
-function BindPreferences(): void {
-  RenderUpdateChannel();
-  for (const Button of document.querySelectorAll<HTMLElement>('[data-update-channel]')) {
-    onOnly(Button, 'click', async () => {
-      const Next = Button.getAttribute('data-update-channel') === 'beta' ? 'beta' : 'stable';
-      if (Next === UpdateChannelState) return;
-      try {
-        const [Err, Saved] = (await window.API.SetUpdateChannel(Next)) || [];
-        if (!Err && Saved) UpdateChannelState = Saved;
-      } catch {}
-      RenderUpdateChannel();
-    });
-  }
-  RenderTerminalAllowed();
-  for (const Button of document.querySelectorAll<HTMLElement>('[data-terminal-allowed]')) {
-    onOnly(Button, 'click', async () => {
-      const Next = Button.getAttribute('data-terminal-allowed') === 'true';
-      if (Next === TerminalAllowedState) return;
-      try {
-        const [Err, Saved] = (await window.API.SetTerminalAllowed(Next)) || [];
-        if (!Err && typeof Saved === 'boolean') TerminalAllowedState = Saved;
-      } catch {}
-      RenderTerminalAllowed();
-    });
-  }
-  RenderElevation();
-  onOnly(byId('BTN_ELEVATION_INSTALL'), 'click', async () => {
-    await ChangeElevation(() => window.API.InstallAdministratorHelper());
-  });
-  onOnly(byId('BTN_ELEVATION_REMOVE'), 'click', async () => {
-    await ChangeElevation(() => window.API.RemoveAdministratorHelper());
-  });
+// ---- Updates ------------------------------------------------------------------
+
+let UpdateChannelState: UpdateChannel = 'stable';
+
+const UPDATE_CHANNEL_HINTS = {
+  stable: 'Full releases only.',
+  beta: 'Pre-releases as well: always the newest release of any kind. Switching back to Stable keeps this version until a newer full release is out.',
+} as const;
+
+function RenderUpdateChannel(): void {
+  RenderChoice('data-update-channel', UpdateChannelState);
+  setText(byId('UPDATE_CHANNEL_HINT'), UPDATE_CHANNEL_HINTS[UpdateChannelState]);
 }
 
-function BindUpdater(): void {
+function RenderAppUpdateStatus(Status: AppUpdateStatus | null | undefined): void {
+  const Text = GetAppUpdateStatusText(Status);
+  if (Text === null) return;
+  setText(byId('UPDATE_STATUS'), Text);
+  const Percent = GetAppUpdatePercent(Status);
+  const Bar = byId<HTMLProgressElement>('UPDATE_PROGRESS');
+  if (!Bar) return;
+  Bar.hidden = Percent === null;
+  Bar.value = Percent ?? 0;
+}
+
+function BindUpdates(): void {
+  BindChoice('data-update-channel', async (Value) => {
+    const Next = Value === 'beta' ? 'beta' : 'stable';
+    if (Next === UpdateChannelState) return;
+    try {
+      const [Err, Saved] = (await window.API.SetUpdateChannel(Next)) || [];
+      if (!Err && Saved) UpdateChannelState = Saved;
+    } catch {}
+    RenderUpdateChannel();
+  });
   onOnly(byId('BTN_CHECK_UPDATES'), 'click', async () => {
     // Said before asking, not after: the answer (an error, "no updates") can be
     // pushed before the request itself returns, and must not be painted over.
-    ShowUpdateStatus('Checking for updates…');
+    RenderAppUpdateStatus({ state: 'checking' });
     try {
       await window.API.CheckForAppUpdates();
     } catch {}
   });
-  onOnly(byId('UPDATE_INSTALL_BTN'), 'click', async () => {
-    try {
-      await window.API.InstallAppUpdate();
-    } catch {}
+}
+
+// ---- About and the footer -----------------------------------------------------
+
+function BindFactoryReset(): void {
+  const Dialog = byId<HTMLDialogElement>('FACTORY_RESET_DIALOG');
+  const Confirm = byId<HTMLButtonElement>('BTN_FACTORY_RESET_CONFIRM');
+  if (!Dialog || !Confirm) return;
+  onOnly(byId('BTN_FACTORY_RESET'), 'click', () => {
+    setNotice(byId('FACTORY_RESET_ERROR'), null);
+    Dialog.showModal();
   });
-  onOnly(byId('UPDATE_LATER_BTN'), 'click', async () => {
-    addClass(byId('UPDATE_SECTION'), 'd-none');
+  onOnly(byId('BTN_FACTORY_RESET_CANCEL'), 'click', () => Dialog.close());
+  onOnly(Confirm, 'click', async () => {
+    Confirm.disabled = true;
+    let Failure: string | null = null;
+    try {
+      const [Err] = (await window.API.ResetClientFactoryDefaults()) || [];
+      if (Err) Failure = String(Err);
+    } catch (Err) {
+      Failure = Reason(Err);
+    }
+    Confirm.disabled = false;
+    if (Failure !== null) {
+      setNotice(byId('FACTORY_RESET_ERROR'), `The reset did not finish: ${Failure}`);
+      return;
+    }
+    Dialog.close();
+    // The address and the preferences went with the profile. Only the profile
+    // itself is pushed, so the rest is put back here.
+    ManualChosen = false;
+    AddressEdited = false;
+    RenderManualServer();
+    UpdateChannelState = 'stable';
+    TerminalAllowedState = true;
+    RenderUpdateChannel();
+    RenderTerminalAllowed();
   });
 }
 
-// Pointing the client at a server by hand.
-function BindManualServer(): void {
-  onOnly(byId('MANUAL_SERVER_PORT'), 'input', () => {
-    RenderManualServerPortHint();
-  });
+function RenderVersion(Version: string): void {
+  setText(byId('FOOTER_VERSION'), `Version ${Version}`);
+  setText(byId('ABOUT_VERSION'), Version);
+  setText(byId('UPDATE_VERSION'), Version);
+}
 
-  onOnly(byId('BTN_MANUAL_SERVER_SAVE'), 'click', async () => {
-    const host = valueOf(byId<HTMLInputElement>('MANUAL_SERVER_HOST')).trim();
-    const portRaw = valueOf(byId<HTMLInputElement>('MANUAL_SERVER_PORT')).trim();
-    const port = portRaw ? Number(portRaw) : DEFAULT_SERVER_PORT;
-    SetManualServerError(null);
-    if (!host) {
-      SetManualServerError('Enter the server IP address or hostname.');
-      return;
-    }
-    if (!Number.isInteger(port) || port < 1 || port > 65535) {
-      SetManualServerError('Enter a valid port between 1 and 65535.');
-      return;
-    }
-    try {
-      const [err] = (await window.API.SetManualServer(host, port)) || [];
-      if (err) SetManualServerError(String(err));
-    } catch (error) {
-      SetManualServerError(
-        String(error && (error as Error).message ? (error as Error).message : error)
-      );
-    }
-  });
+// ---- The main process ---------------------------------------------------------
 
-  onOnly(byId('BTN_MANUAL_SERVER_CLEAR'), 'click', async () => {
-    try {
-      SetManualServerError(null);
-      setValue(byId<HTMLInputElement>('MANUAL_SERVER_PORT'), DEFAULT_SERVER_PORT);
-      RenderManualServerPortHint();
-      await window.API.ClearManualServer();
-    } catch (error) {
-      console.error('Failed to clear manual server:', error);
-    }
+// What the main process pushes from here on: each kept and painted as it arrives.
+function SubscribeToMainProcess(): void {
+  window.API.OnAppUpdateStatus((Status) => RenderAppUpdateStatus(Status));
+  window.API.OnProcessMonitorStatus((Status) => {
+    RenderProcessMonitorWarning(Status || UNKNOWN_MONITOR_STATUS);
+  });
+  window.API.OnServerRecoveryStatus((Status) => {
+    ServerRecoveryStatusState = Status || IDLE_RECOVERY_STATUS;
+    RenderConnection();
+  });
+  window.API.OnServerLinkStatus((Status) => {
+    ServerLinkStatusState = Status || NO_LINK;
+    RenderConnection();
+  });
+  window.API.OnElevationStatus((Status) => {
+    if (Status && typeof Status === 'object') ElevationState = Status;
+    RenderElevation();
+  });
+  // Every ProfileUpdated broadcast: adoption, unadoption, a recovered endpoint,
+  // a manual server change.
+  window.API.SetProfile((NewProfile) => {
+    Profile = NewProfile || {};
+    RenderConnection();
   });
 }
 
-// Minimise, quit and the factory reset.
-function BindWindowButtons(): void {
-  onOnly(byId('BTN_MINIMIZE'), 'click', async () => {
-    window.API.Minimise();
-  });
-
-  onOnly(byId('BTN_SHUTDOWN'), 'click', async () => {
-    window.API.Shutdown();
-  });
-
-  onOnly(byId('BTN_FACTORY_RESET'), 'click', async () => {
-    const confirmed = window.confirm(
-      'Factory reset ShowTrak Client? This clears adoption status and local client configuration.'
-    );
-    if (!confirmed) return;
-
-    try {
-      await window.API.ResetClientFactoryDefaults();
-    } catch (error) {
-      console.error('Factory reset failed:', error);
-    }
-  });
+async function LoadFirstFrame(): Promise<void> {
+  const [Err, Snapshot] = (await window.API.Loaded()) || [];
+  if (!Err && Snapshot && typeof Snapshot === 'object') {
+    Profile = Snapshot.Profile || {};
+    ServerLinkStatusState = Snapshot.ServerLinkStatus || NO_LINK;
+    ServerRecoveryStatusState = Snapshot.ServerRecoveryStatus || IDLE_RECOVERY_STATUS;
+    UpdateChannelState = Snapshot.UpdateChannel === 'beta' ? 'beta' : 'stable';
+    TerminalAllowedState = Snapshot.TerminalAllowed !== false;
+    ElevationState = Snapshot.Elevation || null;
+    RenderProcessMonitorWarning(Snapshot.ProcessMonitorStatus || UNKNOWN_MONITOR_STATUS);
+    RenderAppUpdateStatus(Snapshot.AppUpdateStatus);
+  }
+  RenderConnection();
+  RenderTerminalAllowed();
+  RenderElevation();
+  RenderUpdateChannel();
+  RenderVersion(await window.API.GetVersion());
 }
 
 async function Main(): Promise<void> {
+  // The system draws its window buttons on the left there, and the title moves.
+  if (navigator.userAgent.includes('Macintosh')) document.documentElement.classList.add('is-mac');
   SubscribeToMainProcess();
-
-  const [LoadedErr, LoadedSnapshot] = (await window.API.Loaded()) || [];
-  if (!LoadedErr && LoadedSnapshot && typeof LoadedSnapshot === 'object') {
-    ServerLinkStatusState = LoadedSnapshot.ServerLinkStatus || {
-      Connected: false,
-      Encrypted: false,
-    };
-    if (LoadedSnapshot.Profile) {
-      ApplyProfile(LoadedSnapshot.Profile);
-    }
-    ProcessMonitorStatusState = LoadedSnapshot.ProcessMonitorStatus || {
-      State: 'unknown',
-      Message: null,
-      Platform: '',
-    };
-    ServerRecoveryStatusState = LoadedSnapshot.ServerRecoveryStatus || {
-      State: 'idle',
-      Message: '',
-    };
-    ApplyAppUpdateStatus(LoadedSnapshot.AppUpdateStatus || null);
-    UpdateChannelState = LoadedSnapshot.UpdateChannel === 'beta' ? 'beta' : 'stable';
-    TerminalAllowedState = LoadedSnapshot.TerminalAllowed !== false;
-    ElevationState = LoadedSnapshot.Elevation || null;
-  }
-  Version = await window.API.GetVersion();
-  setText(byId('APPLICATION_NAVBAR_TITLE'), `ShowTrak Client v${Version}`);
-  RenderProcessMonitorWarning();
-  RenderServerRecoveryStatus();
-  RenderManualServer();
-  BindPreferences();
-  BindUpdater();
+  BindTabs();
   BindManualServer();
-  BindWindowButtons();
+  BindAccess();
+  BindUpdates();
+  BindFactoryReset();
+  onOnly(byId('BTN_SHUTDOWN'), 'click', () => {
+    void window.API.Shutdown();
+  });
+  await LoadFirstFrame();
 }
 
-Main();
+void Main();

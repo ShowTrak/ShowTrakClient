@@ -201,12 +201,12 @@ async function checkRenderer() {
     bridge,
   ]);
 
-  // The window styles itself from the purged Bootstrap subset; no vendor scripts.
+  // The window's one stylesheet, which its Content-Security-Policy has to let in.
   const vendors = await win.webContents
     .executeJavaScript(
       `(() => {
-         const sheet = [...document.styleSheets].find((s) => /bootstrap-subset\\.css$/.test(s.href || ''));
-         return 'bootstrap-subset=' + (sheet && sheet.cssRules.length ? sheet.cssRules.length + ' rules' : 'MISSING');
+         const sheet = [...document.styleSheets].find((s) => /index\\.css$/.test(s.href || ''));
+         return 'index.css=' + (sheet && sheet.cssRules.length ? sheet.cssRules.length + ' rules' : 'MISSING');
        })()`
     )
     .catch((e) => 'executeJavaScript threw: ' + e.message);
