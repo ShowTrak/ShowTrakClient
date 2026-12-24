@@ -1,6 +1,5 @@
 import js from '@eslint/js';
 import globals from 'globals';
-import markdown from '@eslint/markdown';
 import prettier from 'eslint-config-prettier';
 import tseslint from 'typescript-eslint';
 import type { Linter } from 'eslint';
@@ -127,9 +126,5 @@ export default defineConfig([
       'max-lines-per-function': ['error', { max: 150, IIFEs: true }],
       'max-lines': ['error', { max: 750 }],
     },
-  },
-  {
-    files: ['**/*.md'],
-    extends: [markdown.configs.recommended],
   },
 ]);

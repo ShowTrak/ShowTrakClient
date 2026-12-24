@@ -17,7 +17,8 @@
     "prepackage": "npm run build",
     "package": "electron-forge package",
     "publish": "node scripts/publish-release.js",
-    "lint": "eslint",
+    "lint": "eslint && npm run lint:md",
+    "lint:md": "node scripts/check-markdown.js",
     "pretest": "npm run build && npm run build:test-renderer",
     "test": "node scripts/run-tests.js",
     "pretest:coverage": "npm run build && npm run build:test-renderer",
@@ -62,7 +63,6 @@
     "@electron-forge/shared-types": "^8.0.1",
     "@electron/fuses": "^2.1.3",
     "@eslint/js": "^10.0.1",
-    "@eslint/markdown": "^9.0.0",
     "@types/auto-launch": "^5.0.5",
     "@types/node": "^26.6.11",
     "c8": "^12.0.0",
@@ -92,7 +92,6 @@
   "overrides": {
     "glob@>=9.0.0 <14.0.2": "^14.0.6",
     "minimatch@>=7.0.0 <11.0.1": "^11.0.9",
-    "katex@<0.18.2": "^0.18.11",
     "engine.io-client": {
       "ws": "^8.23.1"
     }

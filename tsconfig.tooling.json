@@ -7,7 +7,7 @@
 // files: ESM syntax in a package without "type": "module", importing CommonJS
 // and ESM-only packages alike. Under node16 rules TypeScript would treat both
 // files as CommonJS and reject the ESM-only imports (@electron/fuses,
-// @electron-forge/plugin-fuses, @eslint/markdown) that jiti handles fine.
+// @electron-forge/plugin-fuses) that jiti handles fine.
 // isolatedModules matches jiti transpiling each file on its own.
 {
   "extends": "./tsconfig.base.json",
