@@ -37,13 +37,18 @@ try {
   // An unavailable cache only costs the speed-up.
 }
 
-import squirrelStartup from 'electron-squirrel-startup';
+import { HandleSquirrelStartup } from '@showtrak/protocol/electron-main';
+
+// One of Squirrel's install, update and uninstall runs on Windows: Update.exe is
+// started here to make or remove the shortcuts, before anything else loads, and
+// the app is asked to quit below.
+const IsSquirrelRun = HandleSquirrelStartup();
 
 import { CreateLogger } from './Modules/Logger';
 import { installProcessGuards } from './Modules/ProcessGuards';
 import { Manager as NetworkUsage } from './Modules/NetworkUsage';
 
-if (squirrelStartup) app.quit();
+if (IsSquirrelRun) app.quit();
 
 // Installed before anything else can throw: an unattended agent must survive a
 // NIC flap or a closed stdout rather than dying somewhere nobody is watching.

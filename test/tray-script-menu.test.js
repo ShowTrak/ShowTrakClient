@@ -116,7 +116,6 @@ test('tray menu exposes run script submenu and refreshes on ScriptsUpdated', asy
 
   loadWithMocks(path.join(__dirname, '..', 'dist', 'main.js'), {
     electron: createElectronStub(createFakeWindow(), trayMenus),
-    'electron-squirrel-startup': false,
     './Modules/Logger': {
       CreateLogger: () => createSilentLogger(),
     },

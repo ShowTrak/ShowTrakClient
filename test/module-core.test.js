@@ -646,7 +646,6 @@ test('Logger writes file lines and supports all log levels', async () => {
       },
     },
     path,
-    'electron-squirrel-startup': false,
     '../AppData': {
       Manager: {
         GetLogsDirectory: () => logRoot,

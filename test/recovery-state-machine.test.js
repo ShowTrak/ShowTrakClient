@@ -259,7 +259,6 @@ function createHarness({ profile, discover = [], onCandidate, primaryFailures = 
   const { release } = trackLoadTimeListeners(() =>
     loadWithMocks(MODULE_PATH, {
       electron: createElectronStub(createFakeWindow(statuses)),
-      'electron-squirrel-startup': false,
       './Modules/Logger': {
         CreateLogger: () => createSilentLogger(),
       },

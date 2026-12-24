@@ -98,7 +98,6 @@ test('manual server bypasses Bonjour for adoption across VLANs', async () => {
 
   loadWithMocks(modulePath, {
     electron: baseElectronMocks(fakeWindow),
-    'electron-squirrel-startup': false,
     './Modules/Logger': {
       CreateLogger: () => createSilentLogger(),
     },
@@ -173,7 +172,6 @@ test('manual server recovery reconnects to the configured endpoint without Bonjo
 
   loadWithMocks(modulePath, {
     electron: baseElectronMocks(fakeWindow),
-    'electron-squirrel-startup': false,
     './Modules/Logger': {
       CreateLogger: () => createSilentLogger(),
     },

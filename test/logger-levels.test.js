@@ -34,12 +34,17 @@ test.afterEach(() => {
 const LOGGER_PATH = path.join(__dirname, '..', 'dist', 'Modules', 'Logger', 'index.js');
 
 /**
- * The shared runtime as the Logger sees it, with whether the console is
- * coloured scripted: a CI log and a Windows console are, a developer's piped
- * test run is not.
+ * The shared runtime as the Logger sees it, with the two things it asks about
+ * the machine scripted: whether the console is coloured (a CI log and a Windows
+ * console are, a developer's piped test run is not) and whether this is one of
+ * Squirrel's install, update and uninstall runs on Windows.
  */
-function scriptedRuntime({ colored = false } = {}) {
-  return { ...Runtime, CreateConsoleColors: () => Runtime.CreateConsoleColors(colored) };
+function scriptedRuntime({ colored = false, squirrelRun = false } = {}) {
+  return {
+    ...Runtime,
+    CreateConsoleColors: () => Runtime.CreateConsoleColors(colored),
+    IsSquirrelStartupRun: () => squirrelRun,
+  };
 }
 
 /**
@@ -49,10 +54,11 @@ function scriptedRuntime({ colored = false } = {}) {
  * app was launched from a checkout - its absence is what the module reads as
  * "this is a shipped build".
  */
-function loadLogger({ level, nodeEnv, packaged = false, colored } = {}) {
+function loadLogger({ level, nodeEnv, packaged = false, colored, squirrelRun } = {}) {
   const LogRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'showtrak-logger-'));
   const printed = [];
   const appended = [];
+  const opened = [];
 
   const PrevLevel = process.env.LOG_LEVEL;
   const PrevNodeEnv = process.env.NODE_ENV;
@@ -72,13 +78,15 @@ function loadLogger({ level, nodeEnv, packaged = false, colored } = {}) {
   try {
     const Loaded = trackLoadTimeListeners(() =>
       loadWithMocks(LOGGER_PATH, {
-        '@showtrak/protocol/runtime': scriptedRuntime({ colored }),
-        'electron-squirrel-startup': false,
+        '@showtrak/protocol/runtime': scriptedRuntime({ colored, squirrelRun }),
         '../AppData': { Manager: { GetLogsDirectory: () => LogRoot } },
         fs: {
           existsSync: () => true,
           mkdirSync: () => {},
-          openSync: () => 99,
+          openSync: (target) => {
+            opened.push(path.basename(target));
+            return 99;
+          },
           closeSync: () => {},
           readdirSync: () => [],
           unlinkSync: () => {},
@@ -113,7 +121,7 @@ function loadLogger({ level, nodeEnv, packaged = false, colored } = {}) {
     return { console: printed.length > 0, file: appended.length > 0 };
   };
 
-  return { Mod, emit, printed, appended };
+  return { Mod, emit, printed, appended, opened };
 }
 
 const CHATTY = ['log', 'info', 'success'];
@@ -303,6 +311,28 @@ test('with colour off the console tags are plain text', () => {
   assert.equal(printed[0][1], 'no such table');
 });
 
+// --- Squirrel's install runs ------------------------------------------------
+
+test('an ordinary launch opens the day’s log file as it loads', () => {
+  const { opened } = loadLogger();
+  assert.equal(opened.length, 1);
+  assert.match(opened[0], /^ShowTrakClient-\d{4}-\d{2}-\d{2}\.log$/);
+});
+
+test('an install, update or uninstall run on Windows leaves no log file behind', () => {
+  // Squirrel starts the app for a moment on each of those, only to have its
+  // shortcuts made or removed. Such a run must not create or touch a log file:
+  // on an uninstall it would be left behind in a folder that should be empty.
+  const { emit, opened } = loadLogger({ squirrelRun: true });
+  assert.deepEqual(opened, [], 'nothing opened at load');
+  for (const Method of [...CHATTY, ...LOUD]) {
+    // The console still gets every line.
+    assert.deepEqual(emit(Method), { console: true, file: false }, Method);
+  }
+  assert.deepEqual(emit('silent'), { console: false, file: false });
+  assert.deepEqual(opened, [], 'nothing opened by a log line either');
+});
+
 test('the file sink keeps one descriptor, rotates daily and keeps fourteen days', () => {
   const fs = require('node:fs');
   const os = require('node:os');
@@ -311,7 +341,6 @@ test('the file sink keeps one descriptor, rotates daily and keeps fourteen days'
   const writes = [];
   const Mod = loadWithMocks(LOGGER_PATH, {
     '@showtrak/protocol/runtime': scriptedRuntime(),
-    'electron-squirrel-startup': false,
     '../AppData': { Manager: { GetLogsDirectory: () => root } },
     fs: {
       ...fs,

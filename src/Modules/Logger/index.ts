@@ -16,13 +16,12 @@
 import fs from 'fs';
 import path from 'path';
 
-import IsInInstallation from 'electron-squirrel-startup';
-
 import {
   CreateConsoleColors,
   GetDatestampLabel,
   GetDateTimeStamp,
   IsLevelEnabled as IsLevelEnabledFor,
+  IsSquirrelStartupRun,
   Pad,
   ResolveDefaultLevel,
   type LoggerConfigureOptions,
@@ -33,6 +32,11 @@ import { Manager as AppDataManager } from '../AppData';
 // here: an operator's terminal, a Windows console and a CI log are coloured,
 // and NO_COLOR turns it off.
 const Colors = CreateConsoleColors();
+
+// True on one of Squirrel's install, update and uninstall runs on Windows (the
+// entry point has Update.exe see to the shortcuts and quits): such a run leaves
+// no log file behind.
+const IsInInstallation = IsSquirrelStartupRun();
 
 const LogDirectory = AppDataManager.GetLogsDirectory();
 console.log(`Log Directory: ${LogDirectory}`);

@@ -185,7 +185,6 @@ test('main process recovery re-discovers server and updates saved endpoint', asy
 
   loadWithMocks(modulePath, {
     electron: createElectronStub(createFakeWindow()),
-    'electron-squirrel-startup': false,
     './Modules/Logger': {
       CreateLogger: () => createSilentLogger(),
     },

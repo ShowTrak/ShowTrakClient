@@ -81,7 +81,6 @@
     "@showtrak/protocol": "file:./shared",
     "auto-launch": "^5.0.6",
     "bonjour-service": "^1.4.4",
-    "electron-squirrel-startup": "^1.0.1",
     "electron-updater": "^6.8.11",
     "node-pty": "1.1.0",
     "socket.io-client": "^4.8.4",
