@@ -31,11 +31,14 @@ function suite(files) {
 
 /** Run scripts/run-tests.js in `dir` and resolve with how it ended and what it printed. */
 function runTests(dir, args, env = {}) {
-  const Env = { ...process.env, ...env };
+  const Env = { ...process.env };
   // This file is itself running under `node --test`, which marks its test
   // processes with this variable; a `node --test` that inherits it takes itself
   // for one of them and runs nothing.
   delete Env.NODE_TEST_CONTEXT;
+  // The deadline of the run this file is part of is not the one under test.
+  delete Env.SHOWTRAK_TEST_DEADLINE_MS;
+  Object.assign(Env, env);
   return new Promise((resolve) => {
     execFile(
       process.execPath,
@@ -191,8 +194,8 @@ test('a file that is still running at the deadline is named and stopped, with wh
   assert.equal(Run.code, 1, Run.Stdout + Run.Stderr);
   assert.equal(Run.signal, null, 'run-tests.js ended by itself');
   assert.match(Run.Stderr, /had not finished after 3 seconds and was stopped/);
-  assert.match(Run.Stderr, /Test files still running:\r?\n {2}keeps-running\.test\.js\r?\n/);
-  assert.doesNotMatch(Run.Stderr, / {2}passes\.test\.js/, 'only the stuck file is named');
+  assert.match(Run.Stderr, /Test files still running:\r?\n {2}\S*keeps-running\.test\.js\r?\n/);
+  assert.doesNotMatch(Run.Stderr, / {2}\S*passes\.test\.js/, 'only the stuck file is named');
   // What was queued behind the stuck file is still reported.
   assert.match(Run.Stdout, /passes, and leaves a timer and a process behind/);
   assert.match(Run.Stdout, /pass 2\b/);

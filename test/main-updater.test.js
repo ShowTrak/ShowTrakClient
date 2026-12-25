@@ -447,6 +447,14 @@ test('installUpdate on an unpackaged build reports installing then installed', a
 
 // --- Update channels ----------------------------------------------------------
 
+// The channel tests below follow electron-updater, the updater macOS and Linux
+// use. On Windows the module turns to Squirrel instead whenever an Update.exe
+// sits above the running program (isSquirrelWindows), so what they would see
+// there depends on where node.exe happens to be installed.
+const ELECTRON_UPDATER_ONLY =
+  process.platform === 'win32' &&
+  'follows electron-updater; on Windows the updater chosen depends on where node.exe is installed';
+
 /** Run `body` with global fetch answering the GitHub releases list. */
 async function withReleases(Releases, body) {
   const Original = globalThis.fetch;
@@ -465,7 +473,7 @@ async function withReleases(Releases, body) {
 
 test(
   'the beta channel checks against the newest release of any kind',
-  { skip: process.platform === 'win32' },
+  { skip: ELECTRON_UPDATER_ONLY },
   async () => {
     const feedCalls = [];
     const updater = {};
@@ -494,7 +502,7 @@ test(
 
 test(
   'the stable channel keeps the GitHub feed and never takes a pre-release',
-  { skip: process.platform === 'win32' },
+  { skip: ELECTRON_UPDATER_ONLY },
   async () => {
     const feedCalls = [];
     let Updater;
@@ -513,7 +521,7 @@ test(
 
 test(
   'a failed beta lookup falls back to the stable feed instead of failing the check',
-  { skip: process.platform === 'win32' },
+  { skip: ELECTRON_UPDATER_ONLY },
   async () => {
     const feedCalls = [];
     const pushes = [];
@@ -533,7 +541,7 @@ test(
 
 test(
   'an update the server pushes over the LAN ignores the channel',
-  { skip: process.platform === 'win32' },
+  { skip: ELECTRON_UPDATER_ONLY },
   async () => {
     const feedCalls = [];
     await withReleases(new Error('must not be asked'), async (Asked) => {

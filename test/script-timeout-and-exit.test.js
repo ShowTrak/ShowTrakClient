@@ -29,6 +29,8 @@ const { loadWithMocks, createSilentLogger, withMocks } = require('./test-helpers
 
 const MODULE_PATH = path.join(__dirname, '..', 'dist', 'Modules', 'ScriptManager', 'index.js');
 const POSIX = process.platform !== 'win32';
+// Why the real-process tests are skipped on Windows.
+const NEEDS_SH = POSIX ? false : 'runs a real /bin/sh script';
 const PLATFORM_KEY =
   process.platform === 'win32' ? 'Windows' : process.platform === 'darwin' ? 'macOS' : 'Linux';
 
@@ -102,24 +104,24 @@ async function setup(body = 'exit 0', extra = {}) {
 
 // --- Exit codes and error reporting -------------------------------------------
 
-test('a zero exit is success', { skip: !POSIX }, async () => {
+test('a zero exit is success', { skip: NEEDS_SH }, async () => {
   const { Manager } = await setup('echo fine; exit 0');
   assert.deepEqual(await Manager.Execute('r', 'script-1'), [null, true]);
 });
 
-test('a non-zero exit fails with the tail of stderr', { skip: !POSIX }, async () => {
+test('a non-zero exit fails with the tail of stderr', { skip: NEEDS_SH }, async () => {
   const { Manager } = await setup('echo "QLab workspace not found" >&2; exit 3');
   const [Err, Success] = await Manager.Execute('r', 'script-1');
   assert.equal(Success, false);
   assert.equal(Err, 'QLab workspace not found');
 });
 
-test('a non-zero exit with no stderr names the exit code', { skip: !POSIX }, async () => {
+test('a non-zero exit with no stderr names the exit code', { skip: NEEDS_SH }, async () => {
   const { Manager } = await setup('echo only stdout; exit 4');
   assert.deepEqual(await Manager.Execute('r', 'script-1'), ['Script exited with code 4.', false]);
 });
 
-test('console output is reported from both streams, in order', { skip: !POSIX }, async () => {
+test('console output is reported from both streams, in order', { skip: NEEDS_SH }, async () => {
   const { Manager } = await setup('echo one; echo two >&2; echo three; exit 0');
   const Seen = [];
   const Result = await Manager.Execute('r', 'script-1', undefined, null, (Stream, Text) =>
@@ -182,7 +184,7 @@ test('the timeout defaults to 15s and honours a positive script Timeout', () => 
   assert.equal(_internal.FormatTimeout(1500), '1.5s');
 });
 
-test('a script that overruns its Timeout is stopped and fails', { skip: !POSIX }, async () => {
+test('a script that overruns its Timeout is stopped and fails', { skip: NEEDS_SH }, async () => {
   const { Manager, scriptFolder } = await setup('echo $$ > self.pid; exec sleep 30', {
     Timeout: 300,
   });
@@ -199,9 +201,7 @@ test('a script that overruns its Timeout is stopped and fails', { skip: !POSIX }
 
 test(
   'a timeout kills only the direct child, never what the script launched',
-  {
-    skip: !POSIX,
-  },
+  { skip: NEEDS_SH },
   async () => {
     // The background `sleep` stands in for QLab: launched by the script, inheriting
     // its stdout, and required to outlive it. It holding the pipe open is also why
@@ -294,7 +294,7 @@ test('a child that exits within the grace period is not SIGKILLed', async (t) =>
 
 // --- App quit -------------------------------------------------------------------
 
-test('quitting stops running scripts and fails their runs', { skip: !POSIX }, async () => {
+test('quitting stops running scripts and fails their runs', { skip: NEEDS_SH }, async () => {
   const { Manager, scriptFolder } = await setup('echo $$ > self.pid; exec sleep 30', {
     Timeout: 60000,
   });
