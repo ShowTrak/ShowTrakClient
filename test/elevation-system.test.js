@@ -32,6 +32,15 @@ const {
   writtenTo,
 } = require('./helpers/elevation-system-machine');
 
+// The Mac and the Linux machine here are described from whatever machine runs
+// the tests, and the product names their files with the path rules of the
+// machine it runs on (path.join). On Windows the slashes of such a name
+// therefore come out as backslashes, which AppleScript then writes twice.
+// These spell the path in an expected command the same way; on macOS and Linux
+// they change nothing.
+const asJoinedHere = (File) => File.replaceAll('/', path.sep);
+const asJoinedHereInAppleScript = (File) => File.replaceAll('/', path.sep === '\\' ? '\\\\' : '/');
+
 // --- macOS and Linux: asking -----------------------------------------------------
 
 test('a machine with no sudo has nothing to start the helper with, and nothing is run to find out', async () => {
@@ -197,13 +206,14 @@ test('run from source, the rule names the app folder as well as the program', as
 test('a profile folder with spaces and quotes in its name is quoted for the shell', async () => {
   const Profile = `/Users/o'brien/Library/Application Support/Show "Trak"/Profile`;
   const { Facts, Written } = createMachine({ ...MAC, ProfileDirectory: Profile }, sudo());
-  const Quoted = `'/Users/o'\\''brien/Library/Application Support/Show "Trak"/Profile`;
+  const Quoted = (Name) =>
+    asJoinedHere(`'/Users/o'\\''brien/Library/Application Support/Show "Trak"/Profile/${Name}'`);
 
   const Manual = assertProbe(await ProbeHelper(Facts), INSTALLABLE, /^Not installed\./);
-  assert.equal(Manual, `sudo sh ${Quoted}/AdministratorHelper-install.sh'`);
+  assert.equal(Manual, `sudo sh ${Quoted('AdministratorHelper-install.sh')}`);
   const Script = writtenTo(Written, path.join(Profile, 'AdministratorHelper-install.sh'));
   assert.ok(
-    Script.Contents.includes(`cp ${Quoted}/AdministratorHelper.sudoers' "$T"`),
+    Script.Contents.includes(`cp ${Quoted('AdministratorHelper.sudoers')} "$T"`),
     Script.Contents
   );
 });
@@ -363,7 +373,9 @@ test('macOS installs through the system prompt for an administrator', async () =
       File: '/usr/bin/osascript',
       Args: [
         '-e',
-        `do shell script "/bin/sh '${ScriptFile}'" ` +
+        `do shell script "/bin/sh '${asJoinedHereInAppleScript(
+          `${MAC.ProfileDirectory}/AdministratorHelper-install.sh`
+        )}'" ` +
           'with prompt "ShowTrak Client wants to install its administrator helper." ' +
           'with administrator privileges',
       ],
@@ -383,7 +395,9 @@ test('macOS: a path with quotes in it survives both the shell and AppleScript', 
   assert.equal(
     Calls[0].Args[1],
     'do shell script "/bin/sh ' +
-      `'/Users/o'\\\\''brien/Library/Application Support/Show \\"Trak\\"/Profile/AdministratorHelper-install.sh'" ` +
+      `'${asJoinedHereInAppleScript(
+        `/Users/o'\\\\''brien/Library/Application Support/Show \\"Trak\\"/Profile/AdministratorHelper-install.sh`
+      )}'" ` +
       'with prompt "ShowTrak Client wants to install its administrator helper." ' +
       'with administrator privileges'
   );
