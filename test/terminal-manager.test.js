@@ -301,6 +301,43 @@ test('losing the connection ends the session at once', (t) => {
   assert.equal(pty.Spawned[0].killed.length, 1);
 });
 
+// node-pty waits for every shell it started before it lets the app end.
+test('quitting ends the open session outright, and one still being given time to go', (t) => {
+  const { Manager, pty, Sink } = load(t);
+  assert.equal(Manager.HasLivingShells(), false);
+  Manager.Open(request(), true, Sink);
+  // A process id that is there to be found.
+  pty.Spawned[0].pid = process.pid;
+  Manager.Open(request({ SessionID: 'tsecond' }), true, Sink);
+  pty.Spawned[1].pid = process.pid;
+  const [Replaced, Open] = pty.Spawned;
+  assert.equal(Manager.HasLivingShells(), true);
+
+  assert.equal(Manager.EndForQuit(), true);
+  assert.equal(Manager.ActiveCount(), 0);
+  if (process.platform !== 'win32') {
+    assert.equal(Replaced.killed.at(-1), 'SIGKILL');
+    assert.equal(Open.killed.at(-1), 'SIGKILL');
+  }
+  assert.equal(Manager.HasLivingShells(), true, 'not gone until they are');
+  Replaced.exit({ exitCode: 0, signal: 9 });
+  assert.equal(Manager.HasLivingShells(), true);
+  Open.exit({ exitCode: 0, signal: 9 });
+  assert.equal(Manager.HasLivingShells(), false);
+  assert.equal(Manager.EndForQuit(), false, 'none left');
+});
+
+test('a shell the helper runs is the helper to wait for, not this app', async (t) => {
+  const helper = createFakeHelper();
+  const { Manager, Sink } = load(t, { helper });
+  const Answer = Manager.Open(request({ Shell: 'administrator' }), true, Sink);
+  helper.Asked[0].start();
+  assert.equal((await Answer).Ok, true);
+  assert.equal(Manager.HasLivingShells(), false);
+  assert.equal(Manager.EndForQuit(), false);
+  assert.equal(helper.Asked[0].killed.length, 1, 'still asked to end');
+});
+
 test('switching it off in the config window ends the open session', (t) => {
   const { Manager, pty, Sink } = load(t);
   Manager.Open(request(), true, Sink);

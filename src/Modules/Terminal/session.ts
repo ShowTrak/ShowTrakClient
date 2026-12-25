@@ -15,6 +15,8 @@ export interface PtyLike {
   pause(): void;
   resume(): void;
   kill(Signal?: string): void;
+  /** The shell's process id, where this app started it itself. */
+  readonly pid?: number | null;
 }
 
 export interface SessionSink {
@@ -39,6 +41,10 @@ export interface Session {
   Ack(Chars: number): void;
   /** End the session. `Reason` is reported with the exit. */
   Close(Reason: string): void;
+  /** End the shell there and then, asked to go already or not (this app is quitting). */
+  Kill(Reason: string): void;
+  /** False once the shell has gone, which can be later than the session's end. */
+  IsRunning(): boolean;
   IsOpen(): boolean;
 }
 
@@ -57,6 +63,19 @@ const KILL_GRACE_MS = 3000;
 
 export const MAX_COLS = 500;
 export const MAX_ROWS = 300;
+
+// Asked of the system: node-pty reports an end a moment after it happens, and not
+// at all to an app that is itself on its way out.
+function HasGone(Pid: number | null | undefined): boolean {
+  if (typeof Pid !== 'number' || Pid <= 0) return false;
+  try {
+    process.kill(Pid, 0);
+    return false;
+  } catch (Err) {
+    // Refused (somebody else's process) means it is there.
+    return (Err as NodeJS.ErrnoException).code === 'ESRCH';
+  }
+}
 
 function Clamp(Value: unknown, Min: number, Max: number, Fallback: number): number {
   const Parsed = Math.floor(Number(Value));
@@ -81,6 +100,7 @@ export function CreateSession(
   const Signals = Options.Signals !== false;
 
   let Open = true;
+  let Running = true;
   let Pending = '';
   let FlushTimer: NodeJS.Timeout | null = null;
   let KillTimer: NodeJS.Timeout | null = null;
@@ -138,6 +158,7 @@ export function CreateSession(
   });
 
   Pty.onExit((Event) => {
+    Running = false;
     Finish({
       ExitCode: CloseReason === null && Number.isInteger(Event.exitCode) ? Event.exitCode : null,
       Signal: CloseReason === null && Event.signal ? Event.signal : null,
@@ -186,6 +207,18 @@ export function CreateSession(
         Finish({ ExitCode: null, Signal: null, Reason });
       }, KillGraceMs);
       if (typeof KillTimer.unref === 'function') KillTimer.unref();
+    },
+
+    Kill(Reason: string): void {
+      if (!Running) return;
+      if (CloseReason === null) CloseReason = Reason;
+      Pending = '';
+      Quietly(() => (Signals ? Pty.kill('SIGKILL') : Pty.kill()));
+      Finish({ ExitCode: null, Signal: null, Reason: CloseReason });
+    },
+
+    IsRunning(): boolean {
+      return Running && !HasGone(Pty.pid);
     },
 
     IsOpen(): boolean {
