@@ -97,9 +97,63 @@ export function AvoidForkOnWindows(Directory: string): void {
   if (!Prototype || typeof Prototype._getConsoleProcessList !== 'function') {
     throw new Error('This version of node-pty is not one the Live Terminal knows how to close');
   }
-  Prototype._getConsoleProcessList = function (this: { _innerPid: number }) {
-    return Promise.resolve([this._innerPid]);
+  Prototype._getConsoleProcessList = function (this: WindowsShell) {
+    return Promise.resolve(ProcessesToEnd(this));
   };
+}
+
+/** What AvoidForkOnWindows reads of node-pty's own record of a Windows terminal. */
+interface WindowsShell {
+  /** The process id of the shell. */
+  _innerPid: number;
+  /** Set once the shell has ended. */
+  exitCode?: number;
+}
+
+/**
+ * The processes node-pty is to end when a Windows terminal is closed: the
+ * shell, while it runs. One that has already ended is not there to be ended,
+ * and Windows may have given its process id to another program since, which
+ * must not be ended in its place.
+ */
+export function ProcessesToEnd(Shell: WindowsShell): number[] {
+  return Shell.exitCode === undefined ? [Shell._innerPid] : [];
+}
+
+/**
+ * Windows: node-pty reads a terminal's output on a thread of its own, and only
+ * stops that thread when it is told to end the terminal. A shell that ended by
+ * itself, because somebody typed `exit`, was never told: every one left its
+ * thread running, and some 9 MB held, for as long as this program did. So it is
+ * told once the shell has gone.
+ *
+ * Told once only, whoever asks and however often: node-pty closes the
+ * pseudo-console each time it is told while the shell runs, and a
+ * pseudo-console must not be closed twice.
+ *
+ * Not everything is let go even so. By the time a shell's end is reported,
+ * node-pty has forgotten its pseudo-console and can no longer close it: the
+ * console host of such a terminal (conhost.exe) stays until this program ends
+ * (node-pty 1.1.0, measured on Windows 11).
+ */
+export function LetGoWhenShellEnds<Terminal extends PtyLike>(Shell: Terminal): Terminal {
+  let Told = false;
+  const End = Shell.kill.bind(Shell);
+  const EndOnce = (Signal?: string): void => {
+    if (Told) return;
+    End(Signal);
+    // Only now: a call that threw (Windows takes no signals) ended nothing.
+    Told = true;
+  };
+  Shell.kill = EndOnce;
+  Shell.onExit(() => {
+    try {
+      EndOnce();
+    } catch {
+      // Nothing of it is left to let go of.
+    }
+  });
+  return Shell;
 }
 
 /**
@@ -131,10 +185,16 @@ export function LoadPty(): PtyLoad {
     const Directory = ResolvePackageDirectory(Resolved);
     EnsureHelperIsExecutable(Directory);
     AvoidForkOnWindows(Directory);
-    const Module = require(PickRequireTarget(process.platform, Resolved, Directory)) as PtyModule;
-    if (!Module || typeof Module.spawn !== 'function') {
+    const Loaded = require(PickRequireTarget(process.platform, Resolved, Directory)) as PtyModule;
+    if (!Loaded || typeof Loaded.spawn !== 'function') {
       throw new Error('node-pty loaded without a spawn function');
     }
+    const Module: PtyModule =
+      process.platform === 'win32'
+        ? {
+            spawn: (File, Args, Options) => LetGoWhenShellEnds(Loaded.spawn(File, Args, Options)),
+          }
+        : Loaded;
     cached = { Module, Error: null };
   } catch (Err) {
     const Message = ErrorMessage(Err, 'The terminal component did not load');

@@ -122,7 +122,95 @@ test('the node-pty in use still closes a Windows terminal the way the loader pat
   assert.match(Source, /WindowsPtyAgent\.prototype\._getConsoleProcessList = function/);
   assert.match(Source, /fork\(path\.join\(__dirname, 'conpty_console_list_agent'\)/);
   assert.match(Source, /this\._getConsoleProcessList\(\)\.then/);
+  // ProcessesToEnd reads whether the shell has ended from here.
+  assert.match(Source, /Object\.defineProperty\(WindowsPtyAgent\.prototype, "exitCode", \{/);
+  // LetGoWhenShellEnds: ending the terminal (`kill`) is still what stops the
+  // thread that reads its output, and nothing else in node-pty does. If that
+  // changes, the terminal may no longer need telling, or need it differently.
+  const Kill = Source.slice(
+    Source.indexOf('WindowsPtyAgent.prototype.kill = function'),
+    Source.indexOf('WindowsPtyAgent.prototype._getConsoleProcessList = function')
+  );
+  const stops = (Text) => (Text.match(/_conoutSocketWorker\.dispose\(\)/g) || []).length;
+  assert.ok(stops(Kill) > 0, 'kill no longer stops the thread');
+  assert.equal(stops(Source), stops(Kill), 'something besides kill stops the thread now');
   assert.equal(require('node-pty/package.json').version, '1.1.0');
+});
+
+test('closing a Windows terminal ends its shell, and nothing once the shell has ended', () => {
+  const { ProcessesToEnd } = loadLoader();
+  assert.deepEqual(ProcessesToEnd({ _innerPid: 4321 }), [4321]);
+  // Ended, with whatever exit code: its process id may be another program's by now.
+  assert.deepEqual(ProcessesToEnd({ _innerPid: 4321, exitCode: 0 }), []);
+  assert.deepEqual(ProcessesToEnd({ _innerPid: 4321, exitCode: 5 }), []);
+});
+
+/** A terminal that records how it was told to end, and ends when the test says. */
+function fakeTerminal() {
+  const Listeners = [];
+  const Terminal = {
+    Ended: [],
+    kill(Signal) {
+      Terminal.Ended.push(Signal ?? null);
+    },
+    onExit(Listener) {
+      Listeners.push(Listener);
+    },
+    exit(Event = { exitCode: 0 }) {
+      for (const Listener of Listeners) Listener(Event);
+    },
+  };
+  return Terminal;
+}
+
+test('a shell that ended by itself has its terminal let go, once', () => {
+  const { LetGoWhenShellEnds } = loadLoader();
+  const Terminal = fakeTerminal();
+  assert.equal(LetGoWhenShellEnds(Terminal), Terminal);
+  assert.deepEqual(Terminal.Ended, [], 'not before the shell has ended');
+  Terminal.exit({ exitCode: 5 });
+  assert.deepEqual(Terminal.Ended, [null]);
+  // Whoever held it may still close it afterwards: that is not passed on.
+  Terminal.kill();
+  assert.deepEqual(Terminal.Ended, [null]);
+});
+
+test('a terminal its holder closed is not ended a second time, by the holder or when the shell goes', () => {
+  const { LetGoWhenShellEnds } = loadLoader();
+  const Terminal = LetGoWhenShellEnds(fakeTerminal());
+  Terminal.kill();
+  Terminal.kill();
+  assert.deepEqual(Terminal.Ended, [null], 'closing the pseudo-console twice is an error');
+  Terminal.exit();
+  assert.deepEqual(Terminal.Ended, [null]);
+});
+
+test('a close that failed is not taken for one that happened', () => {
+  const { LetGoWhenShellEnds } = loadLoader();
+  const Terminal = fakeTerminal();
+  const Record = Terminal.kill;
+  // As node-pty does on Windows when it is given a signal.
+  Terminal.kill = (Signal) => {
+    if (Signal) throw new Error('Signals not supported on windows.');
+    Record(Signal);
+  };
+  LetGoWhenShellEnds(Terminal);
+  assert.throws(() => Terminal.kill('SIGKILL'), /Signals not supported/);
+  Terminal.exit();
+  assert.deepEqual(Terminal.Ended, [null], 'still let go when the shell went');
+});
+
+test('a terminal that cannot be let go does not stop its exit being reported', () => {
+  const { LetGoWhenShellEnds } = loadLoader();
+  const Terminal = fakeTerminal();
+  Terminal.kill = () => {
+    throw new Error('already gone');
+  };
+  LetGoWhenShellEnds(Terminal);
+  const Heard = [];
+  Terminal.onExit((Event) => Heard.push(Event.exitCode));
+  Terminal.exit({ exitCode: 3 });
+  assert.deepEqual(Heard, [3]);
 });
 
 test('a module that does not load is reported once, not thrown', () => {
@@ -151,6 +239,10 @@ test(
     // However this test ends, the shell must not outlive it: one left open
     // keeps this file's process alive after its last test.
     t.after(() => Manager.CloseAll('the test is over'));
+    // On Windows node-pty reads a terminal's output on a thread of its own.
+    const threads = () =>
+      process.getActiveResourcesInfo().filter((Name) => Name === 'MessagePort').length;
+    const ThreadsBefore = threads();
     const Offer = Manager.Availability(true);
     assert.equal(Offer.Available, true, JSON.stringify(Offer));
 
@@ -177,5 +269,15 @@ test(
     assert.match(Output, /ST-42-END/);
     assert.deepEqual(Info, { ExitCode: 5, Signal: null, Reason: null });
     assert.equal(Manager.ActiveCount(), 0);
+
+    // The shell ended by itself, and nothing of its terminal is left running.
+    // On Windows that thread used to stay for as long as the program did: one
+    // more in a client for every `exit` typed, and here a file whose process
+    // never ended. node-pty stops it a second after it is told to.
+    const Until = Date.now() + 10_000;
+    while (threads() > ThreadsBefore && Date.now() < Until) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(threads(), ThreadsBefore, JSON.stringify(process.getActiveResourcesInfo()));
   }
 );
