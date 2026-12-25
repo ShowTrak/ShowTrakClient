@@ -31,6 +31,33 @@ const DEFAULT_SCRIPT_TIMEOUT_MS = 15000;
 const HELPER_START_LIMIT_MS = 40000;
 /** How long a timed-out script gets to exit on SIGTERM before it is SIGKILLed. */
 const SCRIPT_KILL_GRACE_MS = 3000;
+/**
+ * How long a run waits for its output to close once the script's own process
+ * has ended, before it ends with what that process's exit code says.
+ *
+ * The output closes ('close') when nothing holds the pipes any more, which is
+ * at once for a script that leaves nothing running. A program the script
+ * started inherits the pipes, though (`start "" app.exe` in a batch file,
+ * `app &` in a shell script), and holds them for as long as it runs: a script
+ * that started the show and exited was reported as timed out for that.
+ *
+ * The wait is not time the pipes need. A write to a pipe (Windows) or to the
+ * socket pair Node uses as one (macOS, Linux) is finished when it returns, so
+ * a process that has ended has nothing still on its way, and Node has read
+ * what was waiting by the time it reports the exit. Measured on 2026-12-25
+ * with a started program holding the pipes and up to 1 MB written: in all 225
+ * runs the script's last line was read before its exit was reported, by 0.03
+ * to 1.5 ms on Linux and macOS and by 3 to 7 ms on Windows 11.
+ *
+ * The administrator helper is where the order can turn round: it stops
+ * reading a script's output while this app catches up with what it has sent,
+ * and reports the exit meanwhile. In 516 runs through it the last of the
+ * output came after the exit eight times, by 5 ms and 64 KB at the most. So
+ * this is a margin for a helper that is slow to get its turn on a busy
+ * machine, the same on every system. Only a run whose output is still held
+ * open pays it, and such a run used to wait for its whole Timeout.
+ */
+const EXIT_GRACE_MS = 250;
 /** How much of a failing script's stderr is surfaced as its error. */
 const SCRIPT_ERROR_TAIL_LENGTH = 500;
 
@@ -39,7 +66,9 @@ const SCRIPT_ERROR_TAIL_LENGTH = 500;
  *
  * Tracked so the app can stop its own scripts on quit rather than leaving them
  * orphaned. `Abort` kills the DIRECT child only and fails the run with the
- * given message - see KillDirectChild for why it never kills the tree.
+ * given message - see KillDirectChild for why it never kills the tree. A
+ * script whose process has already ended is not stopped: its run ends with the
+ * result it has.
  */
 interface RunningScript {
   Child: ScriptProcess;
@@ -56,12 +85,24 @@ interface ScriptProcess {
   on(Event: 'spawn', Listener: () => void): unknown;
   on(Event: 'error', Listener: (Err: Error) => void): unknown;
   on(
-    Event: 'close',
+    Event: 'exit' | 'close',
     Listener: (Code: number | null, Signal: NodeJS.Signals | null) => void
   ): unknown;
   kill(Signal?: NodeJS.Signals): boolean;
   exitCode: number | null;
   signalCode: NodeJS.Signals | null;
+}
+
+/** How a script's own process ended: its exit code, or the signal that stopped it. */
+interface ScriptEnd {
+  Code: number | null;
+  Signal: NodeJS.Signals | null;
+}
+
+/** What a script has written while its run was going. */
+interface ScriptOutput {
+  StdOut: string;
+  StdErr: string;
 }
 
 export const RunningScripts = new Set<RunningScript>();
@@ -297,6 +338,74 @@ function CreateConsoleTail(
   };
 }
 
+// Collects what the script writes while its run is going (`Going` answers
+// whether it still is), handing each piece to `OnText` as it arrives.
+//
+// Output keeps being READ after the run has settled, but is discarded. A
+// process the script launched can inherit these pipes and outlive it; if
+// we stopped draining them it would block the moment it wrote, and
+// destroying them would hand it EPIPE - either of which can take down the
+// very show application the script started.
+//
+// No encoding is set on these pipes, so each chunk arrives as a Buffer.
+function CollectOutput(
+  Child: ScriptProcess,
+  Going: () => boolean,
+  OnText: OutputReporter
+): ScriptOutput {
+  const Output: ScriptOutput = { StdOut: '', StdErr: '' };
+  Child.stdout.on('data', (data: Buffer) => {
+    if (!Going()) return;
+    const text = data.toString();
+    Output.StdOut += text;
+    OnText('stdout', text);
+  });
+  Child.stderr.on('data', (data: Buffer) => {
+    if (!Going()) return;
+    const text = data.toString();
+    Output.StdErr += text;
+    OnText('stderr', text);
+  });
+  return Output;
+}
+
+// What a run whose process ended this way failed with, or null when it
+// worked; the log is told which. A non-zero exit is a failed run. Its stderr
+// is usually the reason, so that is what the operator sees; the exit code is
+// the fallback.
+function FailureOf(End: ScriptEnd, Output: ScriptOutput): string | null {
+  if (End.Code === 0) {
+    Logger.success(`Script executed successfully: ${Output.StdOut}`);
+    return null;
+  }
+  const Message =
+    TailText(Output.StdErr) ||
+    (End.Code === null && End.Signal
+      ? `Script was stopped by ${End.Signal}.`
+      : `Script exited with code ${End.Code}.`);
+  Logger.warn(`Script exited non-zero (${End.Code ?? End.Signal}): ${Message}`);
+  return Message;
+}
+
+// Calls `Then` once what a process wrote before it ended has had its chance to
+// arrive (see EXIT_GRACE_MS), and answers how to call that off.
+//
+// A timer alone would not do. It runs before anything is read, so one that
+// came due while this app was busy with something else would end the run
+// ahead of output that had been waiting to be read all along. `Then` is
+// therefore called one turn of the event loop after the timer, which is a turn
+// in which everything that has arrived is read first.
+function AfterExitGrace(Then: () => void): () => void {
+  let Turn: NodeJS.Immediate | null = null;
+  const Timer = setTimeout(() => {
+    Turn = setImmediate(Then);
+  }, EXIT_GRACE_MS);
+  return () => {
+    clearTimeout(Timer);
+    if (Turn) clearImmediate(Turn);
+  };
+}
+
 export async function RunScriptFile(
   ScriptPath: string,
   ExtraArgs: string[] = [],
@@ -312,14 +421,20 @@ export async function RunScriptFile(
   return new Promise((resolve, reject) => {
     const Child = StartScriptProcess(ScriptPath, ExtraArgs, Variables, ThroughHelper);
 
-    // Exactly one outcome per run, whichever of close / error / timeout / quit
-    // gets there first.
+    // Exactly one outcome per run, whichever of close / exit / error / timeout
+    // / quit gets there first.
     let Settled = false;
     let TimeoutTimer: NodeJS.Timeout | null = null;
+    // How the script's own process ended, once it has. That is the run's
+    // result from then on: only its output is still waited for, briefly.
+    let Ended: ScriptEnd | null = null;
+    let StopWaitingForOutput: (() => void) | null = null;
     const Tracked: RunningScript = {
       Child,
       Abort: (Message: string) => {
         if (Settled) return;
+        // It has ended by itself: there is nothing left to stop.
+        if (Ended) return Conclude(Ended);
         KillDirectChild(Child);
         Fail(new Error(Message));
       },
@@ -327,6 +442,7 @@ export async function RunScriptFile(
     const Finish = () => {
       Settled = true;
       if (TimeoutTimer) clearTimeout(TimeoutTimer);
+      if (StopWaitingForOutput) StopWaitingForOutput();
       Tail.Cancel();
       RunningScripts.delete(Tracked);
     };
@@ -340,62 +456,57 @@ export async function RunScriptFile(
       Finish();
       resolve(Output);
     };
+    // The run's result, from how the script's process ended.
+    const Conclude = (End: ScriptEnd) => {
+      if (Settled) return;
+      const Failure = FailureOf(End, Output);
+      if (Failure === null) Succeed(Output.StdOut);
+      else Fail(new Error(Failure));
+    };
     RunningScripts.add(Tracked);
 
     // The process is now live - the server treats the Running stage (progress
     // >= 50) as the spinner state; StatusText from here on is live console tail.
     Child.on('spawn', () => Report(65, 'Running'));
 
-    let StdOut = '';
-    let StdErr = '';
-
     const Tail = CreateConsoleTail(ConsoleFilter, Report);
-
-    // Output keeps being READ after the run has settled, but is discarded. A
-    // process the script launched can inherit these pipes and outlive it; if
-    // we stopped draining them it would block the moment it wrote, and
-    // destroying them would hand it EPIPE - either of which can take down the
-    // very show application the script started.
-    //
-    // No encoding is set on these pipes, so each chunk arrives as a Buffer.
-    Child.stdout.on('data', (data: Buffer) => {
-      if (Settled) return;
-      const text = data.toString();
-      StdOut += text;
-      Tail.Queue(text);
-      if (OnOutput) OnOutput('stdout', text);
-    });
-    Child.stderr.on('data', (data: Buffer) => {
-      if (Settled) return;
-      const text = data.toString();
-      StdErr += text;
-      Tail.Queue(text);
-      if (OnOutput) OnOutput('stderr', text);
-    });
+    const Output = CollectOutput(
+      Child,
+      () => !Settled,
+      (Stream, Text) => {
+        Tail.Queue(Text);
+        if (OnOutput) OnOutput(Stream, Text);
+      }
+    );
 
     Child.on('error', (error) => {
       if (Settled) return;
+      // Only the way to its output has gone (the administrator helper
+      // stopped): the script itself had already ended.
+      if (Ended) return Conclude(Ended);
       Logger.error(`Error executing script: ${error.message}`);
       Fail(error);
     });
 
-    Child.on('close', (code, signal) => {
-      // Stop tailing; the Complete response now owns the final StatusText.
-      if (Settled) return;
-      if (code === 0) {
-        Logger.success(`Script executed successfully: ${StdOut}`);
-        Succeed(StdOut);
-        return;
-      }
-      // A non-zero exit is a failed run. Its stderr is usually the reason, so
-      // that is what the operator sees; the exit code is the fallback.
-      const Message =
-        TailText(StdErr) ||
-        (code === null && signal
-          ? `Script was stopped by ${signal}.`
-          : `Script exited with code ${code}.`);
-      Logger.warn(`Script exited non-zero (${code ?? signal}): ${Message}`);
-      Fail(new Error(Message));
+    // The process has ended and nothing holds its output open any more: the
+    // usual end of a run, and all of its output is in.
+    Child.on('close', (Code, Signal) => Conclude({ Code, Signal }));
+
+    // The process has ended. Unless 'close' comes first, the run ends a moment
+    // from now with what the exit code says: something the script started may
+    // hold its output open, and 'close' waits for that too (see
+    // EXIT_GRACE_MS). The pipes stay open and are still read (see
+    // CollectOutput), and nothing is stopped.
+    Child.on('exit', (Code, Signal) => {
+      if (Settled || Ended) return;
+      const End: ScriptEnd = { Code, Signal };
+      Ended = End;
+      // The Timeout was the script's, and the script has ended within it.
+      if (TimeoutTimer) clearTimeout(TimeoutTimer);
+      StopWaitingForOutput = AfterExitGrace(() => {
+        Logger.log(`Script ended; something it started still has its output open: ${ScriptPath}`);
+        Conclude(End);
+      });
     });
 
     // The script's Timeout is enforced here, so it applies to every run path
@@ -427,7 +538,7 @@ export async function RunScriptFile(
           'The administrator helper had not started the script'
         );
         Child.on('spawn', () => {
-          if (!Settled) ArmScriptTimeout();
+          if (!Settled && !Ended) ArmScriptTimeout();
         });
       } else {
         ArmScriptTimeout();
