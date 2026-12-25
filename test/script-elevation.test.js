@@ -35,8 +35,8 @@ const fs = require('node:fs');
 const {
   BODY,
   FILE,
-  POSIX,
   SERVER_ELEVATED,
+  printed,
   refused,
   settle,
   setup,
@@ -57,7 +57,11 @@ test('a run the server asks for as administrator is started through the helper',
   assert.deepEqual(Request.Args, [...Launcher.args, '--flag', 'two words']);
   assert.equal(Request.Cwd, H.scriptFolder);
   assert.equal(Request.Env.SHOWTRAK_VAR_ROOM, 'Studio 1');
-  assert.equal(Request.Env.PATH, process.env.PATH);
+  // By the name PATH has here: Windows spells it "Path", and the environment
+  // handed over is a plain copy, which holds the name as it is spelt.
+  const PathName = Object.keys(process.env).find((Name) => Name.toUpperCase() === 'PATH');
+  assert.ok(PathName, 'this process has a PATH to hand on');
+  assert.equal(Request.Env[PathName], process.env[PathName]);
   // Its output is the run's output.
   assert.deepEqual(output, [['stdout', 'done as root\n']]);
 });
@@ -149,7 +153,7 @@ test('quitting the app stops it through the helper too', async () => {
 
 // --- Who decides ----------------------------------------------------------------
 
-test("the server's word wins over what the catalog says", { skip: !POSIX }, async () => {
+test("the server's word wins over what the catalog says", async () => {
   // The catalog (older than the operator's last change) still says yes.
   const H = await setup({ script: { Elevated: true } });
   const { result } = await H.run({ Elevated: false, Encrypted: true });
@@ -173,17 +177,17 @@ test('a run nobody said anything about goes by the catalog', async () => {
   }
 });
 
-test('an ordinary script never goes near the helper', { skip: !POSIX }, async () => {
+test('an ordinary script never goes near the helper', async () => {
   for (const options of [undefined, { Elevated: false, Encrypted: true }, { Encrypted: false }]) {
     const H = await setup({ trusted: false });
     const { result, output } = await H.run(options);
     assert.deepEqual(result, [null, true]);
     assert.equal(H.state.spawned.length, 0);
-    assert.deepEqual(output, [['stdout', 'ran-directly\n']]);
+    assert.deepEqual(output, [['stdout', printed('ran-directly')]]);
   }
 });
 
-test('a client that itself runs as administrator just runs it', { skip: !POSIX }, async () => {
+test('a client that itself runs as administrator just runs it', async () => {
   // Nothing to ask the helper for, and nothing new to check: everything this
   // client starts has those rights, as it always has.
   const H = await setup({ mode: 'native', trusted: false, script: { Elevated: true } });

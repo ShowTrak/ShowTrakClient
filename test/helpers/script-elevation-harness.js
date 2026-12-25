@@ -27,7 +27,10 @@ const POSIX = process.platform !== 'win32';
 const PLATFORM_KEY =
   process.platform === 'win32' ? 'Windows' : process.platform === 'darwin' ? 'macOS' : 'Linux';
 const FILE = POSIX ? 'run.sh' : 'run.bat';
-const BODY = POSIX ? '#!/bin/sh\necho ran-directly\n' : '@echo ran-directly\r\n';
+// A script for this system that prints one line, and what a run of it prints.
+const scriptPrinting = (Line) => (POSIX ? `#!/bin/sh\necho ${Line}\n` : `@echo ${Line}\r\n`);
+const printed = (Line) => (POSIX ? `${Line}\n` : `${Line}\r\n`);
+const BODY = scriptPrinting('ran-directly');
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -180,7 +183,9 @@ module.exports = {
   PINNED,
   POSIX,
   SERVER_ELEVATED,
+  printed,
   refused,
+  scriptPrinting,
   settle,
   setup,
 };

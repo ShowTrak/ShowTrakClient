@@ -19,9 +19,16 @@ const {
   PINNED,
   POSIX,
   SERVER_ELEVATED,
+  printed,
   refused,
+  scriptPrinting,
   setup,
 } = require('./helpers/script-elevation-harness');
+
+// Why the tests in which the helper removes something are skipped on Windows.
+const HELPER_REMOVES = POSIX
+  ? false
+  : "the helper is only asked to remove things on macOS and Linux: on Windows what a script run as administrator leaves stays this account's to delete";
 
 // --- What a run as administrator left behind -----------------------------------------
 
@@ -53,26 +60,30 @@ function answerHelper(H, Code, Do = () => {}) {
   return () => clearInterval(Timer);
 }
 
-test('a folder this account cannot empty is removed by the helper', { skip: !POSIX }, async (t) => {
-  const H = await setup();
-  const Stuck = path.join(H.scriptFolder, 'cache');
-  fs.mkdirSync(Stuck);
-  fs.writeFileSync(path.join(Stuck, 'blob'), 'x', 'utf8');
-  const Real = denyRemoval(t, Stuck);
-  const Stop = answerHelper(H, 0, () => Real(Stuck, { recursive: true, force: true }));
-  t.after(Stop);
+test(
+  'a folder this account cannot empty is removed by the helper',
+  { skip: HELPER_REMOVES },
+  async (t) => {
+    const H = await setup();
+    const Stuck = path.join(H.scriptFolder, 'cache');
+    fs.mkdirSync(Stuck);
+    fs.writeFileSync(path.join(Stuck, 'blob'), 'x', 'utf8');
+    const Real = denyRemoval(t, Stuck);
+    const Stop = answerHelper(H, 0, () => Real(Stuck, { recursive: true, force: true }));
+    t.after(Stop);
 
-  await H.Manager.DownloadScripts('127.0.0.1', 1, [H.entry], { Trust: PINNED });
+    await H.Manager.DownloadScripts('127.0.0.1', 1, [H.entry], { Trust: PINNED });
 
-  assert.equal(H.state.spawned.length, 1);
-  const Asked = H.state.spawned[0];
-  assert.equal(Asked.File, '/bin/rm');
-  assert.deepEqual(Asked.Args, ['-rf', '--', fs.realpathSync(H.scriptFolder) + '/cache']);
-  assert.deepEqual(Asked.Env, {});
-  assert.deepEqual(fs.readdirSync(H.scriptFolder), [FILE]);
-});
+    assert.equal(H.state.spawned.length, 1);
+    const Asked = H.state.spawned[0];
+    assert.equal(Asked.File, '/bin/rm');
+    assert.deepEqual(Asked.Args, ['-rf', '--', fs.realpathSync(H.scriptFolder) + '/cache']);
+    assert.deepEqual(Asked.Env, {});
+    assert.deepEqual(fs.readdirSync(H.scriptFolder), [FILE]);
+  }
+);
 
-test('the helper is not asked when there is none', { skip: !POSIX }, async (t) => {
+test('the helper is not asked when there is none', async (t) => {
   for (const Mode of [null, 'native']) {
     const H = await setup({ mode: Mode });
     const Stuck = path.join(H.scriptFolder, 'cache');
@@ -84,43 +95,44 @@ test('the helper is not asked when there is none', { skip: !POSIX }, async (t) =
   }
 });
 
-test('a removal the helper did not manage is still a failure', { skip: !POSIX }, async (t) => {
-  const H = await setup();
-  const Stuck = path.join(H.scriptFolder, 'cache');
-  fs.mkdirSync(Stuck);
-  denyRemoval(t, Stuck);
-  const Stop = answerHelper(H, 1);
-  t.after(Stop);
-  assert.deepEqual(await H._internal.RemoveUnlistedFiles(H.scriptFolder, H.entry.Files), [Stuck]);
-  assert.equal(H.state.spawned.length, 1);
-});
-
 test(
-  'the helper is never asked to remove anything outside the scripts folder',
-  { skip: !POSIX },
+  'a removal the helper did not manage is still a failure',
+  { skip: HELPER_REMOVES },
   async (t) => {
     const H = await setup();
-    const Outside = fs.mkdtempSync(path.join(os.tmpdir(), 'showtrak-elevated-outside-'));
-    const Target = path.join(Outside, 'victim');
-    fs.mkdirSync(Target);
-    denyRemoval(t, Target);
-    await assert.rejects(H._internal.RemoveTree(Target), /EACCES/);
-    // Nor the scripts folder itself, nor something reached through a link out of it.
-    const Root = path.dirname(H.scriptFolder);
-    assert.equal(H._internal.ResolveInsideScriptsDirectory(Root), null);
-    fs.symlinkSync(Outside, path.join(H.scriptFolder, 'out'));
-    assert.equal(
-      H._internal.ResolveInsideScriptsDirectory(path.join(H.scriptFolder, 'out', 'victim')),
-      null
-    );
-    assert.equal(H.state.spawned.length, 0);
-    assert.ok(fs.existsSync(Target));
+    const Stuck = path.join(H.scriptFolder, 'cache');
+    fs.mkdirSync(Stuck);
+    denyRemoval(t, Stuck);
+    const Stop = answerHelper(H, 1);
+    t.after(Stop);
+    assert.deepEqual(await H._internal.RemoveUnlistedFiles(H.scriptFolder, H.entry.Files), [Stuck]);
+    assert.equal(H.state.spawned.length, 1);
   }
 );
 
+test('the helper is never asked to remove anything outside the scripts folder', async (t) => {
+  const H = await setup();
+  const Outside = fs.mkdtempSync(path.join(os.tmpdir(), 'showtrak-elevated-outside-'));
+  const Target = path.join(Outside, 'victim');
+  fs.mkdirSync(Target);
+  denyRemoval(t, Target);
+  await assert.rejects(H._internal.RemoveTree(Target), /EACCES/);
+  // Nor the scripts folder itself, nor something reached through a link out of it.
+  const Root = path.dirname(H.scriptFolder);
+  assert.equal(H._internal.ResolveInsideScriptsDirectory(Root), null);
+  // A junction on Windows: the link to a folder any account may make there.
+  fs.symlinkSync(Outside, path.join(H.scriptFolder, 'out'), 'junction');
+  assert.equal(
+    H._internal.ResolveInsideScriptsDirectory(path.join(H.scriptFolder, 'out', 'victim')),
+    null
+  );
+  assert.equal(H.state.spawned.length, 0);
+  assert.ok(fs.existsSync(Target));
+});
+
 test(
   'deleting every script asks the helper for the one it cannot remove',
-  { skip: !POSIX },
+  { skip: HELPER_REMOVES },
   async (t) => {
     const H = await setup();
     const Stuck = path.join(H.scriptFolder, 'cache');
@@ -135,7 +147,7 @@ test(
   }
 );
 
-test('deleting every script says so when something is left', { skip: !POSIX }, async (t) => {
+test('deleting every script says so when something is left', async (t) => {
   const H = await setup({ mode: null });
   denyRemoval(t, H.scriptFolder);
   await assert.rejects(H.Manager.DeleteScripts(), /Could not delete .*script-1/);
@@ -174,26 +186,22 @@ test('the file that is started has to be one the catalog vouches for', async () 
   assert.match(await refused(H, SERVER_ELEVATED), /not the ones the server has/);
 });
 
-test(
-  "a deployed file that is no longer this account's to write is replaced",
-  { skip: !POSIX },
-  async () => {
-    // A script that ran as administrator rewrote one of its own files: it is
-    // root's now. Read-only stands in for that here.
-    const H = await setup();
-    fs.chmodSync(H.scriptFile, 0o444);
-    assert.throws(() => fs.writeFileSync(H.scriptFile, 'x'), /EACCES|EPERM/);
-    H._internal.WriteDeployedFile(H.scriptFile, Buffer.from('#!/bin/sh\necho new\n'));
-    assert.equal(fs.readFileSync(H.scriptFile, 'utf8'), '#!/bin/sh\necho new\n');
-  }
-);
-
-test('an ordinary run makes no such check, as it never has', { skip: !POSIX }, async () => {
+test("a deployed file that is no longer this account's to write is replaced", async () => {
+  // A script that ran as administrator rewrote one of its own files: it is
+  // root's now. Read-only stands in for that here.
   const H = await setup();
-  fs.writeFileSync(H.scriptFile, '#!/bin/sh\necho edited-locally\n', 'utf8');
+  fs.chmodSync(H.scriptFile, 0o444);
+  assert.throws(() => fs.writeFileSync(H.scriptFile, 'x'), /EACCES|EPERM/);
+  H._internal.WriteDeployedFile(H.scriptFile, Buffer.from('#!/bin/sh\necho new\n'));
+  assert.equal(fs.readFileSync(H.scriptFile, 'utf8'), '#!/bin/sh\necho new\n');
+});
+
+test('an ordinary run makes no such check, as it never has', async () => {
+  const H = await setup();
+  fs.writeFileSync(H.scriptFile, scriptPrinting('edited-locally'), 'utf8');
   const { result, output } = await H.run({ Elevated: false, Encrypted: true });
   assert.deepEqual(result, [null, true]);
-  assert.deepEqual(output, [['stdout', 'edited-locally\n']]);
+  assert.deepEqual(output, [['stdout', printed('edited-locally')]]);
 });
 
 test('no refusal has an em dash in it', async () => {

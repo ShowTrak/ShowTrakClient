@@ -17,11 +17,14 @@ const {
   BODY,
   FILE,
   PINNED,
-  POSIX,
   SERVER_ELEVATED,
   refused,
   setup,
 } = require('./helpers/script-elevation-harness');
+
+// Why the two tests about names in another case are skipped on Linux.
+const CASE_MATTERS =
+  process.platform === 'linux' && 'on Linux a name in another case is another file';
 
 // --- Put right by syncing again ---------------------------------------------------
 
@@ -84,25 +87,21 @@ test('a sync that fails, or does not put it right, leaves the run refused', asyn
   assert.equal(Useless.state.resyncs, 1);
 });
 
-test(
-  'what the sync brings is judged afresh: a script no longer set to run as administrator just runs',
-  { skip: !POSIX },
-  async () => {
-    // The server changed the script since: the sync brings the catalog as it is
-    // now, and the run goes by that.
-    const H = await setup({
-      script: { Elevated: true },
-      resync: async ({ mod, entry }) => {
-        await mod.Manager.SetScripts([{ ...entry, Elevated: false }], { Trusted: true });
-      },
-    });
-    fs.writeFileSync(path.join(H.scriptFolder, 'extra.txt'), 'x', 'utf8');
-    const { result, output } = await H.run({ Encrypted: true });
-    assert.deepEqual(result, [null, true]);
-    assert.equal(H.state.spawned.length, 0, 'not through the helper');
-    assert.match(output.map((Entry) => Entry[1]).join(''), /ran-directly/);
-  }
-);
+test('what the sync brings is judged afresh: a script no longer set to run as administrator just runs', async () => {
+  // The server changed the script since: the sync brings the catalog as it is
+  // now, and the run goes by that.
+  const H = await setup({
+    script: { Elevated: true },
+    resync: async ({ mod, entry }) => {
+      await mod.Manager.SetScripts([{ ...entry, Elevated: false }], { Trusted: true });
+    },
+  });
+  fs.writeFileSync(path.join(H.scriptFolder, 'extra.txt'), 'x', 'utf8');
+  const { result, output } = await H.run({ Encrypted: true });
+  assert.deepEqual(result, [null, true]);
+  assert.equal(H.state.spawned.length, 0, 'not through the helper');
+  assert.match(output.map((Entry) => Entry[1]).join(''), /ran-directly/);
+});
 
 test('a script the sync no longer brings is not run at all', async () => {
   const H = await setup({
@@ -112,7 +111,7 @@ test('a script the sync no longer brings is not run at all', async () => {
   assert.equal(await refused(H, SERVER_ELEVATED), 'Script not found.');
 });
 
-test('an ordinary run syncs nothing, whatever is in the folder', { skip: !POSIX }, async () => {
+test('an ordinary run syncs nothing, whatever is in the folder', async () => {
   const H = await setup({ resync: deployAgain });
   fs.writeFileSync(path.join(H.scriptFolder, 'extra.txt'), 'x', 'utf8');
   assert.deepEqual((await H.run({ Elevated: false, Encrypted: true })).result, [null, true]);
@@ -164,19 +163,16 @@ test('deploying takes away what the server does not list, and nothing it does', 
   assert.ok(fs.existsSync(path.join(Neighbour, 'run.sh')));
 });
 
-test(
-  'a link in the folder is removed as the link it is, never followed',
-  { skip: !POSIX },
-  async () => {
-    const H = await setup();
-    const Outside = fs.mkdtempSync(path.join(os.tmpdir(), 'showtrak-elevated-outside-'));
-    fs.writeFileSync(path.join(Outside, 'keep.txt'), 'mine', 'utf8');
-    fs.symlinkSync(Outside, path.join(H.scriptFolder, 'link'));
-    await H.Manager.DownloadScripts('127.0.0.1', 1, [H.entry], { Trust: PINNED });
-    assert.deepEqual(fs.readdirSync(H.scriptFolder), [FILE]);
-    assert.equal(fs.readFileSync(path.join(Outside, 'keep.txt'), 'utf8'), 'mine');
-  }
-);
+test('a link in the folder is removed as the link it is, never followed', async () => {
+  const H = await setup();
+  const Outside = fs.mkdtempSync(path.join(os.tmpdir(), 'showtrak-elevated-outside-'));
+  fs.writeFileSync(path.join(Outside, 'keep.txt'), 'mine', 'utf8');
+  // A junction on Windows: the link to a folder any account may make there.
+  fs.symlinkSync(Outside, path.join(H.scriptFolder, 'link'), 'junction');
+  await H.Manager.DownloadScripts('127.0.0.1', 1, [H.entry], { Trust: PINNED });
+  assert.deepEqual(fs.readdirSync(H.scriptFolder), [FILE]);
+  assert.equal(fs.readFileSync(path.join(Outside, 'keep.txt'), 'utf8'), 'mine');
+});
 
 test('a catalog that lists no files for a script takes nothing away', async () => {
   const H = await setup({ script: { Files: [] } });
@@ -187,7 +183,7 @@ test('a catalog that lists no files for a script takes nothing away', async () =
 
 test(
   'a name the file system takes for a listed one is that file',
-  { skip: process.platform === 'linux' },
+  { skip: CASE_MATTERS },
   async () => {
     const H = await setup();
     const Listed = [{ ...H.entry.Files[0], Path: FILE.toUpperCase() }];
@@ -235,7 +231,7 @@ test('nothing is taken away by a deploy in which a file failed', async () => {
 
 test(
   'a script folder spelt in another case is still that script',
-  { skip: process.platform === 'linux' },
+  { skip: CASE_MATTERS },
   async () => {
     const H = await setup();
     const Left = await H._internal.RemoveUnlistedScripts(path.dirname(H.scriptFolder), [
