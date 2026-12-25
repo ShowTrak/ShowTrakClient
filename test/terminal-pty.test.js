@@ -144,6 +144,9 @@ test(
       '../Logger': { CreateLogger: () => createSilentLogger() },
       '../Broadcast': { Manager: { emit: () => {}, on: () => {} } },
     });
+    // However this test ends, the shell must not outlive it: one left open
+    // keeps this file's process alive after its last test.
+    t.after(() => Manager.CloseAll('the test is over'));
     const Offer = Manager.Availability(true);
     assert.equal(Offer.Available, true, JSON.stringify(Offer));
 
