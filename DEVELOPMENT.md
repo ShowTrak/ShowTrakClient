@@ -29,7 +29,9 @@ npm run start
 npm run make
 
 # Run the test suite (builds first). On macOS and Linux, a throwaway HOME keeps
-# anything a test writes out of your real profile.
+# anything a test writes out of your real profile. A test that never finishes
+# fails after 60 seconds, and a run that has not ended after ten minutes is
+# stopped with the names of the test files still running (scripts/run-tests.js).
 HOME=$(mktemp -d) npm test
 
 # Run one test file

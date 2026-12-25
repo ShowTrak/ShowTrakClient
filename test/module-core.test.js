@@ -334,7 +334,7 @@ test('USBMonitor formats connected devices and emits callbacks', async () => {
   }
 
   const modulePath = path.join(__dirname, '..', 'dist', 'Modules', 'USBMonitor', 'index.js');
-  const { Manager } = loadWithMocks(modulePath, {
+  const { Manager, _internal } = loadWithMocks(modulePath, {
     '../Logger': {
       CreateLogger: () => createSilentLogger(),
     },
@@ -342,6 +342,11 @@ test('USBMonitor formats connected devices and emits callbacks', async () => {
       WebUSB: FakeWebUSB,
     },
   });
+  // On Windows the device list also asks Plug and Play for each device's state.
+  // Left real, that starts the shared PowerShell host, which stays up for five
+  // idle minutes and keeps this test's process alive for as long, and it adds
+  // the machine's own faulty devices to the list counted below.
+  _internal.QueryWindowsUSBStates = async () => [null, []];
 
   // Importing the module watches nothing and queries nothing.
   assert.equal(lastInstance, null, 'no WebUSB (and so no hotplug watcher) at import');

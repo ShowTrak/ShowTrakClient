@@ -118,13 +118,19 @@ test('the dispatch set wins over the cache', async () => {
   assert.equal(options.env.SHOWTRAK_VAR_GAME_VERSION, 'FRESH');
 });
 
+// The name PATH has in this process's environment. Windows spells it "Path",
+// and only process.env itself finds a variable whatever its case: the block
+// handed to spawn() is a plain copy, which holds the name as it is spelt.
+const PATH_NAME = Object.keys(process.env).find((Name) => Name.toUpperCase() === 'PATH');
+
 test('the inherited environment survives injection', async () => {
   const Manager = await setup({ SHOWTRAK_VAR_A: '1' });
   const options = await spawnOptionsFor(Manager, null);
 
   // Passing `env` means owning the whole block; dropping process.env would
   // strip PATH and every script would fail for reasons that look unrelated.
-  assert.equal(options.env.PATH, process.env.PATH);
+  assert.ok(PATH_NAME, 'this process has a PATH to inherit');
+  assert.equal(options.env[PATH_NAME], process.env[PATH_NAME]);
   assert.equal(options.env.SHOWTRAK_VAR_A, '1');
 });
 
@@ -144,5 +150,5 @@ test('a script runs normally when no variables are defined at all', async () => 
   const Manager = await setup({});
   const options = await spawnOptionsFor(Manager, null);
   // A show with no variables must behave exactly as it did before the feature.
-  assert.equal(options.env.PATH, process.env.PATH);
+  assert.equal(options.env[PATH_NAME], process.env[PATH_NAME]);
 });
