@@ -78,7 +78,11 @@ function RegisterConnect(
   Telemetry: ConnectionTelemetry
 ): void {
   const { Socket: ActiveSocket, IP, Port, Trust, Secure, IsCurrent } = Ctx;
+  // Counts the connections made on this socket: it reconnects by itself.
+  let Connects = 0;
   ActiveSocket.on('connect', async () => {
+    Connects += 1;
+    const ThisConnect = Connects;
     Logger.success(`Connected to server successfully (${Secure ? 'encrypted' : 'not encrypted'})`);
     markConnected(IP, Port, Secure);
     State.transportFailures = 0;
@@ -128,7 +132,11 @@ function RegisterConnect(
       const Release = HoldBusy(60000);
       RunLaunchSequence(ActiveSocket, IP, Port, Trust).finally(Release);
     }
-    await StartTelemetry(ActiveSocket, Telemetry);
+    await StartTelemetry(
+      ActiveSocket,
+      Telemetry,
+      () => IsCurrent() && ActiveSocket.connected && Connects === ThisConnect
+    );
   });
 }
 

@@ -28,7 +28,7 @@ export function clearUpgradeRetry(): void {
 
 function noteUpgradeFailure(): void {
   State.upgradeBackoffMs = NextUpgradeBackoffMs(State.upgradeBackoffMs);
-  State.upgradeNotBefore = Date.now() + State.upgradeBackoffMs;
+  State.upgradeNotBefore = performance.now() + State.upgradeBackoffMs;
 }
 
 // Replace this connection with one on the other transport.
@@ -67,7 +67,7 @@ function AnnounceHandoff(ActiveSocket: ShowTrakSocket): Promise<void> {
 // really answers TLS with it, and only then give up this connection.
 async function TryUpgrade(Ctx: Connection, Offer: SecureTransportOffer): Promise<void> {
   if (State.upgradeInFlight || !Ctx.IsCurrent()) return;
-  const WaitMs = State.upgradeNotBefore - Date.now();
+  const WaitMs = State.upgradeNotBefore - performance.now();
   if (WaitMs > 0) {
     clearUpgradeRetry();
     State.upgradeRetryTimer = setTimeout(() => {

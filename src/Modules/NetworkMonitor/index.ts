@@ -202,6 +202,9 @@ export const Manager = {
     _lastEmitAt = 0;
     _lastInterfaces = [];
     await sampleAndMaybeEmit();
+    // Stopped, or started for another connection, while that first one ran.
+    if (_socket !== Socket) return;
+    if (_timer) clearInterval(_timer);
     // Sampled every second; emits on change, plus a periodic full resync.
     _timer = setInterval(sampleAndMaybeEmit, POLL_INTERVAL_MS);
     Logger.log('NetworkMonitor started');
