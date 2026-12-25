@@ -338,10 +338,13 @@ function loadLinux(connectors) {
   const Entries = [];
   for (const [Name, Spec] of Object.entries(connectors)) {
     Entries.push(Name);
-    const Dir = `/sys/class/drm/${Name}`;
-    if (Spec.status !== undefined) files[`${Dir}/status`] = Spec.status;
-    if (Spec.edid !== undefined) files[`${Dir}/edid`] = Spec.edid;
-    if (Spec.modes !== undefined) files[`${Dir}/modes`] = Spec.modes;
+    // Joined the way the resolver joins them, so the fixture is found whichever
+    // separator the machine running the test uses: on Windows path.join turns
+    // these into \sys\class\drm\..., and the resolver's logic is the same.
+    const Dir = path.join('/sys/class/drm', Name);
+    if (Spec.status !== undefined) files[path.join(Dir, 'status')] = Spec.status;
+    if (Spec.edid !== undefined) files[path.join(Dir, 'edid')] = Spec.edid;
+    if (Spec.modes !== undefined) files[path.join(Dir, 'modes')] = Spec.modes;
   }
   return load({ platform: 'linux', dirs: { '/sys/class/drm': Entries }, files });
 }
