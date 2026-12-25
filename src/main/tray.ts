@@ -11,7 +11,15 @@
 // Configure rather than imported, because app-updater.ts also needs the tray (it
 // destroys it before quitAndInstall) and importing both ways would be a cycle.
 
-import { Menu, Tray, nativeImage, app, dialog, type MenuItemConstructorOptions } from 'electron';
+import {
+  Menu,
+  Tray,
+  nativeImage,
+  app,
+  dialog,
+  type MenuItemConstructorOptions,
+  type MessageBoxOptions,
+} from 'electron';
 import fs from 'fs';
 import path from 'path';
 
@@ -21,7 +29,7 @@ import { Manager as ScriptManager } from '../Modules/ScriptManager';
 import { Manager as Terminal } from '../Modules/Terminal';
 import { Manager as Elevation } from '../Modules/Elevation';
 import { ErrorMessage } from '../Modules/Utils';
-import { openConfigureWindow } from './app-window';
+import { dismissMainWindow, getMainWindow, hasMainWindow, openConfigureWindow } from './app-window';
 
 const Logger = CreateLogger('Tray');
 
@@ -133,6 +141,27 @@ function buildTrayTerminalMenuItems(): MenuItemConstructorOptions[] {
   ];
 }
 
+// Ask somebody who picked a tray item something, and answer with the button.
+//
+// On macOS a question that belongs to no window stops this whole app until it is
+// answered: the machine would be offline in ShowTrak Server, with no script run
+// and nothing reported, for as long as the box stood there. Asked on the config
+// window it stops nothing. A window opened only to ask goes again afterwards,
+// unless `Stay` names the tab that shows what comes of the answer.
+async function askFromTray(Options: MessageBoxOptions, Stay?: 'access'): Promise<number> {
+  if (process.platform !== 'darwin') return (await dialog.showMessageBox(Options)).response;
+  const WasOpen = hasMainWindow() && getMainWindow()?.isVisible() === true;
+  openConfigureWindow(Stay);
+  // The client is not the app in front: without this the window can open behind
+  // whatever is.
+  app.focus({ steal: true });
+  const Window = getMainWindow();
+  if (!Window) return (await dialog.showMessageBox(Options)).response;
+  const { response } = await dialog.showMessageBox(Window, Options);
+  if (!WasOpen && !Stay) dismissMainWindow();
+  return response;
+}
+
 // Said before anybody installs from the tray, as the config window says it
 // next to its own Install button: installing changes how well the machine
 // itself is protected.
@@ -143,34 +172,37 @@ const ELEVATION_INSTALL_CONSEQUENCE =
 // by the app itself: the system's own approval prompt follows, and any failure
 // is said in a box, because whoever clicked is waiting for an answer.
 async function installElevationFromTray(): Promise<void> {
-  // The client has no window of its own on macOS: without this the question
-  // can open behind whatever app is in front.
-  if (process.platform === 'darwin') app.focus({ steal: true });
-  const Confirm = await dialog.showMessageBox({
-    type: 'question',
-    title: 'Install Administrator Helper',
-    message: 'Install the administrator helper?',
-    detail: `${ELEVATION_INSTALL_CONSEQUENCE}\n\nThis machine will ask for administrator approval next.`,
-    buttons: ['Install', 'Cancel'],
-    defaultId: 0,
-    cancelId: 1,
-    noLink: true,
-  });
-  if (Confirm.response !== 0) return;
+  const Answer = await askFromTray(
+    {
+      type: 'question',
+      title: 'Install Administrator Helper',
+      message: 'Install the administrator helper?',
+      detail: `${ELEVATION_INSTALL_CONSEQUENCE}\n\nThis machine will ask for administrator approval next.`,
+      buttons: ['Install', 'Cancel'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    },
+    'access'
+  );
+  if (Answer !== 0) return;
   try {
     await Elevation.Install();
     Logger.log('Administrator helper installed from the tray menu');
   } catch (Err) {
     const Reason = ErrorMessage(Err, 'It was not installed.');
     Logger.warn('Installing the administrator helper from the tray menu failed', Reason);
-    await dialog.showMessageBox({
-      type: 'warning',
-      title: 'Install Administrator Helper',
-      message: 'The administrator helper was not installed.',
-      detail: Reason,
-      buttons: ['OK'],
-      noLink: true,
-    });
+    await askFromTray(
+      {
+        type: 'warning',
+        title: 'Install Administrator Helper',
+        message: 'The administrator helper was not installed.',
+        detail: Reason,
+        buttons: ['OK'],
+        noLink: true,
+      },
+      'access'
+    );
   }
 }
 
@@ -183,8 +215,7 @@ async function stopServiceFromTray(): Promise<void> {
   if (StopQuestionOpen) return;
   StopQuestionOpen = true;
   try {
-    if (process.platform === 'darwin') app.focus({ steal: true });
-    const Confirm = await dialog.showMessageBox({
+    const Answer = await askFromTray({
       type: 'question',
       title: 'Stop Service',
       message: 'Stop ShowTrak Client?',
@@ -195,7 +226,7 @@ async function stopServiceFromTray(): Promise<void> {
       cancelId: 1,
       noLink: true,
     });
-    if (Confirm.response === 0) app.quit();
+    if (Answer === 0) app.quit();
   } finally {
     StopQuestionOpen = false;
   }
