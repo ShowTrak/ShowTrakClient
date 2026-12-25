@@ -127,9 +127,11 @@ export function ProcessesToEnd(Shell: WindowsShell): number[] {
  * thread running, and some 9 MB held, for as long as this program did. So it is
  * told once the shell has gone.
  *
- * Told once only, whoever asks and however often: node-pty closes the
- * pseudo-console each time it is told while the shell runs, and a
- * pseudo-console must not be closed twice.
+ * Told once only, whoever asks and however often. node-pty closes the
+ * pseudo-console every time it is told while the shell runs, and closing one
+ * twice ends this whole program on the spot (heap corruption, exit code
+ * 0xC0000374). The administrator helper could do that, when the client went
+ * away within a second of closing a terminal.
  *
  * Not everything is let go even so. By the time a shell's end is reported,
  * node-pty has forgotten its pseudo-console and can no longer close it: the

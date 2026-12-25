@@ -180,7 +180,8 @@ test('a terminal its holder closed is not ended a second time, by the holder or 
   const Terminal = LetGoWhenShellEnds(fakeTerminal());
   Terminal.kill();
   Terminal.kill();
-  assert.deepEqual(Terminal.Ended, [null], 'closing the pseudo-console twice is an error');
+  // Closed twice, a Windows pseudo-console takes the whole program down with it.
+  assert.deepEqual(Terminal.Ended, [null]);
   Terminal.exit();
   assert.deepEqual(Terminal.Ended, [null]);
 });
@@ -279,5 +280,41 @@ test(
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     assert.equal(threads(), ThreadsBefore, JSON.stringify(process.getActiveResourcesInfo()));
+  }
+);
+
+test(
+  'a running Windows terminal that is told to end twice is ended once',
+  {
+    skip:
+      process.platform !== 'win32'
+        ? 'only on Windows does ending a terminal close a pseudo-console'
+        : HasBinary
+          ? false
+          : 'node-pty has no binary on this machine',
+    timeout: 30000,
+  },
+  async () => {
+    const Load = loadLoader().LoadPty();
+    assert.ok(Load.Module, String(Load.Error));
+    const Terminal = Load.Module.spawn(process.env.ComSpec || 'cmd.exe', [], {
+      name: 'xterm-256color',
+      cols: 80,
+      rows: 24,
+      cwd: os.tmpdir(),
+      env: process.env,
+    });
+    // node-pty holds a request to end a terminal back until its shell has said
+    // something.
+    await new Promise((resolve) => Terminal.onData(resolve));
+    const Exit = new Promise((resolve) => Terminal.onExit(resolve));
+    // What the administrator helper does when the client closes a terminal and
+    // goes away straight after. Passed on twice, the second closes the
+    // pseudo-console a second time, and Windows ends the whole process there
+    // and then (exit code 0xC0000374): no test here would fail, this file would
+    // simply be gone.
+    Terminal.kill();
+    Terminal.kill();
+    await Exit;
   }
 );
