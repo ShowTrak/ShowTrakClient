@@ -86,7 +86,11 @@ test('macOS and Linux load node-pty as resolved, so its own path rewrite lands o
 
 test(
   'a spawn helper that lost its executable bit gets it back',
-  { skip: process.platform === 'win32' },
+  {
+    skip:
+      process.platform === 'win32' &&
+      'Windows keeps no executable bit, and node-pty starts no spawn helper there',
+  },
   (t) => {
     const { EnsureHelperIsExecutable } = loadLoader();
     const Dir = fs.mkdtempSync(path.join(os.tmpdir(), 'showtrak-pty-'));

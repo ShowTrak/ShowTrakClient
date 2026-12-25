@@ -9,6 +9,10 @@ const path = require('node:path');
 
 const { findBinary, makeHelpersExecutable, stageNodePty } = require('../scripts/stage-node-pty');
 
+// Why the tests that set the spawn helper's executable bit are skipped on Windows.
+const NO_EXECUTABLE_BIT =
+  process.platform === 'win32' && 'Windows keeps no executable bit to set or to read back';
+
 function touch(File, Mode = 0o644) {
   fs.mkdirSync(path.dirname(File), { recursive: true });
   fs.writeFileSync(File, 'x', { mode: Mode });
@@ -96,7 +100,7 @@ test('a macOS package keeps the library and its own binaries, nothing else', (t)
 
 test(
   'the spawn helper leaves packaging executable, however it arrived',
-  { skip: process.platform === 'win32' },
+  { skip: NO_EXECUTABLE_BIT },
   (t) => {
     const { Build, Pty } = stage(t);
     const Helper = path.join(Pty, 'prebuilds', 'darwin-arm64', 'spawn-helper');
@@ -179,7 +183,7 @@ test('a build from source is preferred over a prebuilt binary, as node-pty itsel
 
 test(
   'every spawn helper found is made executable, and counted once',
-  { skip: process.platform === 'win32' },
+  { skip: NO_EXECUTABLE_BIT },
   (t) => {
     const { Pty } = stage(t, { built: true });
     assert.equal(makeHelpersExecutable(Pty), 2);

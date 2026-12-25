@@ -146,7 +146,7 @@ test('a helper with nothing to do stops by itself, but never while something is 
 
 test(
   'a temporary folder too deep for a socket does not stop the helper being started',
-  { skip: !POSIX },
+  { skip: POSIX ? false : 'Windows meets on a named pipe, which has no folder to be too deep' },
   async (t) => {
     // A socket's whole path can be about a hundred characters. This account's
     // temporary folder can be longer than that by itself.
