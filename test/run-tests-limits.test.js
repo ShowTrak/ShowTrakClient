@@ -31,11 +31,14 @@ function suite(files) {
 
 /** Run scripts/run-tests.js in `dir` and resolve with how it ended and what it printed. */
 function runTests(dir, args, env = {}) {
-  const Env = { ...process.env, ...env };
+  const Env = { ...process.env };
   // This file is itself running under `node --test`, which marks its test
   // processes with this variable; a `node --test` that inherits it takes itself
   // for one of them and runs nothing.
   delete Env.NODE_TEST_CONTEXT;
+  // The deadline of the run this file is part of is not the one under test.
+  delete Env.SHOWTRAK_TEST_DEADLINE_MS;
+  Object.assign(Env, env);
   return new Promise((resolve) => {
     execFile(
       process.execPath,

@@ -27,8 +27,8 @@ const DEFAULT_DEADLINE_MS = 10 * 60_000;
 // How long `node --test` gets to report and end once the stuck files are gone.
 const REPORT_GRACE_MS = 15_000;
 
-/** The run's deadline in milliseconds; 0 for none. */
-function DeadlineMs(Value = process.env.SHOWTRAK_TEST_DEADLINE_MS) {
+/** The run's deadline in milliseconds, from what SHOWTRAK_TEST_DEADLINE_MS holds; 0 for none. */
+function DeadlineMs(Value) {
   if (Value === undefined || Value === '') return DEFAULT_DEADLINE_MS;
   const Parsed = Number(Value);
   return Number.isFinite(Parsed) && Parsed >= 0 ? Parsed : DEFAULT_DEADLINE_MS;
@@ -192,7 +192,7 @@ function Main() {
   const StartedMs = Date.now();
   const Runner = spawn(process.execPath, TestArgs(process.argv.slice(2)), { stdio: 'inherit' });
 
-  const LimitMs = DeadlineMs();
+  const LimitMs = DeadlineMs(process.env.SHOWTRAK_TEST_DEADLINE_MS);
   // Set when the deadline stopped the run: what to print last, where a reader looks first.
   let Stopped = null;
   const Deadline = LimitMs
