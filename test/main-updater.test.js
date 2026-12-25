@@ -557,10 +557,13 @@ test(
 );
 
 // --- The tray's "Check for Updates" -------------------------------------------
+//
+// These two follow electron-updater as well, and are skipped on Windows for the
+// reason the channel tests are (ELECTRON_UPDATER_ONLY).
 
 test(
   'a check from the tray opens the config window, then checks exactly as its button does',
-  { skip: process.platform === 'win32' },
+  { skip: ELECTRON_UPDATER_ONLY },
   async () => {
     const calls = [];
     const pushes = [];
@@ -596,7 +599,7 @@ test(
 
 test(
   'a check from the tray still runs when the config window cannot be opened',
-  { skip: process.platform === 'win32' },
+  { skip: ELECTRON_UPDATER_ONLY },
   async () => {
     const calls = [];
     const { updater } = recordingUpdater(calls);
