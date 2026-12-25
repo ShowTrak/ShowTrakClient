@@ -40,6 +40,14 @@ const IDENTIFY_IDS = [
 ];
 const COUNTDOWN_IDS = ['script-name', 'countdown', 'cancel'];
 
+// The countdown overlay starts a one-second ticker the moment it is loaded and
+// only stops it at zero or on cancel. A real one outlives the test that started
+// it and keeps this file's process alive for up to 30 seconds after its last
+// test, so every test gets a mock ticker, which afterEach throws away.
+test.beforeEach(() => {
+  mock.timers.enable({ apis: ['setInterval'] });
+});
+
 test.afterEach(() => {
   mock.timers.reset();
   clearDom();
@@ -260,7 +268,6 @@ test('an unusable countdown falls back to ten seconds, never to zero', () => {
 });
 
 test('the countdown ticks down once a second', () => {
-  mock.timers.enable({ apis: ['setInterval'] });
   const D = bootCountdown({ script: 's', seconds: 3 });
 
   assert.equal(D.el('countdown').textContent, '3');
@@ -273,7 +280,6 @@ test('the countdown ticks down once a second', () => {
 test('the countdown stops at zero rather than going negative', () => {
   // The main process owns the real expiry; a renderer showing "-4" makes the
   // window look broken at the exact moment it matters.
-  mock.timers.enable({ apis: ['setInterval'] });
   const D = bootCountdown({ script: 's', seconds: 2 });
 
   mock.timers.tick(10_000);
@@ -307,7 +313,6 @@ test('other keys do not abort', () => {
 test('cancelling stops the ticker, so the display freezes where it was', () => {
   // A countdown that keeps running after the operator aborted suggests the
   // abort did not take.
-  mock.timers.enable({ apis: ['setInterval'] });
   const D = bootCountdown({ script: 's', seconds: 30 });
 
   mock.timers.tick(1000);
