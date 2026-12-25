@@ -191,8 +191,8 @@ test('a file that is still running at the deadline is named and stopped, with wh
   assert.equal(Run.code, 1, Run.Stdout + Run.Stderr);
   assert.equal(Run.signal, null, 'run-tests.js ended by itself');
   assert.match(Run.Stderr, /had not finished after 3 seconds and was stopped/);
-  assert.match(Run.Stderr, /Test files still running:\r?\n {2}keeps-running\.test\.js\r?\n/);
-  assert.doesNotMatch(Run.Stderr, / {2}passes\.test\.js/, 'only the stuck file is named');
+  assert.match(Run.Stderr, /Test files still running:\r?\n {2}\S*keeps-running\.test\.js\r?\n/);
+  assert.doesNotMatch(Run.Stderr, / {2}\S*passes\.test\.js/, 'only the stuck file is named');
   // What was queued behind the stuck file is still reported.
   assert.match(Run.Stdout, /passes, and leaves a timer and a process behind/);
   assert.match(Run.Stdout, /pass 2\b/);
