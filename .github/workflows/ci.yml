@@ -2,19 +2,24 @@ name: CI
 
 on:
   push:
+    # Dependabot branches are tested by their pull request; without this every Dependabot commit ran twice.
+    branches-ignore: ['dependabot/**']
   pull_request:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # One run per branch or pull request: a newer push replaces the older run. main and the beta lines
+  # keep a run for every commit, because a release waits for the run of one exact commit.
+  group: ci-${{ github.ref }}-${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/beta/')) && github.sha || 'head' }}
   cancel-in-progress: true
 
 jobs:
   quality:
-    name: Lint, typecheck & test
+    name: Lint, format, typecheck & coverage
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Checkout
@@ -48,30 +53,48 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      # pretest runs the full build, so this also covers `npm run build`.
-      - name: Test
-        run: npm test
+      # The tests themselves run in the `test` job below, on every platform. This
+      # job only builds what the coverage run needs: dist/ and dist-test/.
+      - name: Build
+        run: npm run build && npm run build:test-renderer
 
       # Reported, never enforced. There is deliberately no coverage threshold
       # here - the number is published so a drop is visible in the PR, not used
-      # as a gate, so `continue-on-error` keeps a c8 hiccup from failing a run
-      # whose tests already passed above.
+      # as a gate, so `continue-on-error` keeps a c8 hiccup, or a test that
+      # fails, from failing this job: the `test` job is what gates on the tests.
       #
       # --ignore-scripts skips pretest:coverage, which would otherwise `clean`
-      # and rebuild everything a second time; the Test step above already built
+      # and rebuild everything a second time; the Build step above already built
       # dist/ and dist-test/ in this same job.
       - name: Coverage (reported, non-gating)
         run: npm run test:coverage --ignore-scripts
         continue-on-error: true
 
-  # The Raspberry Pi build runs this code on ARM64 Linux, with the linux-arm64
-  # usb binary; the job above tests on x64 only.
-  test-arm64:
-    name: Test (ARM64 Linux)
-    runs-on: ubuntu-24.04-arm
+  test:
+    name: Test (${{ matrix.os }})
+    # Every platform the app ships on. The Windows and macOS code paths (script
+    # launching and quoting, the PowerShell host, install prompts, the updater)
+    # otherwise run for the first time on a user's machine.
+    strategy:
+      fail-fast: false
+      matrix:
+        # ubuntu-24.04-arm is the Raspberry Pi build's platform: ARM64 Linux, with
+        # the linux-arm64 usb binary.
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    # scripts/run-tests.js stops a stuck suite itself after ten minutes and says
+    # which test files were stuck; this is the backstop for everything else.
+    # Windows runners are markedly slower, hence the headroom.
     timeout-minutes: 25
 
     steps:
+      # Windows runners check out with CRLF line endings by default, which would
+      # make every test that reads a fixture or a source file see different
+      # bytes than the other platforms.
+      - name: Keep LF line endings
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
       - name: Checkout
         uses: actions/checkout@v7
         with:
@@ -84,6 +107,7 @@ jobs:
           cache: npm
 
       - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libudev-dev
