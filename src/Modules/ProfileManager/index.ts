@@ -10,7 +10,7 @@ import { Manager as HardwareIdentityManager } from '../HardwareIdentity';
 import { ParseMacWitness } from '../HardwareIdentity/fingerprint';
 import { ReadIdentityToken, type Unverified } from '../Utils';
 import { IsRecord } from '@showtrak/protocol/common';
-import { ReplaceFileSync } from '@showtrak/protocol/runtime';
+import { ReadTextFileSync, ReplaceFileSync } from '../Utils/held-files';
 
 const Logger = CreateLogger('ProfileManager');
 
@@ -57,7 +57,7 @@ function NormalizeManualServer(Host: unknown, Port: unknown): ManualServer | nul
 function ReadManualServerFromDisk(): ManualServer | null {
   if (!fs.existsSync(ManualServerPath)) return null;
   try {
-    const Parsed: unknown = JSON.parse(fs.readFileSync(ManualServerPath, 'utf-8'));
+    const Parsed: unknown = JSON.parse(ReadTextFileSync(ManualServerPath));
     if (!IsRecord(Parsed)) return null;
     const Stored: Unverified<ManualServer> = Parsed;
     return NormalizeManualServer(Stored.Host, Stored.Port);
@@ -339,7 +339,7 @@ function JudgeIdentity(Profile: ClientProfile, Live: ResolvedIdentity): ClientPr
 // Profile.json as it is now, or null when it cannot be used as a profile.
 function ReadProfileFile(): ClientProfile | null {
   try {
-    const Parsed: unknown = JSON.parse(fs.readFileSync(ProfilePath, 'utf-8'));
+    const Parsed: unknown = JSON.parse(ReadTextFileSync(ProfilePath));
     // Profile.json is this module's own file (WriteProfileFile), so its fields
     // are taken as written; a damaged one fails the UUID check and is reset, as
     // it always has been.
@@ -398,7 +398,7 @@ export const Manager = {
     if (!Profile) {
       Logger.error('Profile.json cannot be used; resetting it.');
       await Manager.ForceResetProfile();
-      Profile = JSON.parse(fs.readFileSync(ProfilePath, 'utf-8')) as ClientProfile;
+      Profile = JSON.parse(ReadTextFileSync(ProfilePath)) as ClientProfile;
     }
 
     Profile = await ReconcileIdentity(Profile);

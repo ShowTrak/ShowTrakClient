@@ -10,14 +10,11 @@ import fs from 'fs';
 import path from 'path';
 
 import type { UpdateChannelState } from '@showtrak/protocol/client';
-import {
-  NormalizeUpdateChannel,
-  ReplaceFileSync,
-  type UpdateChannel,
-} from '@showtrak/protocol/runtime';
+import { NormalizeUpdateChannel, type UpdateChannel } from '@showtrak/protocol/runtime';
 import { Manager as AppDataManager } from '../AppData';
 import { CreateLogger } from '../Logger';
 import type { Unverified } from '../Utils';
+import { ReadTextFileSync, ReplaceFileSync } from '../Utils/held-files';
 
 const Logger = CreateLogger('UpdateChannel');
 
@@ -29,7 +26,7 @@ export const Manager = {
   Get(): UpdateChannel {
     try {
       const Raw = JSON.parse(
-        fs.readFileSync(ChannelPath(), 'utf8')
+        ReadTextFileSync(ChannelPath())
       ) as Unverified<UpdateChannelState> | null;
       return NormalizeUpdateChannel(Raw && Raw.Channel);
     } catch {

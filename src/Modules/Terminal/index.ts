@@ -21,7 +21,7 @@ import type {
   TerminalOpenResult,
 } from '@showtrak/protocol';
 import type { TerminalPreferenceState } from '@showtrak/protocol/client';
-import { ReplaceFileSync } from '@showtrak/protocol/runtime';
+import { ReadTextFileSync, ReplaceFileSync } from '../Utils/held-files';
 import { Manager as AppDataManager } from '../AppData';
 import { Manager as BroadcastManager } from '../Broadcast';
 import { Config } from '../Config';
@@ -211,7 +211,7 @@ export const Manager = {
   IsAllowed(): boolean {
     try {
       const Raw = JSON.parse(
-        fs.readFileSync(PreferencePath(), 'utf8')
+        ReadTextFileSync(PreferencePath())
       ) as Unverified<TerminalPreferenceState> | null;
       return !(Raw && Raw.Allowed === false);
     } catch {
