@@ -162,6 +162,20 @@ async function restartService(reason: string): Promise<void> {
   }
 }
 
+// For the start of the app, beside Main(): a start does not wait for a firmware
+// that is slow to say which machine this is. When it says so later, and this
+// turns out to be a copy of another machine's disk, the service is started again
+// under this machine's own UUID.
+async function settleIdentity(): Promise<void> {
+  try {
+    if (!(await ProfileManager.SettleIdentity())) return;
+    Logger.warn('This machine has another identity than it started with; restarting the service');
+    await restartService('identity-settled');
+  } catch (Err) {
+    Logger.error('Could not settle the identity of this machine', Err);
+  }
+}
+
 async function BootWithStoredSettings(): Promise<void> {
   const Profile = await ProfileManager.GetProfile();
   // Main() only reaches here once it has verified Adopted + Server.IP + Port,
@@ -233,5 +247,6 @@ export {
   isServiceReinitializing,
   restartService,
   restartServiceAfter,
+  settleIdentity,
   stopService,
 };

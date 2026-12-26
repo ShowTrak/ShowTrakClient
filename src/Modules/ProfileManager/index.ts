@@ -109,7 +109,9 @@ function BuildIdentityBlock(Identity: ResolvedIdentity): ProfileIdentity {
 /**
  * Write a fresh, unadopted profile and drop any manual server. The UUID is this
  * machine's own hardware identity rather than a new random one, so a reset is
- * idempotent w.r.t. the UUID and never orphans the client on its server.
+ * idempotent w.r.t. the UUID and does not orphan the client on its server (but
+ * for one still on an identity from its network cards, which moves to its
+ * firmware's here).
  */
 async function WriteFreshProfile(): Promise<ClientProfile> {
   const Identity = await HardwareIdentityManager.Resolve({ ForNewIdentity: true });
@@ -130,6 +132,17 @@ function IsMacSource(Source: unknown): Source is 'mac' | 'vmmac' {
 function MacSetsOverlap(CachedWitness: unknown, LiveWitness: unknown): boolean {
   const CachedMacs = ParseMacWitness(CachedWitness);
   return ParseMacWitness(LiveWitness).some((Mac) => CachedMacs.includes(Mac));
+}
+
+// Whether these can be the cards of one machine, for the one time that is all
+// there is to go by: nothing but cards added, or nothing but cards gone. When
+// each set has one the other lacks, a card they share may as well be a USB
+// adapter that went from one machine to the next.
+function CouldBeTheSameCards(CachedWitness: unknown, LiveWitness: unknown): boolean {
+  const Cached = ParseMacWitness(CachedWitness);
+  const Live = ParseMacWitness(LiveWitness);
+  if (!Cached.length || !Live.length) return false;
+  return Cached.every((Mac) => Live.includes(Mac)) || Live.every((Mac) => Cached.includes(Mac));
 }
 
 function Rederived(Profile: ClientProfile, Live: ResolvedIdentity): ClientProfile {
@@ -217,7 +230,7 @@ function JudgeFirmwareForNicIdentity(
 
   const SameMachine = IsPinned
     ? Cached.PinnedWitness === Live.Witness
-    : MacSetsOverlap(Cached.Witness, Nics);
+    : CouldBeTheSameCards(Cached.Witness, Nics);
   if (!SameMachine) {
     Logger.warn(
       `This identity was made from the network cards of another machine (disk clone${
@@ -323,18 +336,43 @@ function JudgeIdentity(Profile: ClientProfile, Live: ResolvedIdentity): ClientPr
   return Profile;
 }
 
+// Profile.json as it is now, or null when it cannot be used as a profile.
+function ReadProfileFile(): ClientProfile | null {
+  try {
+    const Parsed: unknown = JSON.parse(fs.readFileSync(ProfilePath, 'utf-8'));
+    // Profile.json is this module's own file (WriteProfileFile), so its fields
+    // are taken as written; a damaged one fails the UUID check and is reset, as
+    // it always has been.
+    const Profile = IsRecord(Parsed) ? (Parsed as ClientProfile) : null;
+    return Profile?.UUID?.length ? Profile : null;
+  } catch (Err) {
+    // A truncated/corrupt profile used to throw straight out of GetProfile and
+    // take the app down with it.
+    Logger.error('Profile.json is unreadable.', Err);
+    return null;
+  }
+}
+
 // The profile, rewritten only when its identity actually changed.
 async function ReconcileIdentity(Profile: ClientProfile): Promise<ClientProfile> {
   const Live = await HardwareIdentityManager.Resolve();
-  let Judged = JudgeIdentity(Profile, Live);
-  // A UUID is never replaced on the strength of an answer the firmware had no
-  // time to give: it is asked again, with the time that needs.
-  if (Judged.UUID !== Profile.UUID) {
-    const Sure = await HardwareIdentityManager.Resolve({ ForNewIdentity: true });
-    if (Sure.UUID !== Live.UUID) Judged = JudgeIdentity(Profile, Sure);
+  const Judged = JudgeIdentity(Profile, Live);
+  if (Judged.UUID === Profile.UUID) {
+    if (Judged !== Profile) WriteProfileFile(Judged);
+    return Judged;
   }
-  if (Judged !== Profile) WriteProfileFile(Judged);
-  return Judged;
+
+  // A UUID is never replaced on the strength of an answer the firmware had no
+  // time to give: it is asked again, with the time that needs. The profile may
+  // have been written in the meantime, so it is read again too.
+  const Sure = await HardwareIdentityManager.Resolve({ ForNewIdentity: true });
+  const Current = ReadProfileFile() ?? Profile;
+  // The firmware knows this identity but is silent: kept, as one made from the
+  // firmware is.
+  if (Sure.Source !== 'firmware' && Current.Identity?.PinnedSource === 'firmware') return Current;
+  const Decided = JudgeIdentity(Current, Sure);
+  if (Decided !== Current) WriteProfileFile(Decided);
+  return Decided;
 }
 
 export const Manager = {
@@ -353,21 +391,12 @@ export const Manager = {
       Logger.log('Default Profile.json created.');
     }
 
-    let Profile: ClientProfile | null;
-    try {
-      const Parsed: unknown = JSON.parse(fs.readFileSync(ProfilePath, 'utf-8'));
-      // Profile.json is this module's own file (WriteProfileFile), so its fields
-      // are taken as written; a damaged one fails the UUID check below and is
-      // reset, as it always has been.
-      Profile = IsRecord(Parsed) ? (Parsed as ClientProfile) : null;
-    } catch (Err) {
-      // A truncated/corrupt profile used to throw straight out of GetProfile and
-      // take the app down with it.
-      Logger.error('Profile.json is unreadable; resetting it.', Err);
-      Profile = null;
-    }
-
-    if (!Profile || !Profile.UUID || !Profile.UUID.length) {
+    // The first look at the hardware takes a while. It is waited for before the
+    // profile is read, so that what is judged is the profile as it is then.
+    await HardwareIdentityManager.Resolve();
+    let Profile = ReadProfileFile();
+    if (!Profile) {
+      Logger.error('Profile.json cannot be used; resetting it.');
       await Manager.ForceResetProfile();
       Profile = JSON.parse(fs.readFileSync(ProfilePath, 'utf-8')) as ClientProfile;
     }
@@ -378,6 +407,22 @@ export const Manager = {
     // The self-heal above (ForceResetProfile + re-read) guarantees a UUID, which
     // ClientProfile cannot express because raw Profile.json may lack one.
     return AttachManualServer(Profile) as ResolvedClientProfile;
+  },
+
+  /**
+   * Give the firmware the time to answer after a first look that did not wait
+   * for it, and judge the profile by that. For the background, once per run:
+   * a start does not wait for this, but a copy of another machine's disk goes by
+   * that machine's UUID until the firmware has answered. Resolves true when the
+   * profile has another UUID because of it.
+   */
+  async SettleIdentity(): Promise<boolean> {
+    const { UUID } = await Manager.GetProfile();
+    await HardwareIdentityManager.Resolve({ ForNewIdentity: true });
+    const Settled = await Manager.GetProfile();
+    if (Settled.UUID === UUID) return false;
+    BroadcastManager.emit('ProfileUpdated', Settled);
+    return true;
   },
 
   async ForceResetProfile(): Promise<void> {

@@ -100,7 +100,7 @@ import {
 import { checkForUpdatesFromTray } from './main/app-updater';
 import { registerBroadcastBridge } from './main/broadcast-bridge';
 import { registerIpcHandlers } from './main/ipc-handlers';
-import { Main, stopService } from './main/service-lifecycle';
+import { Main, settleIdentity, stopService } from './main/service-lifecycle';
 import { Manager as ScriptManager } from './Modules/ScriptManager';
 import { Manager as Elevation } from './Modules/Elevation';
 import { Manager as Terminal } from './Modules/Terminal';
@@ -177,6 +177,7 @@ app.whenReady().then(async () => {
   }
 
   Main();
+  void settleIdentity();
 
   // Everything the client loads at startup is loaded by now. Node only writes
   // the compile cache at a clean exit otherwise, which a power cut or a hard
