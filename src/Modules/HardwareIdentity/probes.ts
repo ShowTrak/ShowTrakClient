@@ -13,7 +13,23 @@ import type { VirtualMachineEvidence } from './fingerprint';
 
 const PROBE_TIMEOUT_MS = 5000;
 
-/** Injectable command runner; resolves null on any failure. */
+/**
+ * What asking the firmware came to. A machine that says it has no id (or lets
+ * us read none) has answered, and will say the same next time. One that ran out
+ * of time, or whose tool failed, has not: it may well answer when asked again.
+ */
+export interface FirmwareAnswer {
+  Id: string | null;
+  Answered: boolean;
+}
+
+const NO_FIRMWARE_ID: FirmwareAnswer = { Id: null, Answered: true };
+const NO_ANSWER: FirmwareAnswer = { Id: null, Answered: false };
+
+/**
+ * Injectable command runner. Resolves null when the command gave no answer (it
+ * ran out of time or failed), and '' when this machine has no such command.
+ */
 export type CommandRunner = (
   command: string,
   args: string[],
@@ -35,7 +51,7 @@ function runCommand(
         args,
         { timeout, maxBuffer: 1024 * 1024, windowsHide: true },
         (error, stdout) => {
-          if (error) return resolve(null);
+          if (error) return resolve(error.code === 'ENOENT' ? '' : null);
           resolve(typeof stdout === 'string' ? stdout : String(stdout));
         }
       );
@@ -61,13 +77,16 @@ function parseWindowsUUID(stdout: string | null): string | null {
   return value || null;
 }
 
-async function getWindowsFirmwareId(exec: CommandRunner = runCommand): Promise<string | null> {
+async function getWindowsFirmwareId(
+  exec: CommandRunner = runCommand,
+  timeout: number = PROBE_TIMEOUT_MS
+): Promise<FirmwareAnswer> {
   const stdout = await exec(
     'powershell.exe',
     ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_PS_COMMAND],
-    { timeout: PROBE_TIMEOUT_MS }
+    { timeout }
   );
-  return parseWindowsUUID(stdout);
+  return stdout === null ? NO_ANSWER : { Id: parseWindowsUUID(stdout), Answered: true };
 }
 
 // ---------------------------------------------------------------------------
@@ -79,11 +98,12 @@ function parseMacUUID(stdout: string | null): string | null {
   return match ? (match[1] ?? '').trim() || null : null;
 }
 
-async function getMacFirmwareId(exec: CommandRunner = runCommand): Promise<string | null> {
-  const stdout = await exec('ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice'], {
-    timeout: PROBE_TIMEOUT_MS,
-  });
-  return parseMacUUID(stdout);
+async function getMacFirmwareId(
+  exec: CommandRunner = runCommand,
+  timeout: number = PROBE_TIMEOUT_MS
+): Promise<FirmwareAnswer> {
+  const stdout = await exec('ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice'], { timeout });
+  return stdout === null ? NO_ANSWER : { Id: parseMacUUID(stdout), Answered: true };
 }
 
 // ---------------------------------------------------------------------------
@@ -151,21 +171,26 @@ export function GetVirtualMachineEvidence(
   }
 }
 
-// Dispatch to the correct platform probe. Fail-soft: never throws.
-export async function GetFirmwareId(platform: string = os.platform()): Promise<string | null> {
+// Dispatch to the correct platform probe, which gets `timeout` ms to answer.
+// Fail-soft: never throws.
+export async function GetFirmwareId(
+  timeout: number = PROBE_TIMEOUT_MS,
+  platform: string = os.platform()
+): Promise<FirmwareAnswer> {
   try {
     switch (platform) {
       case 'win32':
-        return await getWindowsFirmwareId();
+        return await getWindowsFirmwareId(runCommand, timeout);
       case 'darwin':
-        return await getMacFirmwareId();
+        return await getMacFirmwareId(runCommand, timeout);
       case 'linux':
-        return getLinuxFirmwareId();
+        // Plain file reads: an unreadable one is unreadable however long we wait.
+        return { Id: getLinuxFirmwareId(), Answered: true };
       default:
-        return null;
+        return NO_FIRMWARE_ID;
     }
   } catch (_error) {
-    return null;
+    return NO_ANSWER;
   }
 }
 
