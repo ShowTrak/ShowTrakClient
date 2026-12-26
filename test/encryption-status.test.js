@@ -89,7 +89,7 @@ test('connection events fold into the link status, pushed only when it changes',
 
 // --- Adoption ----------------------------------------------------------------------
 
-async function adoptWith(Info, { pinResult = { Certificate: 'PEM' } } = {}) {
+async function adoptWith(Info, { usable = true, answers = true, during, adopt, again } = {}) {
   const Order = [];
   let socket;
   const Handlers = new Map();
@@ -111,18 +111,31 @@ async function adoptWith(Info, { pinResult = { Certificate: 'PEM' } } = {}) {
       '../ServerTrust': {
         Manager: {
           Clear: () => Order.push(['Clear']),
-          Pin: (Offer, Options) => {
-            Order.push(['Pin', Offer, Options]);
-            return pinResult;
+          Prepare: (Offer, Options) => {
+            if (!Offer) return null;
+            Order.push(['Prepare', Offer, Options]);
+            return usable ? { Certificate: Offer.Certificate } : null;
           },
+          Probe: async (IP, Port, Trust) => {
+            Order.push(['Probe', IP, Port, Trust]);
+            if (during) await during({ Manager, Handlers });
+            return answers;
+          },
+          Save: (Trust) => Order.push(['Save', Trust]),
         },
       },
       '../ProfileManager': {
-        Manager: { Adopt: async (...Args) => Order.push(['Adopt', ...Args]) },
+        Manager: {
+          Adopt: async (...Args) => {
+            Order.push(['Adopt', ...Args]);
+            if (adopt) await adopt();
+          },
+        },
       },
     });
     await Manager.Init('uuid-1', '10.0.0.10', 3000, { ServerIdentity: 'server-token' });
     await Handlers.get('Adopt')(Info);
+    if (again) await Handlers.get('Adopt')(Info);
     await Manager.Terminate();
   } finally {
     global.setInterval = OriginalSetInterval;
@@ -144,9 +157,67 @@ test('adoption by a server that encrypts pins its certificate before the profile
   const { Order } = await adoptWith({ Secure: Offer });
   assert.deepEqual(
     Order.map((O) => O[0]),
-    ['Clear', 'Pin', 'Adopt', 'Broadcast']
+    ['Clear', 'Prepare', 'Probe', 'Save', 'Adopt', 'Broadcast']
   );
-  assert.deepEqual(Order[1], ['Pin', Offer, { ServerIdentity: 'server-token' }]);
+  assert.deepEqual(Order[1], ['Prepare', Offer, { ServerIdentity: 'server-token' }]);
+  assert.deepEqual(Order[2], ['Probe', '10.0.0.10', 3000, { Certificate: 'PEM' }]);
+});
+
+test('a server that offers a certificate and does not answer TLS is adopted without a pin', async () => {
+  // A pinned client never goes back to plain HTTP by itself: behind something
+  // that lets no TLS through it would stay offline.
+  const { Order } = await adoptWith({ Secure: { Certificate: 'PEM' } }, { answers: false });
+  assert.deepEqual(
+    Order.map((O) => O[0]),
+    ['Clear', 'Prepare', 'Probe', 'Adopt', 'Broadcast']
+  );
+});
+
+test('told twice that it is adopted, it acts on it once', async () => {
+  const Info = { Secure: { Certificate: 'PEM' } };
+  const { Order } = await adoptWith(Info, {
+    during: ({ Handlers }) => Handlers.get('Adopt')(Info),
+  });
+  assert.equal(Order.filter((O) => O[0] === 'Adopt').length, 1);
+});
+
+test('told again after it was adopted, it does nothing: the pin it has is in use by then', async () => {
+  const { Order } = await adoptWith({ Secure: { Certificate: 'PEM' } }, { again: true });
+  assert.equal(Order.filter((O) => O[0] === 'Clear').length, 1);
+});
+
+test('an adoption that could not be saved is taken up the next time it is told', async () => {
+  let Times = 0;
+  const { Order } = await adoptWith(
+    { Secure: { Certificate: 'PEM' } },
+    {
+      again: true,
+      adopt: async () => {
+        Times += 1;
+        if (Times === 1) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+      },
+    }
+  );
+  assert.deepEqual(Order.map((O) => O[0]).slice(-6), [
+    'Clear',
+    'Prepare',
+    'Probe',
+    'Save',
+    'Adopt',
+    'Broadcast',
+  ]);
+  assert.equal(Order.filter((O) => O[0] === 'Broadcast').length, 1);
+});
+
+test('an adoption overtaken by another server, or a restart, changes nothing', async () => {
+  const { Order } = await adoptWith(
+    { Secure: { Certificate: 'PEM' } },
+    { during: ({ Manager }) => Manager.Terminate() }
+  );
+  assert.deepEqual(
+    Order.map((O) => O[0]),
+    ['Clear', 'Prepare', 'Probe']
+  );
 });
 
 test('adoption by an older server pins nothing, and drops any earlier pin', async () => {
@@ -163,10 +234,10 @@ test('adoption by an older server pins nothing, and drops any earlier pin', asyn
 });
 
 test('an offer that cannot be pinned does not stop the adoption', async () => {
-  const { Order } = await adoptWith({ Secure: { Certificate: 'junk' } }, { pinResult: null });
+  const { Order } = await adoptWith({ Secure: { Certificate: 'junk' } }, { usable: false });
   assert.deepEqual(
     Order.map((O) => O[0]),
-    ['Clear', 'Pin', 'Adopt', 'Broadcast']
+    ['Clear', 'Prepare', 'Adopt', 'Broadcast']
   );
 });
 

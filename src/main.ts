@@ -103,6 +103,7 @@ import { registerIpcHandlers } from './main/ipc-handlers';
 import { Main, stopService } from './main/service-lifecycle';
 import { Manager as ScriptManager } from './Modules/ScriptManager';
 import { Manager as Elevation } from './Modules/Elevation';
+import { Manager as Terminal } from './Modules/Terminal';
 import { DisposeAll as DisposePowerShellHosts } from './Modules/PowerShell';
 import { Configure as ConfigureTray, createTray } from './main/tray';
 
@@ -192,6 +193,9 @@ app.on('window-all-closed', () => {
   // terminate the process when the last overlay window closes.
 });
 
+// Whether a Live Terminal shell was there when this app was asked to quit.
+let hadShellsAtQuit = false;
+
 app.on('before-quit', () => {
   setAppQuitRequested(true);
   // No discovery retry or restart may start once we are on the way out.
@@ -203,6 +207,13 @@ app.on('before-quit', () => {
     if (Stopped > 0) Logger.log(`Stopped ${Stopped} running script(s) on quit`);
   } catch (Err) {
     Logger.warn('Failed to stop running scripts during quit', String(Err));
+  }
+  // A shell never outlives its connection, nor this app. Before the helper is let
+  // go, which is what ends one it runs.
+  try {
+    if (Terminal.EndForQuit()) hadShellsAtQuit = true;
+  } catch (Err) {
+    Logger.warn('Failed to end the Live Terminal session during quit', String(Err));
   }
   // The administrator helper is let go: it ends once it has passed that on.
   try {
@@ -222,6 +233,17 @@ app.on('before-quit', () => {
   } catch (Err) {
     Logger.debug('PowerShell host shutdown failed during quit', String(Err));
   }
+});
+
+// The last thing this app hears of itself. node-pty (1.1.0) cannot be shut down
+// with a shell it started still there, or only just gone: it waits for one that
+// does not end, for ever, and reports one that ends to a runtime no longer there
+// to be told, which aborts the app. Either way an update that asked the app to quit
+// would not get a clean end. So with a shell open at the time it ends outright,
+// which leaves nothing undone by now and also closes the terminal on a shell that
+// was not this account's to kill (root's).
+app.on('quit', () => {
+  if (hadShellsAtQuit || Terminal.HasLivingShells()) process.kill(process.pid, 'SIGKILL');
 });
 
 // macOS Dock-icon click. Only relevant to the no-tray fallback, which created a

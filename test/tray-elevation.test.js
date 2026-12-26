@@ -31,8 +31,9 @@ function loadTray({
     electron: {
       app: { quit: () => {}, focus: () => {} },
       dialog: {
-        showMessageBox: async (Options) => {
-          Dialogs.push(Options);
+        // With or without the window it belongs to (see tray-stop-service.test.js).
+        showMessageBox: async (...Args) => {
+          Dialogs.push(Args.at(-1));
           return { response: Answers.length ? Answers.shift() : 0 };
         },
       },
@@ -57,7 +58,12 @@ function loadTray({
         },
       },
     },
-    './app-window': { openConfigureWindow: (Tab) => Calls.push(`openConfigureWindow ${Tab}`) },
+    './app-window': {
+      openConfigureWindow: (Tab) => Calls.push(`openConfigureWindow ${Tab}`),
+      dismissMainWindow: () => Calls.push('dismissMainWindow'),
+      getMainWindow: () => ({ isVisible: () => true }),
+      hasMainWindow: () => true,
+    },
   });
   return { Tray, Dialogs, Calls };
 }
@@ -66,6 +72,9 @@ const only = (Items) => {
   assert.equal(Items.length, 1);
   return Items[0];
 };
+
+// On macOS the question is asked on the config window, which is opened for it.
+const notOpening = (Calls) => Calls.filter((Call) => Call !== 'openConfigureWindow access');
 
 // Lets the install flow (two awaited dialogs around an awaited Install) finish.
 const settle = () => new Promise((Resolve) => setTimeout(Resolve, 0));
@@ -148,7 +157,7 @@ test('install asks first, says what it gives away, and installs on Install', asy
   assert.equal(Dialogs.length, 1, 'no second box when it worked');
   assert.match(Dialogs[0].detail, /administrator rights without a password/);
   assert.deepEqual(Dialogs[0].buttons, ['Install', 'Cancel']);
-  assert.deepEqual(Calls, ['Install']);
+  assert.deepEqual(notOpening(Calls), ['Install']);
 });
 
 test('Cancel installs nothing', async () => {
@@ -156,7 +165,7 @@ test('Cancel installs nothing', async () => {
   only(Tray.buildTrayElevationMenuItems()).click();
   await settle();
   assert.equal(Dialogs.length, 1);
-  assert.deepEqual(Calls, []);
+  assert.deepEqual(notOpening(Calls), []);
 });
 
 test('a failed install is said, with the reason', async () => {

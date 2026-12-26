@@ -1,5 +1,7 @@
 import { io } from 'socket.io-client';
 
+import type { SecureTransportOffer } from '@showtrak/protocol';
+
 import type { ShowTrakSocket } from '../../types/socket';
 import { CreateLogger } from '../Logger';
 import { Config } from '../Config';
@@ -15,6 +17,9 @@ const Logger = CreateLogger('AdoptionClient');
 let Socket: ShowTrakSocket | null = null;
 let adoptionHeartbeatInterval: NodeJS.Timeout | null = null;
 
+// How long the adopting server gets to answer over TLS (see Adopt).
+const TLS_PROBE_TIMEOUT_MS = 3000;
+
 // When the identify overlay is dismissed locally (esc/click) while this client
 // is still pending adoption, notify the server so it clears identify state.
 // Guarded for unit tests that provide a partial BroadcastManager mock.
@@ -28,6 +33,38 @@ function clearHeartbeatInterval(): void {
   if (adoptionHeartbeatInterval) {
     clearInterval(adoptionHeartbeatInterval);
     adoptionHeartbeatInterval = null;
+  }
+}
+
+/**
+ * A server that encrypts sends its certificate with the adoption, so the first
+ * adopted connection is already over TLS. Anything left from a previous adoption
+ * goes first: this may be a different server.
+ *
+ * Pinned only once the server has answered with it, as MainClient does: a pinned
+ * client never goes back to plain HTTP by itself, so behind something that lets
+ * no TLS through it would never be seen again. Not answered, it is adopted over
+ * plain HTTP, where the server's offer is tried again.
+ */
+async function PinAdoptingServer(
+  IP: string,
+  Port: number,
+  Offer: SecureTransportOffer | null | undefined,
+  ServerIdentity: string | null,
+  Superseded: () => boolean
+): Promise<void> {
+  ServerTrust.Clear();
+  const Trust = ServerTrust.Prepare(Offer, { ServerIdentity });
+  if (!Trust) return;
+  const Answers = await ServerTrust.Probe(IP, Port, Trust, TLS_PROBE_TIMEOUT_MS);
+  if (Superseded()) return;
+  if (Answers) {
+    ServerTrust.Save(Trust);
+    Logger.log("Pinned the adopting server's certificate");
+  } else {
+    Logger.warn(
+      'The adopting server offered an encrypted connection but did not answer one; starting on plain HTTP'
+    );
   }
 }
 
@@ -55,7 +92,7 @@ export const Manager = {
 
     if (Socket) Socket.disconnect();
 
-    Socket = io(`http://${IP}:${Port}`, {
+    const ThisSocket: ShowTrakSocket = io(`http://${IP}:${Port}`, {
       autoConnect: true,
       transports: ['websocket'],
       query: {
@@ -63,6 +100,7 @@ export const Manager = {
         Adopted: false,
       },
     });
+    Socket = ThisSocket;
 
     // Example: Listen for connection
     Socket.on('connect', async () => {
@@ -94,17 +132,25 @@ export const Manager = {
       BroadcastManager.emit('HideIdentifyOverlay');
     });
 
+    let Adopting = false;
     Socket.on('Adopt', async (Info) => {
       Logger.log('Adopt command received');
-      // A server that encrypts sends its certificate with the adoption, so the
-      // first adopted connection is already over TLS. Anything left from a
-      // previous adoption goes first: this may be a different server.
-      ServerTrust.Clear();
-      if (Info && Info.Secure && ServerTrust.Pin(Info.Secure, { ServerIdentity })) {
-        Logger.log("Pinned the adopting server's certificate");
+      // Said again while the first is being acted on.
+      if (Adopting) return;
+      Adopting = true;
+      try {
+        // Another server, or none, was settled on meanwhile.
+        const Superseded = () => Socket !== ThisSocket;
+        await PinAdoptingServer(IP, Port, Info && Info.Secure, ServerIdentity, Superseded);
+        if (Superseded()) return;
+        await ProfileManager.Adopt(IP, Port, { ServerIdentity });
+        BroadcastManager.emit('ReinitializeService');
+      } catch (Err) {
+        // The profile could not be written, say. Tried again when the server next
+        // says it: when the operator adopts it again, or on another connection.
+        Adopting = false;
+        Logger.error('Could not take up the adoption:', Err);
       }
-      await ProfileManager.Adopt(IP, Port, { ServerIdentity });
-      BroadcastManager.emit('ReinitializeService');
     });
 
     // Identify mode also works before adoption so an operator can locate a

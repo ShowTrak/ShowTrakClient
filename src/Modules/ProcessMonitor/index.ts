@@ -411,6 +411,9 @@ export const Manager = {
     clearMonitorInterval();
     resetBaseline();
     await pollOnce(true);
+    // Stopped, or started for another connection, while that first one ran.
+    if (activeSocket !== (Socket || null)) return;
+    clearMonitorInterval();
     monitorInterval = setInterval(() => {
       pollOnce(false).catch(() => {
         Logger.warn('Running applications poll failed');

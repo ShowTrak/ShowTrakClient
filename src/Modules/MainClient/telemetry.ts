@@ -280,32 +280,45 @@ export function CreateConnectionTelemetry(ActiveSocket: ShowTrakSocket): Connect
 /**
  * The first reports on a fresh connection, a second apart, and then the
  * monitors that report for themselves. The tail of the connect handler.
+ *
+ * Given up as soon as the connection is not `StillWanted`: one that dropped or
+ * was replaced (the switch to TLS, a second or two after the first connection)
+ * has a successor doing the same. There is one of each monitor, and it reports
+ * to whichever socket it was last given: handed the old one last, it would go on
+ * reporting to that for as long as the new connection stood.
  */
 export async function StartTelemetry(
   ActiveSocket: ShowTrakSocket,
-  { Heartbeat, SysInfo, ReportNetworkInterfaces }: ConnectionTelemetry
+  { Heartbeat, SysInfo, ReportNetworkInterfaces }: ConnectionTelemetry,
+  StillWanted: () => boolean
 ): Promise<void> {
+  const Next = async (): Promise<boolean> => {
+    await Wait(1000);
+    return StillWanted();
+  };
   Heartbeat();
-  await Wait(1000);
+  if (!(await Next())) return;
   SysInfo();
-  await Wait(1000);
+  if (!(await Next())) return;
   UpdateDeviceList();
-  await Wait(1000);
+  if (!(await Next())) return;
   // Forced: a reconnecting client must resend its list even when the
   // hardware has not changed, because this server may never have seen it.
   UpdateDisplayList(true);
-  await Wait(1000);
+  if (!(await Next())) return;
   ReportNetworkInterfaces();
   try {
     await ProcessMonitor.Start(ActiveSocket);
   } catch (_error) {
     Logger.warn('Failed to start process monitor on connect');
   }
+  if (!StillWanted()) return;
   try {
     await NetworkMonitor.Start(ActiveSocket);
   } catch (_error) {
     Logger.warn('Failed to start network monitor on connect');
   }
+  if (!StillWanted()) return;
   // Not awaited: on Windows the first sample compiles the Core Audio shim,
   // which can take a couple of seconds, and nothing after this waits on it.
   AudioMonitor.Start(ActiveSocket).catch(() => {

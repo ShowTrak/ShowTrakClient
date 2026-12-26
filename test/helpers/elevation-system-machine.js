@@ -130,14 +130,22 @@ function either(...Answers) {
 
 // sudo, asked the two things the probe asks: may this account start this
 // command (`-l`), and may it start anything at all (`true`), without a password?
-function sudo({ Rule = false, Everything = false } = {}) {
+//
+// `Listing`: what `sudo -l` prints for an administrator's account that has some
+// rule needing no password. sudo then also says of any command that it is
+// allowed, without asking for the password that running it would take.
+function sudo({ Rule = false, Everything = false, Listing = null } = {}) {
   const Refused = { Code: 1, Stderr: 'sudo: a password is required\n' };
+  let Command = '';
   return (File, Args) => {
     if (path.posix.basename(File) !== 'sudo') return null;
     if (Args.includes('-l')) {
-      return Rule || Everything
-        ? { Code: 0, Stdout: `${Args.slice(Args.indexOf('--') + 1).join(' ')}\n` }
-        : Refused;
+      if (!Rule && !Everything && Listing === null) return Refused;
+      if (Args.includes('--')) {
+        Command = Args.slice(Args.indexOf('--') + 1).join(' ');
+        return { Code: 0, Stdout: `${Command}\n` };
+      }
+      return { Code: 0, Stdout: Listing ?? listedAs(Command.replace(/ (?!-)/g, '\\ ')) };
     }
     return Everything ? { Code: 0 } : Refused;
   };
@@ -179,6 +187,17 @@ const INSTALLED = { Installed: true, CanInstall: false, CanRemove: true };
 const argumentsOf = (Calls) => Calls.map((Call) => [Call.File, ...Call.Args]);
 const writtenTo = (Written, File) => Written.find((Entry) => Entry.File === File);
 
+// What `sudo -l` prints for an account with that one rule besides its own right
+// to run anything with a password.
+function listedAs(Rule) {
+  return [
+    'User tk may run the following commands on studio:',
+    '    (ALL) ALL',
+    `    (root) NOPASSWD: ${Rule}`,
+    '',
+  ].join('\n');
+}
+
 module.exports = {
   FIVE_MINUTES,
   GROUPS_ADMINISTRATOR,
@@ -200,6 +219,7 @@ module.exports = {
   argumentsOf,
   assertProbe,
   createMachine,
+  listedAs,
   either,
   program,
   sudo,

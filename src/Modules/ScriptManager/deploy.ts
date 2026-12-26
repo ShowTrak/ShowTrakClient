@@ -130,6 +130,50 @@ export async function DeployFile(
   return null;
 }
 
+// Names are compared as the file system compares them: `Run.bat` is `run.bat` on
+// Windows and macOS, and on macOS an accented letter is the same whether it is
+// written as one character or as a letter and an accent.
+function FoldName(Name: string): string {
+  if (process.platform === 'linux') return Name;
+  return (process.platform === 'darwin' ? Name.normalize('NFC') : Name).toLowerCase();
+}
+
+/**
+ * What this client put in a script's folder: relative paths as the catalog spells
+ * them, each with the checksum it had. Null for a folder, and for a file the server
+ * gave no checksum for.
+ */
+export type DeployedRecord = Map<string, string | null>;
+
+// The record of these files having arrived: each of them, and every folder on the
+// way to it.
+export function RecordFiles(Files: ScriptCatalogWireEntry['Files']): DeployedRecord {
+  const Names = new Map<string, string>();
+  const Record: DeployedRecord = new Map();
+  for (const File of Array.isArray(Files) ? Files : []) {
+    if (!File || typeof File.Path !== 'string') continue;
+    const Parts = NormalizeRelativePath(File.Path).split('/').filter(Boolean);
+    for (let Depth = 1; Depth <= Parts.length; Depth += 1) {
+      const Name = Parts.slice(0, Depth).join('/');
+      if (!Names.has(FoldName(Name))) Names.set(FoldName(Name), Name);
+      const IsFile = Depth === Parts.length && File.Type !== 'directory';
+      Record.set(Names.get(FoldName(Name)) ?? Name, (IsFile && File.Checksum) || null);
+    }
+  }
+  return Record;
+}
+
+// Every path a script's catalog entry lists, as they are compared (FoldName).
+function ListedNames(Files: ScriptCatalogWireEntry['Files']): Set<string> {
+  return new Set([...RecordFiles(Files).keys()].map(FoldName));
+}
+
+// `Older` with `Newer` over it, a name that is only spelt differently being one.
+export function MergeRecords(Older: DeployedRecord, Newer: DeployedRecord): DeployedRecord {
+  const Known = new Set([...Newer.keys()].map(FoldName));
+  return new Map([...[...Older].filter(([Name]) => !Known.has(FoldName(Name))), ...Newer]);
+}
+
 // What is in a script's folder that the catalog does not list for it: a file
 // an older version of the script had, one the script wrote for itself, or one
 // something else put there. Answers their full paths, outermost first (a
@@ -140,23 +184,12 @@ export async function DeployFile(
 // `./helper` takes whatever is there. For one that runs as administrator
 // that is somebody else's file run as administrator.
 //
-// Names are compared as the file system compares them (`Run.bat` is
-// `run.bat` on Windows and macOS). A link is looked at as the link it is and
-// never followed.
+// A link is looked at as the link it is and never followed.
 export function FindUnlistedFiles(
   Folder: string,
   Files: ScriptCatalogWireEntry['Files']
 ): string[] {
-  const Fold = (Name: string): string => (process.platform === 'linux' ? Name : Name.toLowerCase());
-  // Every listed path, and every folder on the way to it.
-  const Listed = new Set<string>();
-  for (const File of Array.isArray(Files) ? Files : []) {
-    if (!File || typeof File.Path !== 'string') continue;
-    const Parts = NormalizeRelativePath(File.Path).split('/').filter(Boolean);
-    for (let Depth = 1; Depth <= Parts.length; Depth += 1) {
-      Listed.add(Fold(Parts.slice(0, Depth).join('/')));
-    }
-  }
+  const Listed = ListedNames(Files);
   const Unlisted: string[] = [];
   const Walk = (Directory: string, Relative: string): void => {
     let Entries: fs.Dirent[];
@@ -168,7 +201,7 @@ export function FindUnlistedFiles(
     for (const Entry of Entries) {
       const Name = Relative ? `${Relative}/${Entry.name}` : Entry.name;
       const Full = path.join(Directory, Entry.name);
-      if (!Listed.has(Fold(Name))) Unlisted.push(Full);
+      if (!Listed.has(FoldName(Name))) Unlisted.push(Full);
       else if (Entry.isDirectory()) Walk(Full, Name);
     }
   };
@@ -260,6 +293,9 @@ export function RemoveThroughHelper(Target: string): Promise<void> {
 
 // Take away what the catalog does not list for a script, so its folder holds
 // the server's files and nothing else. Answers what could not be removed.
+//
+// For a script that runs as administrator: what lies beside it is then run
+// with those rights (FindUnlistedFiles). For any other, see RemoveDroppedFiles.
 export async function RemoveUnlistedFiles(
   Folder: string,
   Files: ScriptCatalogWireEntry['Files']
@@ -279,6 +315,55 @@ export async function RemoveUnlistedFiles(
   return Left;
 }
 
+// The same for a script that does not run as administrator, and only for what
+// this client itself put there: `Deployed` is what it recorded the last time, and
+// a file in it that the catalog no longer lists was dropped from the script on the
+// server. Anything else in the folder is the script's own - its log, its settings,
+// what it keeps between runs - or somebody put it there on purpose, and it stays,
+// as it does in every release before 3.32.0. So does a file that was changed after
+// it was put there: a script may ship its settings and then write to them. A folder
+// goes only once it is empty. Answers what could not be removed.
+export async function RemoveDroppedFiles(
+  Folder: string,
+  Files: ScriptCatalogWireEntry['Files'],
+  Deployed: DeployedRecord
+): Promise<DeployedRecord> {
+  const Listed = ListedNames(Files);
+  const Left: DeployedRecord = new Map();
+  // Deepest first, so a folder is looked at after what was in it.
+  const Depth = (Name: string): number => Name.split('/').length;
+  const Dropped = [...Deployed]
+    .filter(([Name]) => !Listed.has(FoldName(Name)))
+    .sort(([A], [B]) => Depth(B) - Depth(A));
+  for (const [Name, Checksum] of Dropped) {
+    // Inside the scripts directory by where it really is: a folder on the way
+    // may have been replaced by a link.
+    const Named = ResolveListedFile(Folder, Name);
+    const Full = Named && ResolveInsideScriptsDirectory(Named);
+    if (!Full) continue;
+    try {
+      const Found = fs.lstatSync(Full);
+      if (Found.isDirectory()) fs.rmdirSync(Full);
+      else if (Found.isFile() && Checksum && (await ChecksumFile(Full)) === Checksum) {
+        fs.rmSync(Full);
+      } else {
+        Logger.log(`Kept ${Full}: no longer on the server, but not as it was deployed either`);
+        continue;
+      }
+      Logger.log(`Removed ${Full}: no longer one of the script's files on the server`);
+    } catch (Err) {
+      // Gone already, or a folder with something of the script's own in it.
+      const Code = (Err as NodeJS.ErrnoException).code || '';
+      if (['ENOENT', 'ENOTDIR', 'ENOTEMPTY', 'EEXIST'].includes(Code)) continue;
+      Left.set(Name, Checksum);
+      Logger.warn(
+        `Could not remove ${Full}, which is no longer one of the script's files on the server: ${(Err as Error).message}`
+      );
+    }
+  }
+  return Left;
+}
+
 // Take away the folders of scripts the server no longer has. `Scripts` is
 // the whole catalog, and a script that is not in it cannot be run from
 // anywhere, so its files are only something left lying about. Names are
@@ -288,10 +373,9 @@ export async function RemoveUnlistedScripts(
   ScriptsDirectory: string,
   Scripts: ScriptCatalogWireEntry[]
 ): Promise<string[]> {
-  const Fold = (Name: string): string => (process.platform === 'linux' ? Name : Name.toLowerCase());
   const Listed = new Set<string>();
   for (const Script of Scripts) {
-    if (Script && typeof Script.ID === 'string') Listed.add(Fold(Script.ID.trim()));
+    if (Script && typeof Script.ID === 'string') Listed.add(FoldName(Script.ID.trim()));
   }
   let Entries: string[];
   try {
@@ -301,7 +385,7 @@ export async function RemoveUnlistedScripts(
   }
   const Left: string[] = [];
   for (const Name of Entries) {
-    if (Listed.has(Fold(Name))) continue;
+    if (Listed.has(FoldName(Name))) continue;
     const Full = path.join(ScriptsDirectory, Name);
     try {
       await RemoveTree(Full);

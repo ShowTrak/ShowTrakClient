@@ -64,7 +64,7 @@ test(
   'a folder this account cannot empty is removed by the helper',
   { skip: HELPER_REMOVES },
   async (t) => {
-    const H = await setup();
+    const H = await setup({ script: { Elevated: true } });
     const Stuck = path.join(H.scriptFolder, 'cache');
     fs.mkdirSync(Stuck);
     fs.writeFileSync(path.join(Stuck, 'blob'), 'x', 'utf8');

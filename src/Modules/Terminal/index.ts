@@ -65,6 +65,9 @@ let active: ActiveSession | null = null;
 // of its own, and takes a moment to come up. Dropped (and what it started,
 // ended) if the session is closed or replaced before it has.
 let opening: { ID: string } | null = null;
+// The shells this app started itself and has not seen the end of, closed
+// sessions among them: a shell is given a few seconds to go.
+const living = new Set<Session>();
 
 function PreferencePath(): string {
   return path.join(AppDataManager.GetProfileDirectory(), 'Terminal.json');
@@ -190,6 +193,10 @@ function Begin(
     ),
   };
   active = Entry;
+  if (!Shell.Helper) {
+    for (const Earlier of living) if (!Earlier.IsRunning()) living.delete(Earlier);
+    living.add(Entry.Session);
+  }
   NoteSessions();
   Logger.log(
     `Live Terminal session opened by the server (${Shell.Label})` +
@@ -373,6 +380,22 @@ export const Manager = {
     active = null;
     NoteSessions();
     Entry.Session.Close(Reason);
+  },
+
+  /**
+   * The app is quitting, or being replaced by its update: end every shell now.
+   * True when there were any, and the app must then end outright (see main.ts).
+   */
+  EndForQuit(): boolean {
+    const HadShells = Manager.HasLivingShells();
+    Manager.CloseAll('client-disconnected');
+    for (const Session of living) Session.Kill('client-disconnected');
+    return HadShells;
+  },
+
+  /** Whether a shell started by this app has not ended. */
+  HasLivingShells(): boolean {
+    return [...living].some((Session) => Session.IsRunning());
   },
 
   ActiveCount(): number {

@@ -167,6 +167,71 @@ function ShellQuote(Text: string): string {
   return `'${Text.replace(/'/g, `'\\''`)}'`;
 }
 
+/**
+ * Whether what `sudo -l` lists lets this very command run as root without a
+ * password. A command that is only allowed proves nothing by itself: an
+ * administrator's account may run anything (with its password), and sudo says so
+ * without asking for one as soon as the account has any rule that needs none,
+ * whatever that rule is for - another program's, or this helper's from a folder
+ * the client has since been moved out of.
+ *
+ * Read as sudo reads it: the last rule for the command decides, and a tag holds
+ * for the rest of its line. To a program, sudo breaks a long line at a space,
+ * wherever that is, and goes on eight spaces in.
+ */
+export function ListsHelperRule(Listing: string, Command: HelperCommand): boolean {
+  let WithoutPassword = false;
+  for (const Line of Listing.replace(/\r?\n {8}/g, ' ').split(/\r?\n/)) {
+    const [, RunAs, Entries] = /^ {4}\(([^)]*)\)(.*)$/.exec(Line) ?? [];
+    if (!RunAs || !Entries || !IsForRoot(RunAs)) continue;
+    let NoPassword = false;
+    for (const Entry of Entries.split(/(?<!\\),/)) {
+      let Text = Entry.trim();
+      for (let Tag = SUDO_TAG.exec(Text); Tag; Tag = SUDO_TAG.exec(Text)) {
+        if (Tag[1] === 'NOPASSWD') NoPassword = true;
+        if (Tag[1] === 'PASSWD') NoPassword = false;
+        Text = Text.slice(Tag[0].length);
+      }
+      const Forbidden = Text.startsWith('!');
+      if (IsRuleFor(Forbidden ? Text.slice(1) : Text, Command)) {
+        WithoutPassword = NoPassword && !Forbidden;
+      }
+    }
+  }
+  return WithoutPassword;
+}
+
+const SUDO_TAG = /^([A-Z_]+):\s*/;
+
+// Whom a rule lets the account be: `root`, `ALL : ALL`, `www-data, root : adm`.
+function IsForRoot(RunAs: string): boolean {
+  const Users = RunAs.replace(/:.*$/, '')
+    .split(',')
+    .map((User) => User.trim());
+  return !Users.includes('!root') && Users.some((User) => ['ALL', 'root', '#0'].includes(User));
+}
+
+// A rule's command, printed as it was written: with a backslash before a space or
+// a comma, and with wildcards (ours has `?` for a space, for a sudo that takes no
+// backslash there: see SudoersOptions). One that names no arguments allows any;
+// `""` allows none.
+function IsRuleFor(Text: string, Command: HelperCommand): boolean {
+  if (Text === 'ALL') return true;
+  const [, File, Args] = /^((?:\\.|[^\\\s])+)\s*(.*)$/.exec(Text) ?? [];
+  if (!File || !WildcardPattern(File, '[^/]').test(Command.File)) return false;
+  if (!Args) return true;
+  return WildcardPattern(Args === '""' ? '' : Args, '.').test(Command.Args.join(' '));
+}
+
+function WildcardPattern(Text: string, AnyCharacter: string): RegExp {
+  const Source = Text.replace(/\\(.)|([\s\S])/g, (_All, Escaped?: string, Plain?: string) => {
+    if (Plain === '?') return AnyCharacter;
+    if (Plain === '*') return `${AnyCharacter}*`;
+    return (Escaped ?? Plain ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  });
+  return new RegExp(`^${Source}$`);
+}
+
 async function ProbePosix(Facts: SystemFacts): Promise<HelperProbe> {
   const Sudo = FindSudo(Facts);
   if (!Sudo || Facts.Uid === null) {
@@ -185,9 +250,10 @@ async function ProbePosix(Facts: SystemFacts): Promise<HelperProbe> {
   // let through for a few minutes on the strength of that, and it would look
   // exactly like a rule that needs no password (their sign-in is left as it
   // is: with a command, -k only looks past it).
-  const [Allowed, Everything] = await Promise.all([
+  const [Allowed, Everything, Listed] = await Promise.all([
     Facts.Run(Sudo, ['-n', '-k', '-l', '--', Command.File, ...Command.Args]),
     Facts.Run(Sudo, ['-n', '-k', 'true']),
+    Facts.Run(Sudo, ['-n', '-k', '-l']),
   ]);
   if (Everything.Code === 0) {
     return {
@@ -199,7 +265,8 @@ async function ProbePosix(Facts: SystemFacts): Promise<HelperProbe> {
       ManualCommand: null,
     };
   }
-  if (Allowed.Code === 0) {
+  // A sudo that will not list its rules leaves only the first answer to go by.
+  if (Allowed.Code === 0 && (Listed.Code !== 0 || ListsHelperRule(Listed.Stdout, Command))) {
     return {
       Installed: true,
       CanInstall: false,

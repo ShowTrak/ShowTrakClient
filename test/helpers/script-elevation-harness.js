@@ -76,7 +76,7 @@ async function setup({
 
   // autoSpawn: whether the helper reports the program started, a moment later.
   const state = { mode, encrypted, autoSpawn: true, spawned: [], children: [] };
-  const mod = loadWithMocks(MODULE_PATH, {
+  const mocks = {
     '../Logger': { CreateLogger: () => createSilentLogger() },
     '../Broadcast': { Manager: { emit: () => {} } },
     '../AppData': {
@@ -101,7 +101,10 @@ async function setup({
     },
     // The real checksums: the check of the files on disk is the point.
     '@showtrak/protocol/runtime': Runtime,
-  });
+  };
+  // The module afresh over the same folders: the client started again.
+  const restart = () => loadWithMocks(MODULE_PATH, mocks);
+  const mod = restart();
 
   const entry = {
     ID: 'script-1',
@@ -159,7 +162,7 @@ async function setup({
     return { result: await Running, output };
   };
 
-  return { ...mod, state, entry, scriptFolder, scriptFile, run };
+  return { ...mod, mod, state, entry, scriptFolder, scriptFile, profileDir, run, restart };
 }
 
 const SERVER_ELEVATED = { Elevated: true, Encrypted: true };

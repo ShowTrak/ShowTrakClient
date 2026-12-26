@@ -222,3 +222,48 @@ test('sizes are whole numbers within sane bounds, with a default for nonsense', 
   assert.deepEqual(NormalizeSize('wide', undefined), { Cols: 80, Rows: 24 });
   assert.deepEqual(NormalizeSize(Infinity, NaN), { Cols: 80, Rows: 24 });
 });
+
+test('ended at once: killed outright, with nothing left to wait for', (t) => {
+  const { Pty, Exits, Session, tick } = createSession(t);
+  Session.Kill('client-disconnected');
+  assert.deepEqual(called(Pty, 'kill'), [['kill', 'SIGKILL']]);
+  assert.deepEqual(Exits, [{ ExitCode: null, Signal: null, Reason: 'client-disconnected' }]);
+  Pty.exit({ exitCode: 0, signal: 9 });
+  tick(10_000);
+  assert.equal(Exits.length, 1, 'reported once');
+  Session.Kill('client-disconnected');
+  assert.equal(called(Pty, 'kill').length, 1, 'gone: nothing to kill');
+});
+
+test('ended at once while it is being given time to go: that time is over', (t) => {
+  const { Pty, Exits, Session } = createSession(t);
+  Session.Close('closed');
+  Session.Kill('client-disconnected');
+  assert.deepEqual(called(Pty, 'kill'), [
+    ['kill', undefined],
+    ['kill', 'SIGKILL'],
+  ]);
+  assert.deepEqual(Exits, [{ ExitCode: null, Signal: null, Reason: 'closed' }]);
+});
+
+test('ended at once on Windows, where a pty takes no signals', (t) => {
+  const { Pty, Session } = createSession(t, { Signals: false });
+  Session.Kill('client-disconnected');
+  assert.deepEqual(called(Pty, 'kill'), [['kill', undefined]]);
+});
+
+test('a shell is running until it is seen, or found, to have gone', (t) => {
+  const { Pty, Session, tick } = createSession(t);
+  assert.equal(Session.IsRunning(), true);
+  Session.Close('closed');
+  tick(10_000);
+  assert.equal(Session.IsOpen(), false, 'over for the server');
+  assert.equal(Session.IsRunning(), true, 'and still there');
+  Pty.pid = process.pid;
+  assert.equal(Session.IsRunning(), true);
+  Pty.pid = 2 ** 30;
+  assert.equal(Session.IsRunning(), false, 'no such process');
+  Pty.pid = process.pid;
+  Pty.exit({ exitCode: 0 });
+  assert.equal(Session.IsRunning(), false);
+});
