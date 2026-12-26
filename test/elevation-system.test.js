@@ -13,7 +13,7 @@ const path = require('node:path');
 // installing it. Windows has elevation-system-windows.test.js; removing, the
 // helper's command line and the real machine have elevation-system-commands.
 
-const { FindSudo, InstallHelper, ProbeHelper, RemovalCommand } = require(
+const { FindSudo, InstallHelper, ListsHelperRule, ProbeHelper, RemovalCommand } = require(
   path.join(__dirname, '..', 'dist', 'Modules', 'Elevation', 'system.js')
 );
 const {
@@ -27,6 +27,7 @@ const {
   argumentsOf,
   assertProbe,
   createMachine,
+  listedAs,
   program,
   sudo,
   writtenTo,
@@ -87,7 +88,7 @@ test('the sudo that was found is the one that is asked', async () => {
   assertProbe(await ProbeHelper(Facts), INSTALLED, /^Installed\./);
   assert.deepEqual(
     Calls.map((Call) => Call.File),
-    ['/run/wrappers/bin/sudo', '/run/wrappers/bin/sudo']
+    ['/run/wrappers/bin/sudo', '/run/wrappers/bin/sudo', '/run/wrappers/bin/sudo']
   );
 });
 
@@ -110,13 +111,15 @@ test('a rule that lets this account start the helper counts as installed, and is
   assert.equal(Manual, null);
   assert.deepEqual(Mac.Written, []);
   // Asked about exactly the command that would be started: this app, with the
-  // flag that makes it the helper. Then about everything.
+  // flag that makes it the helper. Then about everything, and which rules there
+  // are.
   // Both as if no password had been typed lately (-k): sudo lets somebody who
   // just used it in a terminal through for a few minutes, and that must not
   // read as a rule that needs none.
   assert.deepEqual(argumentsOf(Mac.Calls), [
     [SUDO, '-n', '-k', '-l', '--', MAC.ExecPath, '--administrator-helper'],
     [SUDO, '-n', '-k', 'true'],
+    [SUDO, '-n', '-k', '-l'],
   ]);
 
   // Linux: with what lets the app start as root at all.
@@ -133,6 +136,106 @@ test('a rule that lets this account start the helper counts as installed, and is
     '--ozone-platform=headless',
     '--administrator-helper',
   ]);
+});
+
+// An administrator's account may run anything with its password. Once it has any
+// rule that needs none, `sudo -n -l` stops asking for one, and says of every
+// command that it is allowed.
+test('a rule for something else is not the helper installed: it can be installed', async () => {
+  const Others = {
+    'another program': '/usr/bin/pmset',
+    'this helper, from where the client was before':
+      '/Users/tk/Downloads/ShowTrak\\ Client.app/Contents/MacOS/showtrak-client --administrator-helper',
+    'the client itself, but not as the helper': `${MAC.ExecPath.replaceAll(' ', '\\ ')} ""`,
+    'a path that only starts the same': `${MAC.ExecPath.replaceAll(' ', '\\ ')}-old --administrator-helper`,
+  };
+  for (const [What, Rule] of Object.entries(Others)) {
+    for (const Base of [MAC, LINUX]) {
+      const { Facts, Written } = createMachine(Base, sudo({ Listing: listedAs(Rule) }));
+      const Manual = assertProbe(await ProbeHelper(Facts), INSTALLABLE, /^Not installed\./);
+      assert.match(Manual, /^sudo sh /, What);
+      assert.ok(Written.length > 0, What);
+    }
+  }
+  // Allowed with a password, by an account no rule lets in without one.
+  const Asked = createMachine(MAC, sudo({ Listing: '    (ALL) ALL\n' }));
+  assertProbe(await ProbeHelper(Asked.Facts), INSTALLABLE, /^Not installed\./);
+});
+
+test('a sudo that will not list its rules leaves only whether the command is allowed', async () => {
+  const Answer = sudo({ Rule: true });
+  const { Facts } = createMachine(MAC, (File, Args) =>
+    Args.at(-1) === '-l' ? { Code: 1, Stderr: 'sudo: not allowed to list\n' } : Answer(File, Args)
+  );
+  assertProbe(await ProbeHelper(Facts), INSTALLED, /^Installed\./);
+});
+
+// As the real ones print it to a program: sudo 1.9.17 (macOS 15) and sudo-rs
+// 0.2.13 (Ubuntu 26.04).
+test('the rule is found in what sudo lists, however it is written and broken over lines', () => {
+  const Command = {
+    File: '/private/tmp/st-helper/app/ShowTrak Client.app/Contents/MacOS/showtrak-client',
+    Args: ['--administrator-helper'],
+  };
+  const Head =
+    'Matching Defaults entries for tk on studio:\n    env_reset, !log_allowed\n\nUser tk may run the following commands on studio:\n    (ALL) ALL\n';
+  const Path = '/private/tmp/st-helper/app/ShowTrak';
+  const Listings = [
+    `    (root) NOPASSWD: ${Path}\\ Client.app/Contents/MacOS/showtrak-client --administrator-helper\n`,
+    `    (root) NOPASSWD: ${Path}\\\n        Client.app/Contents/MacOS/showtrak-client --administrator-helper\n`,
+    `    (root) NOPASSWD: ${Path}\\\n        Client.app/Contents/MacOS/showtrak-client\n        --administrator-helper\n`,
+    `    (root) NOPASSWD: ${Path}?Client.app/Contents/MacOS/showtrak-client --administrator-helper\n`,
+    `    (root) NOPASSWD: /usr/bin/pmset, ${Path}\\ Client.app/Contents/MacOS/showtrak-client --administrator-helper\n`,
+  ];
+  for (const Listing of Listings)
+    assert.equal(ListsHelperRule(Head + Listing, Command), true, Listing);
+  assert.equal(ListsHelperRule(Head, Command), false);
+  assert.equal(ListsHelperRule('', Command), false);
+  // The same command, but with a password.
+  assert.equal(ListsHelperRule(Head + Listings[0].replace('NOPASSWD: ', ''), Command), false);
+  // A comma belongs to the path when it has a backslash before it.
+  const Comma = { File: '/opt/a,b/showtrak-client', Args: ['--administrator-helper'] };
+  const Rule = '/opt/a\\,b/showtrak-client --administrator-helper';
+  assert.equal(ListsHelperRule(listedAs(Rule), Comma), true);
+});
+
+test('a rule somebody wrote themselves counts for what sudo makes of it', () => {
+  const Command = {
+    File: '/opt/ShowTrak Client/showtrak-client',
+    Args: ['--no-sandbox', '--administrator-helper'],
+  };
+  const File = '/opt/ShowTrak\\ Client/showtrak-client';
+  const Exact = `${File} --no-sandbox --administrator-helper`;
+  const Free = [
+    // Without arguments, or with a wildcard for them, any are allowed.
+    `(root) NOPASSWD: ${File}`,
+    `(root) NOPASSWD: ${File} *`,
+    `(root) NOPASSWD: /opt/*/showtrak-client --no-sandbox *`,
+    `(ALL : ALL) NOPASSWD: ${Exact}`,
+    `(www-data, root : adm) NOPASSWD: ${Exact}`,
+    `(root) SETENV: NOPASSWD: ${Exact}`,
+    `(root) NOPASSWD: SETENV: ${Exact}`,
+    // A tag holds for the rest of the line, until another.
+    `(root) NOPASSWD: /usr/bin/pmset, ${Exact}`,
+    `(root) NOPASSWD: /usr/bin/pmset, PASSWD: /usr/bin/id, NOPASSWD: ${Exact}`,
+    // The last rule for the command decides.
+    `(ALL) ALL\n    (root) NOPASSWD: ${Exact}`,
+    `(root) PASSWD: ${Exact}\n    (root) NOPASSWD: ${Exact}`,
+  ];
+  const NotFree = [
+    `(root) NOPASSWD: ${Exact}\n    (ALL) ALL`,
+    `(root) NOPASSWD: ${Exact}\n    (root) PASSWD: ${File}`,
+    `(root) NOPASSWD: ${File}, !${Exact}`,
+    `(root) NOPASSWD: /usr/bin/pmset, PASSWD: ${Exact}`,
+    `(www-data) NOPASSWD: ${Exact}`,
+    `(ALL, !root) NOPASSWD: ${Exact}`,
+    `(root) NOPASSWD: ${File} ""`,
+    `(root) NOPASSWD: ${File} --administrator-helper`,
+    // In a path, a wildcard stands for part of one name.
+    `(root) NOPASSWD: /opt/*`,
+  ];
+  for (const Rule of Free) assert.equal(ListsHelperRule(`    ${Rule}\n`, Command), true, Rule);
+  for (const Rule of NotFree) assert.equal(ListsHelperRule(`    ${Rule}\n`, Command), false, Rule);
 });
 
 test('not installed: the rule and the script that installs it are written into the profile folder', async () => {
@@ -286,7 +389,7 @@ test('sudo is never asked anything in a way that could wait for a password', asy
       assert.equal(Call.Args[0], '-n', [Call.File, ...Call.Args].join(' '));
     }
   }
-  assert.equal(AskedOfSudo, 12, 'two questions per probe, and none from installing or removing');
+  assert.equal(AskedOfSudo, 18, 'three questions per probe, and none from installing or removing');
 });
 
 // --- Which sudo it is -------------------------------------------------------------
