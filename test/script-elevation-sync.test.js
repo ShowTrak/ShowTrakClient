@@ -219,6 +219,22 @@ test('an answer that is not a catalog takes no script away', async () => {
   assert.deepEqual(fs.readdirSync(Root).sort(), ['other', 'script-1']);
 });
 
+test('a script with something wrong with it does not keep another from being put right', async () => {
+  // The log an administrator script wrote beside itself stops its next run until
+  // a sync has taken it away. A broken script earlier in the list must not
+  // stop that for every script after it.
+  const Broken = { ID: 'broken', isValid: false, Files: [] };
+  const H = await setup({
+    script: { Elevated: true },
+    resync: ({ mod, entry }) =>
+      mod.Manager.DownloadScripts('127.0.0.1', 1, [Broken, entry], { Trust: PINNED }),
+  });
+  fs.writeFileSync(path.join(H.scriptFolder, 'run.log'), 'ran\n', 'utf8');
+  const { result } = await H.run(SERVER_ELEVATED);
+  assert.deepEqual(result, [null, true]);
+  assert.deepEqual(fs.readdirSync(H.scriptFolder), [FILE]);
+});
+
 test('nothing is taken away by a deploy in which a file failed', async () => {
   const H = await setup();
   const Root = path.dirname(H.scriptFolder);

@@ -501,6 +501,7 @@ export const Manager = {
     const Source = { IP, Port, Trust };
 
     for (const Script of Scripts || []) {
+      const FailuresBefore = Failures.length;
       if (!Script || !Script.ID) {
         Failures.push('Invalid command JSON (Script.json): missing script ID');
         continue;
@@ -550,11 +551,11 @@ export const Manager = {
       }
 
       // What the server no longer lists for this script goes, so the folder
-      // is the server's files and nothing else. Not when a file failed to
-      // arrive: what is there may be all that still works.
+      // is the server's files and nothing else. Not when one of its files
+      // failed to arrive: what is there may be all that still works.
       // Nor for a script the catalog lists no files for at all: that is a
       // catalog with something wrong with it, not a script with nothing in it.
-      if (Failures.length === 0 && ScriptFiles.length > 0) {
+      if (Failures.length === FailuresBefore && ScriptFiles.length > 0) {
         await Internal.RemoveUnlistedFiles(ScriptPath, ScriptFiles);
       }
 
