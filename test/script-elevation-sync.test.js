@@ -1,7 +1,8 @@
 // Running a script as administrator (Client 3.32.0+): files on disk that are not
 // the ones the pinned server has are put right by syncing again, and judged
-// afresh; deploying leaves only the server's files, and takes away the folders
-// of scripts the server no longer has. The rules for whether a run gets
+// afresh; deploying one leaves only the server's files (a script that does not
+// run as administrator keeps its own: script-own-files.test.js), and takes away
+// the folders of scripts the server no longer has. The rules for whether a run gets
 // administrator rights are set out in script-elevation.test.js; the
 // ScriptManager and the stand-in helper are set up by
 // test/helpers/script-elevation-harness.js.
@@ -49,7 +50,7 @@ test('files that are not the ones the server has are synced again, and then it r
 });
 
 test('a file the server does not list is taken away by the sync, and then it runs', async () => {
-  const H = await setup({ resync: deployAgain });
+  const H = await setup({ resync: deployAgain, script: { Elevated: true } });
   const Planted = path.join(H.scriptFolder, 'local-overrides.sh');
   fs.writeFileSync(Planted, 'echo not-from-the-server\n', 'utf8');
   fs.mkdirSync(path.join(H.scriptFolder, 'old', 'deeper'), { recursive: true });
@@ -121,10 +122,11 @@ test('an ordinary run syncs nothing, whatever is in the folder', async () => {
 
 // --- Deploying leaves only the server's files ---------------------------------------
 
-test('deploying takes away what the server does not list, and nothing it does', async () => {
+test('deploying a script that runs as administrator takes away what the server does not list, and nothing it does', async () => {
   const Lib = 'echo helper-library\n';
   const H = await setup({
     script: {
+      Elevated: true,
       Files: [
         { Path: FILE, Type: 'file', Checksum: Runtime.ChecksumBuffer(Buffer.from(BODY)) },
         { Path: 'lib', Type: 'directory' },
@@ -164,7 +166,7 @@ test('deploying takes away what the server does not list, and nothing it does', 
 });
 
 test('a link in the folder is removed as the link it is, never followed', async () => {
-  const H = await setup();
+  const H = await setup({ script: { Elevated: true } });
   const Outside = fs.mkdtempSync(path.join(os.tmpdir(), 'showtrak-elevated-outside-'));
   fs.writeFileSync(path.join(Outside, 'keep.txt'), 'mine', 'utf8');
   // A junction on Windows: the link to a folder any account may make there.
@@ -175,7 +177,7 @@ test('a link in the folder is removed as the link it is, never followed', async 
 });
 
 test('a catalog that lists no files for a script takes nothing away', async () => {
-  const H = await setup({ script: { Files: [] } });
+  const H = await setup({ script: { Elevated: true, Files: [] } });
   fs.writeFileSync(path.join(H.scriptFolder, 'extra.txt'), 'x', 'utf8');
   await H.Manager.DownloadScripts('127.0.0.1', 1, [H.entry], { Trust: PINNED });
   assert.deepEqual(fs.readdirSync(H.scriptFolder).sort(), ['extra.txt', FILE].sort());

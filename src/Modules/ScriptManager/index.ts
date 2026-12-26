@@ -49,6 +49,9 @@ import {
 import {
   DeployFile,
   FindUnlistedFiles,
+  MergeRecords,
+  RecordFiles,
+  RemoveDroppedFiles,
   RemoveThroughHelper,
   RemoveTree,
   RemoveUnlistedFiles,
@@ -57,6 +60,7 @@ import {
   StillExists,
   VerifyDeployedFiles,
   WriteDeployedFile,
+  type DeployedRecord,
 } from './deploy';
 
 export type { OutputReporter, ProgressReporter };
@@ -80,7 +84,19 @@ let ConnectionEncrypted: () => boolean = () => false;
 // until the module that owns the connection has said how.
 let ResyncScripts: (() => Promise<void>) | null = null;
 let LastAppliedDeploymentFingerprint: string | null = null;
+// What this client itself put in each script's folder, by script ID: the only
+// things a deploy may take out of it again, unless the script runs as
+// administrator (see RemoveDroppedFiles).
+const DeployedFiles = new Map<string, DeployedRecord>();
 let DeploymentStateLoaded = false;
+
+/**
+ * ScriptDeploymentState.json. A file without `DeployedFiles` (written before
+ * 3.32.0) reads as nothing recorded, so nothing is taken away on the word of it.
+ */
+type StoredDeploymentState = ScriptDeploymentState & {
+  DeployedFiles?: Record<string, Record<string, string | null>>;
+};
 
 /** How one run is asked for, beyond which script. */
 export interface ExecuteOptions {
@@ -180,9 +196,22 @@ const Internal = {
       }
       const Raw = fs.readFileSync(StatePath, 'utf-8');
       const Parsed: unknown = JSON.parse(Raw || '{}');
-      const State: Unverified<ScriptDeploymentState> = IsRecord(Parsed) ? Parsed : {};
+      const State: Unverified<StoredDeploymentState> = IsRecord(Parsed) ? Parsed : {};
       const Stored = State.LastAppliedDeploymentFingerprint;
       LastAppliedDeploymentFingerprint = typeof Stored === 'string' ? Stored : null;
+      const Recorded = IsRecord(State.DeployedFiles) ? State.DeployedFiles : {};
+      for (const [ID, Names] of Object.entries(Recorded)) {
+        if (!IsRecord(Names) || Array.isArray(Names)) continue;
+        DeployedFiles.set(
+          ID,
+          new Map(
+            Object.entries(Names).map(([Name, Checksum]) => [
+              Name,
+              typeof Checksum === 'string' ? Checksum : null,
+            ])
+          )
+        );
+      }
     } catch (Err) {
       Logger.warn(`Failed to load script deployment state: ${(Err as Error).message}`);
       LastAppliedDeploymentFingerprint = null;
@@ -191,9 +220,12 @@ const Internal = {
 
   PersistDeploymentState(): void {
     const StatePath = Internal.GetDeploymentStatePath();
-    const State: ScriptDeploymentState = {
+    const State: StoredDeploymentState = {
       LastAppliedDeploymentFingerprint,
       UpdatedAt: Date.now(),
+      DeployedFiles: Object.fromEntries(
+        [...DeployedFiles].map(([ID, Record]) => [ID, Object.fromEntries(Record)])
+      ),
     };
     try {
       fs.writeFileSync(StatePath, JSON.stringify(State, null, 2));
@@ -268,10 +300,36 @@ const Internal = {
   StillExists,
   ResolveInsideScriptsDirectory,
   RemoveThroughHelper,
+  RemoveDroppedFiles,
   RemoveUnlistedFiles,
   RemoveUnlistedScripts,
   VerifyDeployedFiles,
   RunScriptFile,
+
+  // What the server no longer lists for a script goes from its folder. Not
+  // when one of its files failed to arrive (`Complete`): what is there may be all that
+  // still works. Nor for a script the catalog lists no files for at all: that
+  // is a catalog with something wrong with it, not a script with nothing in it.
+  //
+  // For a script that runs as administrator that is everything the server
+  // does not list; for any other, only what this client had put there itself.
+  //
+  // `Arrived` is what is here now as the server has it. A file that did not
+  // arrive is not recorded: one of that name may be the script's own.
+  async TidyScriptFolder(
+    Script: ScriptCatalogWireEntry,
+    ScriptPath: string,
+    Arrived: ScriptFileEntry[],
+    Complete: boolean
+  ): Promise<void> {
+    const Files = Array.isArray(Script.Files) ? Script.Files : [];
+    let Left: DeployedRecord = DeployedFiles.get(Script.ID) || new Map<string, string | null>();
+    if (Complete && Files.length > 0) {
+      if (Script.Elevated === true) await Internal.RemoveUnlistedFiles(ScriptPath, Files);
+      Left = await Internal.RemoveDroppedFiles(ScriptPath, Files, Left);
+    }
+    DeployedFiles.set(Script.ID, MergeRecords(Left, RecordFiles(Arrived)));
+  },
 };
 
 export const Manager = {
@@ -477,6 +535,7 @@ export const Manager = {
     fs.mkdirSync(ScriptsDirectory, { recursive: true });
     Internal.LoadDeploymentState();
     LastAppliedDeploymentFingerprint = null;
+    DeployedFiles.clear();
     Internal.PersistDeploymentState();
     BroadcastManager.emit('ScriptsUpdated', Manager.GetScripts());
     return;
@@ -493,6 +552,7 @@ export const Manager = {
     const Trust = Options.Trust || null;
     ScriptCache = Scripts || [];
     CatalogTrusted = Trust !== null;
+    Internal.LoadDeploymentState();
 
     Logger.log(`Updating scripts from server ${IP}:${Port}`);
 
@@ -524,6 +584,7 @@ export const Manager = {
       }
 
       const ScriptFiles = Array.isArray(Script.Files) ? Script.Files : [];
+      const Arrived: ScriptFileEntry[] = [];
       for (const File of ScriptFiles) {
         const { Path, Type } = File;
 
@@ -538,6 +599,7 @@ export const Manager = {
         if (Type === 'directory') {
           try {
             fs.mkdirSync(FilePath, { recursive: true });
+            Arrived.push(File);
             Logger.success(`Created Folder ${FilePath}`);
           } catch (Err) {
             const Message = `Failed to create folder ${Path} for ${Script.ID}: ${(Err as Error).message}`;
@@ -547,22 +609,18 @@ export const Manager = {
         } else {
           const Failure = await DeployFile(Source, Script, File, FilePath);
           if (Failure) Failures.push(Failure);
+          else Arrived.push(File);
         }
       }
 
-      // What the server no longer lists for this script goes, so the folder
-      // is the server's files and nothing else. Not when one of its files
-      // failed to arrive: what is there may be all that still works.
-      // Nor for a script the catalog lists no files for at all: that is a
-      // catalog with something wrong with it, not a script with nothing in it.
-      if (Failures.length === FailuresBefore && ScriptFiles.length > 0) {
-        await Internal.RemoveUnlistedFiles(ScriptPath, ScriptFiles);
-      }
+      const Complete = Failures.length === FailuresBefore;
+      await Internal.TidyScriptFolder(Script, ScriptPath, Arrived, Complete);
 
       Logger.success(`Downloaded script ${Script.ID}`);
     }
 
     if (Failures.length > 0) {
+      Internal.PersistDeploymentState();
       throw new Error(Failures.join('; '));
     }
 
@@ -571,9 +629,10 @@ export const Manager = {
     // wrong, hands over nothing at all rather than an empty list).
     if (Array.isArray(Scripts)) {
       await Internal.RemoveUnlistedScripts(ScriptsDirectory, Scripts);
+      const Kept = new Set(Scripts.map((Script) => Script.ID));
+      for (const ID of DeployedFiles.keys()) if (!Kept.has(ID)) DeployedFiles.delete(ID);
     }
 
-    Internal.LoadDeploymentState();
     LastAppliedDeploymentFingerprint = Internal.BuildDeploymentFingerprint(Scripts || []);
     Internal.PersistDeploymentState();
     BroadcastManager.emit('ScriptsUpdated', Manager.GetScripts());
