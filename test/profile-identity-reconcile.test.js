@@ -9,51 +9,15 @@ const test = require('node:test');
 const assert = require('node:assert');
 const path = require('node:path');
 const fs = require('node:fs');
-const os = require('node:os');
 
-const { loadWithMocks, createSilentLogger } = require('./test-helpers');
-
-const profileManagerPath = path.join(
-  __dirname,
-  '..',
-  'dist',
-  'Modules',
-  'ProfileManager',
-  'index.js'
-);
-
-function tempDir(prefix) {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-}
-
-// Load ProfileManager with a stubbed hardware resolver representing the machine
-// the client is currently booting on.
-function loadProfileManager(profileRoot, identity) {
-  return loadWithMocks(profileManagerPath, {
-    '../Logger': {
-      CreateLogger: () => createSilentLogger(),
-    },
-    '../AppData': {
-      Manager: { Initialize: () => {}, GetProfileDirectory: () => profileRoot },
-    },
-    '../Broadcast': { Manager: { emit: () => {} } },
-    '../HardwareIdentity': { Manager: { Resolve: async () => identity } },
-  });
-}
-
-function seedProfile(profileRoot, profile) {
-  fs.writeFileSync(path.join(profileRoot, 'Profile.json'), JSON.stringify(profile, null, 2));
-}
-
-function readProfile(profileRoot) {
-  return JSON.parse(fs.readFileSync(path.join(profileRoot, 'Profile.json'), 'utf-8'));
-}
-
-const SOURCE_MACHINE = {
-  UUID: 'uuid-source',
-  Source: 'firmware',
-  Witness: 'firmware-source',
-};
+const {
+  SOURCE_MACHINE,
+  loadProfileManager,
+  readProfile,
+  seedAdopted,
+  seedProfile,
+  tempDir,
+} = require('./helpers/profile-identity');
 
 test('cloned disk does not inherit the source machine identity', async () => {
   const profileRoot = tempDir('showtrak-clone-');
@@ -190,15 +154,15 @@ test('a MAC-derived clone shares no NIC and therefore re-derives', async () => {
   assert.equal(profile.UUID, 'uuid-clone');
 });
 
-test('a client that gains firmware access upgrades from MAC once', async () => {
+test('a client no server has adopted yet moves from MAC to firmware once', async () => {
   const profileRoot = tempDir('showtrak-upgrade-');
   seedProfile(profileRoot, {
     UUID: 'uuid-mac-derived',
-    Adopted: true,
+    Adopted: false,
     Identity: { Version: 1, Source: 'mac', Witness: 'aaaaaaaaaaaa', ResolvedAt: 1 },
   });
 
-  const { Manager } = loadProfileManager(profileRoot, SOURCE_MACHINE);
+  const { Manager } = loadProfileManager(profileRoot, SOURCE_MACHINE, { nics: 'aaaaaaaaaaaa' });
   const profile = await Manager.GetProfile();
 
   assert.equal(profile.UUID, 'uuid-source');
@@ -370,15 +334,6 @@ test('a profile write is flushed to the disk before it replaces Profile.json', a
 // Virtual machines ('vmmac') and pinned random identities
 // ---------------------------------------------------------------------------
 
-function seedAdopted(profileRoot, UUID, Identity) {
-  seedProfile(profileRoot, {
-    UUID,
-    Adopted: true,
-    Identity: { Version: 1, ResolvedAt: 1, ...Identity },
-    Server: { IP: '10.0.0.1', Port: 9000 },
-  });
-}
-
 test('a VM keeps its UUID while one of its NICs is unchanged', async () => {
   const profileRoot = tempDir('showtrak-vm-stable-');
   seedAdopted(profileRoot, 'uuid-vm', { Source: 'vmmac', Witness: '525400000001' });
@@ -415,11 +370,12 @@ test('a VM identity is kept when firmware becomes readable (no forced re-adopt)'
   const profileRoot = tempDir('showtrak-vm-firmware-');
   seedAdopted(profileRoot, 'uuid-vm', { Source: 'vmmac', Witness: '525400000001' });
 
-  const { Manager } = loadProfileManager(profileRoot, SOURCE_MACHINE);
+  const { Manager } = loadProfileManager(profileRoot, SOURCE_MACHINE, { nics: '525400000001' });
   const profile = await Manager.GetProfile();
 
   assert.equal(profile.UUID, 'uuid-vm');
-  assert.equal(readProfile(profileRoot).Identity.ResolvedAt, 1, 'must not rewrite');
+  assert.equal(readProfile(profileRoot).UUID, 'uuid-vm');
+  assert.equal(readProfile(profileRoot).Identity.Source, 'vmmac');
 });
 
 test('existing physical identities are never moved to the VM tier', async () => {

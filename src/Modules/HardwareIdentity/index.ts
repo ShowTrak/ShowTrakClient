@@ -16,9 +16,11 @@
 // has no equivalent for. See ./fingerprint.
 import { randomUUID } from 'crypto';
 
+import { setTimeout as Delay } from 'node:timers/promises';
+
 import type { ResolvedIdentity } from '../../types/client';
 import { CreateLogger } from '../Logger';
-import { GetFirmwareId, GetVirtualMachineEvidence } from './probes';
+import { GetFirmwareId, GetVirtualMachineEvidence, type FirmwareAnswer } from './probes';
 import {
   IsTrustworthyFirmwareId,
   GetPhysicalMacs,
@@ -29,18 +31,56 @@ import {
 
 const Logger = CreateLogger('HardwareIdentity');
 
-// Outer guard for a child process that ignores the execFile timeout/SIGTERM.
-const RESOLVE_TIMEOUT_MS = 6000;
+/** How long the firmware gets to answer, and how often it is asked. */
+interface Patience {
+  /** For all the tries together. */
+  ProbeMs: number;
+  /** Outer guard for a child process that ignores the execFile timeout/SIGTERM. */
+  ResolveMs: number;
+  Tries: number;
+}
 
-async function ResolveOnce(): Promise<ResolvedIdentity> {
-  const FirmwareId = await GetFirmwareId();
+// Checking an identity that is there already: an answer that does not come
+// leaves it as it is, so there is nothing to wait for.
+const FOR_CHECKING: Patience = { ProbeMs: 5_000, ResolveMs: 6_000, Tries: 1 };
+
+// Making one. The UUID stands on this answer from then on, and a slow Windows
+// machine can need far more than five seconds for it: the first start after an
+// install, or the first after switching on, when PowerShell and WMI are not in
+// memory yet. Only the time runs out here; one that has no id says so at once.
+const FOR_A_NEW_IDENTITY: Patience = { ProbeMs: 60_000, ResolveMs: 62_000, Tries: 3 };
+
+// Between tries, when a question failed at once (WMI not up yet, say).
+const RETRY_PAUSE_MS = 2_000;
+
+interface Resolution {
+  Identity: ResolvedIdentity;
+  /** False when it was derived without the firmware having answered. */
+  Answered: boolean;
+}
+
+async function AskFirmware({ ProbeMs, Tries }: Patience): Promise<FirmwareAnswer> {
+  const Started = performance.now();
+  for (let Try = 1; ; Try++) {
+    const Left = ProbeMs - (performance.now() - Started);
+    const Answer = await GetFirmwareId(Math.max(1, Math.round(Left)));
+    if (Answer.Answered) return Answer;
+    const Seconds = ((performance.now() - Started) / 1000).toFixed(1);
+    Logger.warn(`The firmware gave no machine id after ${Seconds} s (try ${Try} of ${Tries}).`);
+    const StillLeft = ProbeMs - (performance.now() - Started);
+    if (Try >= Tries || StillLeft <= RETRY_PAUSE_MS) return Answer;
+    await Delay(RETRY_PAUSE_MS);
+  }
+}
+
+async function ResolveOnce(Limits: Patience = FOR_CHECKING): Promise<Resolution> {
+  const { Id: FirmwareId, Answered } = await AskFirmware(Limits);
 
   if (FirmwareId && IsTrustworthyFirmwareId(FirmwareId)) {
     const Witness = FirmwareId.trim().toLowerCase();
     return {
-      UUID: DeriveUUID('firmware', Witness),
-      Source: 'firmware',
-      Witness,
+      Identity: { UUID: DeriveUUID('firmware', Witness), Source: 'firmware', Witness },
+      Answered,
     };
   }
 
@@ -50,7 +90,7 @@ async function ResolveOnce(): Promise<ResolvedIdentity> {
     );
   }
 
-  return FallbackIdentity();
+  return { Identity: FallbackIdentity(), Answered };
 }
 
 // Identity derived without the firmware probe: when it has no trustworthy
@@ -71,29 +111,30 @@ function FallbackIdentity(): ResolvedIdentity {
   return { UUID: randomUUID(), Source: 'random', Witness: null };
 }
 
-async function ResolveGuarded(TimeoutMs: number = RESOLVE_TIMEOUT_MS): Promise<ResolvedIdentity> {
-  let Identity: ResolvedIdentity;
+async function ResolveGuarded(Limits: Patience = FOR_CHECKING): Promise<Resolution> {
+  let Resolved: Resolution;
   let Timer: NodeJS.Timeout | null = null;
 
   try {
     // Outer cap in case a child process ignores execFile's own timeout/SIGTERM.
     // The timer is deliberately NOT unref'd -- it must be able to fire on its
     // own -- so it is always cleared below, including on the happy path.
-    const Timeout = new Promise<ResolvedIdentity>((resolve) => {
+    const Timeout = new Promise<Resolution>((resolve) => {
       Timer = setTimeout(() => {
         Logger.error('Hardware identity probe timed out; deriving without firmware.');
-        resolve(FallbackIdentity());
-      }, TimeoutMs);
+        resolve({ Identity: FallbackIdentity(), Answered: false });
+      }, Limits.ResolveMs);
     });
 
-    Identity = await Promise.race([ResolveOnce(), Timeout]);
+    Resolved = await Promise.race([ResolveOnce(Limits), Timeout]);
   } catch (Err) {
     Logger.error('Hardware identity resolution failed unexpectedly', Err);
-    Identity = FallbackIdentity();
+    Resolved = { Identity: FallbackIdentity(), Answered: false };
   } finally {
     if (Timer) clearTimeout(Timer);
   }
 
+  const { Identity } = Resolved;
   switch (Identity.Source) {
     case 'firmware':
       Logger.log(`Identity resolved from firmware machine id (${Identity.UUID}).`);
@@ -120,28 +161,57 @@ async function ResolveGuarded(TimeoutMs: number = RESOLVE_TIMEOUT_MS): Promise<R
       break;
   }
 
-  return Identity;
+  return Resolved;
 }
 
 // Memoized for the process lifetime: hardware does not change mid-session, and
 // GetProfile() (the caller) runs on every reconnect and UI refresh, so an
 // unmemoized probe would respawn PowerShell repeatedly.
-let ResolutionPromise: Promise<ResolvedIdentity> | null = null;
+let Checked: Promise<Resolution> | null = null;
+// Asked again with more time because an identity was to be made. What it found
+// is the better answer from then on, for every caller.
+let Settled: Promise<Resolution> | null = null;
 
 export const Manager = {
-  async Resolve(): Promise<ResolvedIdentity> {
-    if (!ResolutionPromise) ResolutionPromise = ResolveGuarded();
-    return ResolutionPromise;
+  /**
+   * This machine's identity. `ForNewIdentity` when a UUID is about to be made
+   * or replaced from it: the firmware is then given the time a slow machine
+   * needs, unless it has answered already.
+   */
+  async Resolve({ ForNewIdentity = false } = {}): Promise<ResolvedIdentity> {
+    if (ForNewIdentity && !Settled) {
+      const Known = Checked ? await Checked : null;
+      if (Known?.Answered) return Known.Identity;
+      Settled ??= ResolveGuarded(FOR_A_NEW_IDENTITY);
+    }
+    if (Settled) return (await Settled).Identity;
+    Checked ??= ResolveGuarded();
+    return (await Checked).Identity;
+  },
+
+  /**
+   * The network cards this machine has now, as the witness an identity of that
+   * source would have; '' when it has none. For telling whether an identity
+   * made from them is still this machine's when the firmware has answered since.
+   */
+  NicWitness(Source: 'mac' | 'vmmac'): string {
+    return MacWitness(
+      Source === 'mac' ? GetPhysicalMacs() : GetVmMacs(GetVirtualMachineEvidence())
+    );
   },
 
   // Test seam only.
   _reset(): void {
-    ResolutionPromise = null;
+    Checked = null;
+    Settled = null;
   },
 };
 
 export const _internal = {
+  AskFirmware,
   ResolveOnce,
   ResolveGuarded,
-  RESOLVE_TIMEOUT_MS,
+  FOR_CHECKING,
+  FOR_A_NEW_IDENTITY,
+  RETRY_PAUSE_MS,
 };

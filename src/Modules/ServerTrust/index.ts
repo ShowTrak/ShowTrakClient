@@ -26,7 +26,7 @@ import crypto from 'crypto';
 
 import type { ServerTrustState } from '@showtrak/protocol/client';
 import type { SecureTransportOffer } from '@showtrak/protocol';
-import { ReplaceFileSync } from '@showtrak/protocol/runtime';
+import { ReadTextFileSync, ReplaceFileSync } from '../Utils/held-files';
 import { Manager as AppDataManager } from '../AppData';
 import { CreateLogger } from '../Logger';
 
@@ -104,7 +104,7 @@ export const Manager = {
   Get(): ServerTrustState | null {
     if (cached !== undefined) return cached;
     try {
-      cached = Normalize(JSON.parse(fs.readFileSync(TrustPath(), 'utf8')));
+      cached = Normalize(JSON.parse(ReadTextFileSync(TrustPath())));
     } catch {
       cached = null;
     }

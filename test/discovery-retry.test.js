@@ -30,7 +30,11 @@ async function flush(times = 5) {
  * candidate object, or a function returning a promise (for a search the test
  * controls). Once exhausted every search finds nothing.
  */
-function createHarness({ profile = { UUID: 'client-uuid', Adopted: false }, results = [] } = {}) {
+function createHarness({
+  profile = { UUID: 'client-uuid', Adopted: false },
+  results = [],
+  settledProfile = null,
+} = {}) {
   const statuses = [];
   const searches = [];
   const adoptionInits = [];
@@ -57,7 +61,17 @@ function createHarness({ profile = { UUID: 'client-uuid', Adopted: false }, resu
         Terminate: async () => {},
       },
     },
-    '../Modules/ProfileManager': { Manager: { GetProfile: async () => currentProfile } },
+    '../Modules/ProfileManager': {
+      Manager: {
+        GetProfile: async () => currentProfile,
+        SettleIdentity: async () => {
+          const Settled = settledProfile;
+          if (!Settled) return false;
+          currentProfile = Settled;
+          return true;
+        },
+      },
+    },
     './discovery': {
       discoverSingleServer: async (timeoutMs) => {
         searches.push(timeoutMs);
@@ -237,4 +251,23 @@ test('a manually configured endpoint is used without any discovery', async () =>
   assert.equal(H.searches.length, 0);
   assert.deepEqual(H.adoptionInits, [['client-uuid', '10.1.1.1', 4000, { ServerIdentity: null }]]);
   assert.equal(H.lastMessage(), 'Connecting to configured server 10.1.1.1:4000 for adoption…');
+});
+
+test('the service starts again when the machine turns out to have another identity', async () => {
+  const Server = { IP: '10.0.0.5', Port: 3000 };
+  const Clone = createHarness({
+    profile: { UUID: 'uuid-master', Adopted: true, Server },
+    settledProfile: { UUID: 'uuid-clone', Adopted: true, Server },
+  });
+  await Clone.Main();
+  await Clone.settleIdentity();
+  assert.deepEqual(
+    Clone.mainInits.map(([UUID]) => UUID),
+    ['uuid-master', 'uuid-clone']
+  );
+
+  const Same = createHarness({ profile: { UUID: 'uuid-master', Adopted: true, Server } });
+  await Same.Main();
+  await Same.settleIdentity();
+  assert.equal(Same.mainInits.length, 1, 'nothing changed, so the connection is left alone');
 });

@@ -181,12 +181,43 @@ test('probes parse Windows PowerShell output including trailing CRLF', () => {
   assert.equal(_internal.parseWindowsUUID(null), null);
 });
 
-test('probes return null when the platform command fails', async () => {
+test('probes tell a machine that has no id from one that gave no answer', async () => {
   const { _internal } = require(probesPath);
-  const failingExec = async () => null;
+  const NoAnswer = { Id: null, Answered: false };
+  const NoId = { Id: null, Answered: true };
 
-  assert.equal(await _internal.getMacFirmwareId(failingExec), null);
-  assert.equal(await _internal.getWindowsFirmwareId(failingExec), null);
+  for (const Probe of [_internal.getMacFirmwareId, _internal.getWindowsFirmwareId]) {
+    assert.deepEqual(await Probe(async () => null), NoAnswer, 'timed out or failed');
+    assert.deepEqual(await Probe(async () => ''), NoId, 'ran, and had nothing to say');
+  }
+  assert.deepEqual(
+    await _internal.getWindowsFirmwareId(async () => '4C4C4544-0037-5710-8036-B7C04F564432\r\n'),
+    { Id: '4C4C4544-0037-5710-8036-B7C04F564432', Answered: true }
+  );
+});
+
+test('probes are run with the time they are given', async () => {
+  const { _internal } = require(probesPath);
+  for (const Probe of [_internal.getMacFirmwareId, _internal.getWindowsFirmwareId]) {
+    const Given = [];
+    const Exec = async (_command, _args, { timeout }) => {
+      Given.push(timeout);
+      return '';
+    };
+    await Probe(Exec);
+    await Probe(Exec, 60_000);
+    assert.deepEqual(Given, [5000, 60_000]);
+  }
+});
+
+test('a probe command that is slow or fails gives no answer; one that is not there does', async () => {
+  const { runCommand } = require(probesPath)._internal;
+  const Node = (Script, Options) => runCommand(process.execPath, ['-e', Script], Options);
+
+  assert.equal(await Node('console.log("id")'), 'id\n');
+  assert.equal(await Node('setTimeout(() => {}, 60000)', { timeout: 250 }), null);
+  assert.equal(await Node('console.log("half an id"); process.exit(1)'), null);
+  assert.equal(await runCommand('showtrak-there-is-no-such-command', []), '');
 });
 
 test('Linux probe walks DMI paths and degrades when unreadable', () => {
@@ -211,6 +242,11 @@ test('Linux probe walks DMI paths and degrades when unreadable', () => {
   assert.equal(_internal.getLinuxFirmwareId(allDenied), null);
 });
 
+const FIRMWARE_ID = '4C4C4544-0037-5710-8036-B7C04F564432';
+const HasId = (Id) => ({ Id, Answered: true });
+const HasNoId = { Id: null, Answered: true };
+const NoAnswer = { Id: null, Answered: false };
+
 function loadResolver(mocks) {
   return loadWithMocks(
     path.join(__dirname, '..', 'dist', 'Modules', 'HardwareIdentity', 'index.js'),
@@ -225,7 +261,7 @@ function loadResolver(mocks) {
 
 test('resolver prefers firmware when it is trustworthy', async () => {
   const { Manager } = loadResolver({
-    './probes': { GetFirmwareId: async () => '4C4C4544-0037-5710-8036-B7C04F564432' },
+    './probes': { GetFirmwareId: async () => HasId(FIRMWARE_ID) },
   });
 
   const identity = await Manager.Resolve();
@@ -236,7 +272,7 @@ test('resolver prefers firmware when it is trustworthy', async () => {
 
 test('resolver falls back to MAC when firmware is bogus', async () => {
   const { Manager } = loadResolver({
-    './probes': { GetFirmwareId: async () => '03000200-0400-0500-0006-000700080009' },
+    './probes': { GetFirmwareId: async () => HasId('03000200-0400-0500-0006-000700080009') },
     './fingerprint': {
       ...require(fingerprintPath),
       GetPhysicalMacs: () => ['b8e856112233'],
@@ -251,7 +287,7 @@ test('resolver falls back to MAC when firmware is bogus', async () => {
 
 test('resolver falls back to random only when there is no firmware and no NIC', async () => {
   const { Manager } = loadResolver({
-    './probes': { GetFirmwareId: async () => null, GetVirtualMachineEvidence: () => null },
+    './probes': { GetFirmwareId: async () => HasNoId, GetVirtualMachineEvidence: () => null },
     './fingerprint': {
       ...require(fingerprintPath),
       GetPhysicalMacs: () => [],
@@ -271,7 +307,7 @@ test('resolver memoizes so repeated GetProfile calls do not respawn probes', asy
     './probes': {
       GetFirmwareId: async () => {
         probeCalls += 1;
-        return '4C4C4544-0037-5710-8036-B7C04F564432';
+        return HasId(FIRMWARE_ID);
       },
     },
   });
@@ -293,16 +329,134 @@ test('resolver settles even when a probe hangs forever', async () => {
   });
 
   // A wedged probe must never wedge boot: the cap fires and we derive from MAC.
-  const identity = await _internal.ResolveGuarded(20);
-  assert.equal(identity.Source, 'mac');
-  assert.equal(identity.UUID, DeriveUUID('mac', 'b8e856112233'));
+  const { Identity, Answered } = await _internal.ResolveGuarded({
+    ProbeMs: 10,
+    ResolveMs: 20,
+    Tries: 1,
+  });
+  assert.equal(Identity.Source, 'mac');
+  assert.equal(Identity.UUID, DeriveUUID('mac', 'b8e856112233'));
+  assert.equal(Answered, false);
 });
 
 test('resolver timeout cap is bounded and fires without an active event loop', () => {
   const { _internal } = loadResolver({
-    './probes': { GetFirmwareId: async () => null },
+    './probes': { GetFirmwareId: async () => HasNoId },
   });
-  assert.ok(_internal.RESOLVE_TIMEOUT_MS > 0 && _internal.RESOLVE_TIMEOUT_MS <= 6000);
+  const { FOR_CHECKING, FOR_A_NEW_IDENTITY } = _internal;
+  assert.ok(FOR_CHECKING.ResolveMs > 0 && FOR_CHECKING.ResolveMs <= 6000);
+  // The outer cap is for a child that will not die: it never comes first.
+  for (const Limits of [FOR_CHECKING, FOR_A_NEW_IDENTITY]) {
+    assert.ok(Limits.ResolveMs > Limits.ProbeMs);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// A slow machine: the firmware does answer, but not within five seconds
+// ---------------------------------------------------------------------------
+
+// A resolver whose firmware is asked through `Ask(timeout, how many times before)`.
+function slowResolver(Ask) {
+  const Asked = [];
+  const Pauses = [];
+  const { Manager } = loadResolver({
+    'node:timers/promises': {
+      setTimeout: async (Ms) => {
+        Pauses.push(Ms);
+      },
+    },
+    './probes': {
+      GetFirmwareId: async (timeout) => {
+        Asked.push(timeout);
+        return Ask(timeout, Asked.length - 1);
+      },
+      GetVirtualMachineEvidence: () => null,
+    },
+    './fingerprint': {
+      ...require(fingerprintPath),
+      GetPhysicalMacs: () => ['b8e856112233'],
+    },
+  });
+  return { Manager, Asked, Pauses };
+}
+const AnswersIn = (Ms) => (timeout) => (timeout >= Ms ? HasId(FIRMWARE_ID) : NoAnswer);
+const FIRMWARE_UUID = DeriveUUID('firmware', FIRMWARE_ID.toLowerCase());
+const MAC_UUID = DeriveUUID('mac', 'b8e856112233');
+
+test('a new identity waits for a slow firmware; checking one does not', async () => {
+  const First = slowResolver(AnswersIn(30_000));
+  const Identity = await First.Manager.Resolve({ ForNewIdentity: true });
+  assert.equal(Identity.Source, 'firmware');
+  assert.equal(Identity.UUID, FIRMWARE_UUID);
+  assert.deepEqual(First.Asked, [60_000]);
+
+  const Later = slowResolver(AnswersIn(30_000));
+  assert.equal((await Later.Manager.Resolve()).UUID, MAC_UUID);
+  assert.deepEqual(Later.Asked, [5000], 'asked once, with the short limit');
+});
+
+test('a new identity asks again after a quick look that got no answer', async () => {
+  const { Manager, Asked } = slowResolver(AnswersIn(30_000));
+  assert.equal((await Manager.Resolve()).UUID, MAC_UUID);
+  assert.equal((await Manager.Resolve({ ForNewIdentity: true })).UUID, FIRMWARE_UUID);
+  assert.deepEqual(Asked, [5000, 60_000]);
+
+  // What it found is the answer for everybody from then on.
+  assert.equal((await Manager.Resolve()).UUID, FIRMWARE_UUID);
+  assert.equal((await Manager.Resolve({ ForNewIdentity: true })).UUID, FIRMWARE_UUID);
+  assert.equal(Asked.length, 2);
+});
+
+test('callers that come while a new identity is waited for share the one wait', async () => {
+  const { Manager, Asked } = slowResolver(AnswersIn(30_000));
+  const Found = await Promise.all([
+    Manager.Resolve({ ForNewIdentity: true }),
+    Manager.Resolve(),
+    Manager.Resolve({ ForNewIdentity: true }),
+  ]);
+  assert.deepEqual(
+    Found.map((Identity) => Identity.UUID),
+    [FIRMWARE_UUID, FIRMWARE_UUID, FIRMWARE_UUID]
+  );
+  assert.deepEqual(Asked, [60_000]);
+});
+
+test('a machine that has no firmware id is asked once and never waited for', async () => {
+  for (const Answer of [HasNoId, HasId('03000200-0400-0500-0006-000700080009')]) {
+    const { Manager, Asked, Pauses } = slowResolver(() => Answer);
+    assert.equal((await Manager.Resolve()).UUID, MAC_UUID);
+    assert.equal((await Manager.Resolve({ ForNewIdentity: true })).UUID, MAC_UUID);
+    assert.equal(Asked.length, 1);
+    assert.deepEqual(Pauses, []);
+  }
+});
+
+test('a question that fails at once is asked again for a new identity, three times at most', async () => {
+  const Second = slowResolver((_timeout, Before) => (Before < 2 ? NoAnswer : HasId(FIRMWARE_ID)));
+  assert.equal((await Second.Manager.Resolve({ ForNewIdentity: true })).UUID, FIRMWARE_UUID);
+  assert.deepEqual(Second.Pauses, [2000, 2000]);
+
+  const Never = slowResolver(() => NoAnswer);
+  assert.equal((await Never.Manager.Resolve({ ForNewIdentity: true })).UUID, MAC_UUID);
+  assert.equal(Never.Asked.length, 3);
+  // It is not asked a fourth time in the same run of the app.
+  assert.equal((await Never.Manager.Resolve({ ForNewIdentity: true })).UUID, MAC_UUID);
+  assert.equal(Never.Asked.length, 3);
+});
+
+test('all the tries together get the one limit', async () => {
+  const { _internal } = loadResolver({
+    './probes': {
+      GetFirmwareId: async (timeout) => {
+        await new Promise((resolve) => setTimeout(resolve, timeout));
+        return NoAnswer;
+      },
+    },
+  });
+  const Started = performance.now();
+  const Answer = await _internal.AskFirmware({ ProbeMs: 120, ResolveMs: 1000, Tries: 3 });
+  assert.equal(Answer.Answered, false);
+  assert.ok(performance.now() - Started < 1500, 'the time was used up, so it was not asked again');
 });
 
 // ---------------------------------------------------------------------------
@@ -413,7 +567,7 @@ test('resolver uses VM NICs only when there is no firmware id and no physical NI
   let evidenceAsked = 0;
   const { Manager } = loadResolver({
     './probes': {
-      GetFirmwareId: async () => null,
+      GetFirmwareId: async () => HasNoId,
       GetVirtualMachineEvidence: () => {
         evidenceAsked += 1;
         return { SysVendor: 'QEMU' };
@@ -438,7 +592,7 @@ test('resolver never reaches the VM tier when a physical NIC or firmware id exis
     throw new Error('VM tier must not run');
   };
   const physical = loadResolver({
-    './probes': { GetFirmwareId: async () => null, GetVirtualMachineEvidence: vmTier },
+    './probes': { GetFirmwareId: async () => HasNoId, GetVirtualMachineEvidence: vmTier },
     './fingerprint': {
       ...require(fingerprintPath),
       GetPhysicalMacs: () => ['b8e856112233'],
@@ -449,7 +603,7 @@ test('resolver never reaches the VM tier when a physical NIC or firmware id exis
 
   const firmware = loadResolver({
     './probes': {
-      GetFirmwareId: async () => '4C4C4544-0037-5710-8036-B7C04F564432',
+      GetFirmwareId: async () => HasId(FIRMWARE_ID),
       GetVirtualMachineEvidence: vmTier,
     },
     './fingerprint': { ...require(fingerprintPath), GetVmMacs: vmTier },
