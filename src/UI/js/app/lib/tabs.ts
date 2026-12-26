@@ -4,6 +4,11 @@
  * Each tab names its panel with `aria-controls`, so the pairing is written once,
  * in index.html. Only the selected tab is in the Tab order, and the arrow keys
  * move between them, as in any tab list.
+ *
+ * Each tab also names the heading of the user guide that covers it (`data-help`),
+ * where the footer's "?" goes while that tab is open. The guide is in the
+ * ShowTrakPortal repo (public/docs/client.md), whose tests/docsAppLinks.test.js
+ * lists these headings and fails when one goes.
  */
 import { byId, onOnly } from './dom';
 
@@ -14,6 +19,8 @@ function allTabs(): HTMLElement[] {
 }
 
 function select(Selected: HTMLElement): void {
+  const Help = byId('HELP_LINK') as HTMLAnchorElement | null;
+  if (Help) Help.hash = Selected.dataset.help ?? '';
   for (const Tab of allTabs()) {
     const On = Tab === Selected;
     Tab.setAttribute('aria-selected', String(On));

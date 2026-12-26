@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 
 // The keys that move between the config window's tabs (src/UI/js/app/lib/tabs.ts).
@@ -24,4 +25,12 @@ test('any other key is left to the window', () => {
   for (const Key of ['Tab', 'Enter', ' ', 'ArrowDown', 'a']) {
     assert.equal(NextTabIndex(Key, 1, 4), null, Key);
   }
+});
+
+test("every tab names its heading in the user guide, for the footer's ? button", () => {
+  const Html = fs.readFileSync(path.join(__dirname, '..', 'src', 'UI', 'index.html'), 'utf8');
+  const Tabs = Html.match(/<button[^>]*role="tab"[^>]*>/g) ?? [];
+  assert.equal(Tabs.length, 5);
+  for (const Tab of Tabs) assert.match(Tab, /data-help="[a-z]+(-[a-z]+)*"/, Tab);
+  assert.match(Html, /id="HELP_LINK"[^>]*href="https:\/\/showtrak\.co\.uk\/docs\/client"/);
 });
