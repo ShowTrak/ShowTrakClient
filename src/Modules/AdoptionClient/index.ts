@@ -38,13 +38,16 @@ function clearHeartbeatInterval(): void {
 
 /**
  * A server that encrypts sends its certificate with the adoption, so the first
- * adopted connection is already over TLS. Anything left from a previous adoption
- * goes first: this may be a different server.
+ * adopted connection is already over TLS. A pin left from a previous adoption is
+ * replaced, or dropped when this server offers none: it may be a different one. If
+ * it is the same server, by its certificate, the client keeps the key that server
+ * has on record for it: with encryption required a new one would be refused.
  *
- * Pinned only once the server has answered with it, as MainClient does: a pinned
+ * In use only once the server has answered with it, as MainClient does: a pinned
  * client never goes back to plain HTTP by itself, so behind something that lets
  * no TLS through it would never be seen again. Not answered, it is adopted over
- * plain HTTP, where the server's offer is tried again.
+ * plain HTTP, where the server's offer is tried again. Until then nothing is
+ * thrown away: a check that is cut short leaves the pin, and the key, as they were.
  */
 async function PinAdoptingServer(
   IP: string,
@@ -53,18 +56,27 @@ async function PinAdoptingServer(
   ServerIdentity: string | null,
   Superseded: () => boolean
 ): Promise<void> {
-  ServerTrust.Clear();
   const Trust = ServerTrust.Prepare(Offer, { ServerIdentity });
-  if (!Trust) return;
+  if (!Trust) {
+    ServerTrust.Clear();
+    return;
+  }
   const Answers = await ServerTrust.Probe(IP, Port, Trust, TLS_PROBE_TIMEOUT_MS);
   if (Superseded()) return;
   if (Answers) {
     ServerTrust.Save(Trust);
     Logger.log("Pinned the adopting server's certificate");
+    return;
+  }
+  Logger.warn(
+    'The adopting server offered an encrypted connection but did not answer one; starting on plain HTTP'
+  );
+  const Existing = ServerTrust.Get();
+  if (Existing && ServerTrust.SameCertificate(Existing.Certificate, Trust.Certificate)) {
+    // Set aside, not dropped: its key is the one this server knows.
+    ServerTrust.Suspend();
   } else {
-    Logger.warn(
-      'The adopting server offered an encrypted connection but did not answer one; starting on plain HTTP'
-    );
+    ServerTrust.Clear();
   }
 }
 

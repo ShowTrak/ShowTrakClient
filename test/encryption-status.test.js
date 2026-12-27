@@ -121,6 +121,7 @@ async function adoptWith(Info, { usable = true, answers = true, during, adopt, a
             if (during) await during({ Manager, Handlers });
             return answers;
           },
+          Get: () => null,
           Save: (Trust) => Order.push(['Save', Trust]),
         },
       },
@@ -157,10 +158,10 @@ test('adoption by a server that encrypts pins its certificate before the profile
   const { Order } = await adoptWith({ Secure: Offer });
   assert.deepEqual(
     Order.map((O) => O[0]),
-    ['Clear', 'Prepare', 'Probe', 'Save', 'Adopt', 'Broadcast']
+    ['Prepare', 'Probe', 'Save', 'Adopt', 'Broadcast']
   );
-  assert.deepEqual(Order[1], ['Prepare', Offer, { ServerIdentity: 'server-token' }]);
-  assert.deepEqual(Order[2], ['Probe', '10.0.0.10', 3000, { Certificate: 'PEM' }]);
+  assert.deepEqual(Order[0], ['Prepare', Offer, { ServerIdentity: 'server-token' }]);
+  assert.deepEqual(Order[1], ['Probe', '10.0.0.10', 3000, { Certificate: 'PEM' }]);
 });
 
 test('a server that offers a certificate and does not answer TLS is adopted without a pin', async () => {
@@ -169,7 +170,7 @@ test('a server that offers a certificate and does not answer TLS is adopted with
   const { Order } = await adoptWith({ Secure: { Certificate: 'PEM' } }, { answers: false });
   assert.deepEqual(
     Order.map((O) => O[0]),
-    ['Clear', 'Prepare', 'Probe', 'Adopt', 'Broadcast']
+    ['Prepare', 'Probe', 'Clear', 'Adopt', 'Broadcast']
   );
 });
 
@@ -183,7 +184,7 @@ test('told twice that it is adopted, it acts on it once', async () => {
 
 test('told again after it was adopted, it does nothing: the pin it has is in use by then', async () => {
   const { Order } = await adoptWith({ Secure: { Certificate: 'PEM' } }, { again: true });
-  assert.equal(Order.filter((O) => O[0] === 'Clear').length, 1);
+  assert.equal(Order.filter((O) => O[0] === 'Prepare').length, 1);
 });
 
 test('an adoption that could not be saved is taken up the next time it is told', async () => {
@@ -198,8 +199,7 @@ test('an adoption that could not be saved is taken up the next time it is told',
       },
     }
   );
-  assert.deepEqual(Order.map((O) => O[0]).slice(-6), [
-    'Clear',
+  assert.deepEqual(Order.map((O) => O[0]).slice(-5), [
     'Prepare',
     'Probe',
     'Save',
@@ -216,7 +216,7 @@ test('an adoption overtaken by another server, or a restart, changes nothing', a
   );
   assert.deepEqual(
     Order.map((O) => O[0]),
-    ['Clear', 'Prepare', 'Probe']
+    ['Prepare', 'Probe']
   );
 });
 
@@ -237,7 +237,7 @@ test('an offer that cannot be pinned does not stop the adoption', async () => {
   const { Order } = await adoptWith({ Secure: { Certificate: 'junk' } }, { usable: false });
   assert.deepEqual(
     Order.map((O) => O[0]),
-    ['Clear', 'Prepare', 'Adopt', 'Broadcast']
+    ['Prepare', 'Clear', 'Adopt', 'Broadcast']
   );
 });
 
