@@ -171,6 +171,10 @@ let Checked: Promise<Resolution> | null = null;
 // Asked again with more time because an identity was to be made. What it found
 // is the better answer from then on, for every caller.
 let Settled: Promise<Resolution> | null = null;
+// The same once it is there. Until then only a caller that is making an identity
+// waits for it: everyone else (the start, a reconnect, the config window) goes by
+// the first look, so a silent firmware does not hold them.
+let SettledAnswer: Resolution | null = null;
 
 export const Manager = {
   /**
@@ -182,9 +186,11 @@ export const Manager = {
     if (ForNewIdentity && !Settled) {
       const Known = Checked ? await Checked : null;
       if (Known?.Answered) return Known.Identity;
-      Settled ??= ResolveGuarded(FOR_A_NEW_IDENTITY);
+      Settled ??= ResolveGuarded(FOR_A_NEW_IDENTITY).then((Found) => (SettledAnswer = Found));
     }
-    if (Settled) return (await Settled).Identity;
+    if (ForNewIdentity && Settled) return (await Settled).Identity;
+    if (SettledAnswer) return SettledAnswer.Identity;
+    if (Settled && !Checked) return (await Settled).Identity;
     Checked ??= ResolveGuarded();
     return (await Checked).Identity;
   },
@@ -204,6 +210,7 @@ export const Manager = {
   _reset(): void {
     Checked = null;
     Settled = null;
+    SettledAnswer = null;
   },
 };
 
