@@ -7,8 +7,12 @@
 // intentionally excluded from compilation and must be copied verbatim so the
 // packaged app keeps working exactly as before - see the __dirname lookups in
 // src/main.ts (window icon, tray image, UI/index.html) and the overlay modules.
+//
+// The one change made on the way: a stylesheet's rounded corners become
+// squircles, as in every ShowTrak desktop app (shared/scripts/lib/squircle-css.js).
 const fs = require('node:fs');
 const path = require('node:path');
+const { squircleCss } = require('../shared/scripts/lib/squircle-css');
 
 const SRC_ROOT = path.resolve(__dirname, '..', 'src');
 const DIST_ROOT = path.resolve(__dirname, '..', 'dist');
@@ -41,7 +45,11 @@ function main() {
       throw new Error(`[copy-assets] Listed asset is missing: src/${relative}`);
     }
     fs.mkdirSync(path.dirname(destination), { recursive: true });
-    fs.copyFileSync(source, destination);
+    if (relative.endsWith('.css')) {
+      fs.writeFileSync(destination, squircleCss(fs.readFileSync(source, 'utf8')));
+    } else {
+      fs.copyFileSync(source, destination);
+    }
   }
   console.log(`[copy-assets] Copied ${ASSET_FILES.length} static assets into dist/`);
 }

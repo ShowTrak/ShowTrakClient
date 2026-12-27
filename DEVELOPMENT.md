@@ -95,6 +95,17 @@ managers' results, the typed Socket.IO socket and declarations for untyped packa
 A change to a shared type is made in ShowTrak-Protocol and picked up by moving the
 submodule. The wire must stay readable by older and newer Servers alike.
 
+## Corners
+
+Rounded corners are drawn as squircles, and the build does it: write plain
+`border-radius` in the sources, with the radius a round corner would need.
+The copy into `dist/` (`scripts/copy-assets.js`)
+adds `corner-shape: squircle` and makes the radius larger by `--squircle-scale`,
+so corners look as round as before and nested ones still fit. Circles, pills and
+radii up to 3px stay as they are. A shape that must stay round, such as a thin
+bar, says `corner-shape: round` in the same rule.
+The overlays carry their styles inline and are copied as they are.
+
 ## Repository Layout
 
 - `src/main.ts`, `src/main/` - Electron main process: lifecycle, IPC handlers, tray,
