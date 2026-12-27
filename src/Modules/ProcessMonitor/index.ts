@@ -30,7 +30,9 @@ const KEEPALIVE_INTERVAL_MS = 20000;
 // Unconditional full snapshot, so a server that missed an emit (or restarted)
 // converges within a minute without waiting for the next application change.
 const FULL_RESYNC_INTERVAL_MS = 60000;
-const MAX_REPORTED_APPLICATIONS = 64;
+// A monitored application left out of the list reads as not running, so this only
+// guards against a runaway list. The server accepts up to 4096.
+const MAX_REPORTED_APPLICATIONS = 1024;
 
 /** The states setStatus is ever called with; anything else degrades to unknown. */
 const KNOWN_STATES: ReadonlySet<string> = new Set<ProcessMonitorState>([

@@ -704,3 +704,20 @@ test('the first good reading after a failed one is sent in full, not as a delta'
     H.restore();
   }
 });
+
+test('every application of a busy computer is reported', async () => {
+  const H = loadProcessMonitor({ deltas: true });
+  try {
+    // Sorted by name, the monitored one is the last of them.
+    const Many = Array.from({ length: 200 }, (_, i) => `App ${String(i).padStart(3, '0')}`);
+    H.setSample([...Many, 'zShow']);
+    await H.Manager.Start(H.socket);
+    const [, snapshot] = H.emissions[0];
+    assert.equal(snapshot.Items.length, 201);
+    assert.equal(snapshot.Truncated, false);
+    assert.ok(snapshot.Items.some((i) => i.Name === 'zShow'));
+    await H.Manager.Stop();
+  } finally {
+    H.restore();
+  }
+});
