@@ -52,16 +52,21 @@ async function discoverSingleServer(
       finish(null);
     }, timeoutMs);
 
+    // Another server on the network must not end the search for ours.
+    const IsExpected = (Server: DiscoveredService): boolean => {
+      const ServerIdentity = extractServerIdentityToken(Server);
+      if (!ExpectedServerIdentity || ServerIdentity === ExpectedServerIdentity) return true;
+      Logger.warn(
+        `Skipping discovered server due to identity mismatch (${ServerIdentity || 'missing'} != ${ExpectedServerIdentity})`
+      );
+      return false;
+    };
+
     BonjourManager.OnFind(async (Server) => {
       Logger.log('Bonjour service found:', Server);
       try {
+        if (!IsExpected(Server)) return;
         const ServerIdentity = extractServerIdentityToken(Server);
-        if (ExpectedServerIdentity && ServerIdentity !== ExpectedServerIdentity) {
-          Logger.warn(
-            `Skipping discovered server due to identity mismatch (${ServerIdentity || 'missing'} != ${ExpectedServerIdentity})`
-          );
-          return;
-        }
 
         const addrs = Array.isArray(Server.addresses) ? Server.addresses : [];
         let targetIP = addrs.find((a) => typeof a === 'string' && a.includes('.')) || null;
@@ -100,7 +105,7 @@ async function discoverSingleServer(
         Logger.error('Failed to process Bonjour discovery record', Err);
         await finish(null);
       }
-    });
+    }, IsExpected);
   });
 }
 

@@ -46,6 +46,8 @@ type BonjourBrowser = InstanceType<typeof BrowserCtor>;
 export type DiscoveredService = Omit<InstanceType<typeof ServiceCtor>, 'txt'> & { txt?: unknown };
 
 type FindCallback = (service: DiscoveredService) => void;
+/** Whether a service is the one being looked for. The search goes on until one is. */
+type FindFilter = (service: DiscoveredService) => boolean;
 
 // Options accepted by the underlying multicast-dns socket. bonjour-service types
 // its constructor as Partial<ServiceConfig>, which does not describe the socket
@@ -213,7 +215,7 @@ async function diagnoseServiceTypes(): Promise<void> {
 }
 
 export const Manager = {
-  OnFind: (callback: FindCallback): void => {
+  OnFind: (callback: FindCallback, accept: FindFilter = () => true): void => {
     Logger.log('Bonjour.OnFind invoked');
     if (!instance) {
       try {
@@ -260,7 +262,7 @@ export const Manager = {
             addresses: svc.addresses,
           })}`
         );
-        finalizeFound(callback, svc);
+        finalizeFound(callback, svc, accept);
       });
     } catch (Err) {
       Logger.error('Failed to start Bonjour browser:', Err);
@@ -309,7 +311,9 @@ export const Manager = {
       await diagnoseServiceTypes();
       attempt('Post-timeout browser update', () => browser?.update());
       if (!fallbackLaunched) {
-        attempt('Launching the per-interface fallback', () => launchPerInterfaceFallback(callback));
+        attempt('Launching the per-interface fallback', () =>
+          launchPerInterfaceFallback(callback, accept)
+        );
       }
     }, DISCOVERY_TIMEOUT_MS);
   },
@@ -342,8 +346,8 @@ export const Manager = {
 //
 // Latched: several browsers race (the default one plus up to two per NIC), and the
 // caller must be handed exactly one result.
-function finalizeFound(callback: FindCallback, svc: DiscoveredService): void {
-  if (found) return;
+function finalizeFound(callback: FindCallback, svc: DiscoveredService, accept: FindFilter): void {
+  if (found || !accept(svc)) return;
   found = true;
 
   // Teardown before the callback, so the callback runs with every socket already
@@ -362,7 +366,7 @@ function finalizeFound(callback: FindCallback, svc: DiscoveredService): void {
 // The default multicast bind does not reliably reach all NICs on a multi-homed
 // machine, which is common on show hardware. One instance per (interface, type)
 // pair; all of them are torn down by the first match.
-function launchPerInterfaceFallback(callback: FindCallback): void {
+function launchPerInterfaceFallback(callback: FindCallback, accept: FindFilter): void {
   fallbackLaunched = true;
   try {
     const ifaces = os.networkInterfaces();
@@ -385,7 +389,7 @@ function launchPerInterfaceFallback(callback: FindCallback): void {
             Logger.log(
               `Bonjour fallback matched on ${ip} for type ${type}: ${svc.host}:${svc.port}`
             );
-            finalizeFound(callback, svc);
+            finalizeFound(callback, svc, accept);
           });
           // See the note in diagnoseServiceTypes: 'error' is real but untyped.
           (fallbackBrowser as unknown as NodeJS.EventEmitter).on('error', (e: unknown) =>
