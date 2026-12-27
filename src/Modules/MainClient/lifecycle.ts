@@ -99,6 +99,11 @@ function RegisterConnect(
     // older server never answers, and everything stays on full lists. The
     // reply also carries the server's encryption offer, if it has one.
     ServerCapabilities.Probe(ActiveSocket, (Capabilities) => {
+      // A server that requires encryption serves a plain connection this answer and
+      // nothing else (one that lets a client in has deltas, from the release that
+      // first made offers). The launch sequence would wait here for good, and hold
+      // the switch back: it starts over once encrypted.
+      if (!Secure && Capabilities.Secure && !Capabilities.Deltas) State.abandonLaunchSequence?.();
       HandleSecureOffer(Ctx, Capabilities.Secure);
       if (IsCurrent()) ReportLaunchFailure();
       // A server with the Live Terminal is told what this machine offers. An
@@ -157,6 +162,8 @@ function RegisterDisconnect(
     State.lastDisplaySignature = null;
     State.lastDisplayList = [];
     ServerCapabilities.Reset();
+    // What the launch sequence asked on this connection is not answered any more.
+    State.abandonLaunchSequence?.();
     // A shell never outlives the connection it was opened on: with nobody
     // watching it, it is an unattended open door.
     if (State.reportTerminalAvailability === ReportTerminal) {

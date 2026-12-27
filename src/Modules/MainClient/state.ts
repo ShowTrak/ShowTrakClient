@@ -46,6 +46,9 @@ class MainClientState {
   // connection. This module-level flag survives reconnects/service restarts (the
   // module instance is cached for the process lifetime), so it never re-runs.
   launchSequenceStarted = false;
+  // Gives up on the server's answers to the launch sequence, so that the next
+  // connection starts it over. Set while there are answers to come.
+  abandonLaunchSequence: (() => void) | null = null;
   // Why the run-on-launch script could not be started, until the server has been
   // told (see ReportLaunchFailure). A reason to refuse it is having no connection.
   unreportedLaunchFailure: LaunchScriptFailedPayload | null = null;

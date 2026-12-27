@@ -53,7 +53,8 @@ function createSocket(url, options, behaviour) {
       Emits.push([Event, ...Args]);
       const Last = Args[Args.length - 1];
       if (typeof Last !== 'function') return true;
-      if (Event === 'GetScripts') Last([]);
+      if (Event === 'GetScripts' && !behaviour.holdScripts) Last([]);
+      if (Event === 'GetVariables') Last(null);
       if (Event === 'GetLaunchConfig') behaviour.launchConfig(Last);
       if (Event === 'SecureHandoff' && behaviour.ackHandoff) Last();
       return true;
@@ -198,7 +199,19 @@ async function boot(t, { trust = null, probe = true } = {}) {
     return socket;
   };
   const status = () => broadcasts.filter((b) => b[0] === 'MainClientConnectionStatus').pop()[1];
-  return { Manager, Trust, sockets, current, connect, state, behaviour, status, downloads };
+  const launched = () => broadcasts.filter((b) => b[0] === 'RunLaunchAction');
+  return {
+    Manager,
+    Trust,
+    sockets,
+    current,
+    connect,
+    state,
+    behaviour,
+    status,
+    downloads,
+    launched,
+  };
 }
 
 // --- Starting ----------------------------------------------------------------------
@@ -478,4 +491,102 @@ test('scripts are fetched from the pinned server on TLS, and as before on plain'
   await settle();
   // Exactly the three arguments it has always been called with.
   assert.equal(Plain.downloads[0].length, 3);
+});
+
+// --- Run on launch -------------------------------------------------------------------
+
+const LAUNCH = { ScriptID: 'show-start', DelaySeconds: 0 };
+
+test('run on launch runs, once, when the first connection holds', async (t) => {
+  const H = await boot(t);
+  H.behaviour.launchConfig = (Ack) => Ack(LAUNCH);
+  const socket = await H.connect({ Deltas: true, ExecutionOutput: true });
+  await settle(20);
+  assert.equal(H.launched().length, 1);
+  await socket.trigger('disconnect');
+  await H.connect({ Deltas: true, ExecutionOutput: true });
+  await settle(20);
+  assert.equal(H.launched().length, 1, 'a reconnection must not run it again');
+});
+
+test('run on launch survives a first connection that drops before the answer', async (t) => {
+  const H = await boot(t);
+  H.behaviour.launchConfig = () => {}; // the link drops before the server answers
+  const socket = await H.connect({ Deltas: true, ExecutionOutput: true });
+  await socket.trigger('disconnect');
+  H.behaviour.launchConfig = (Ack) => Ack(LAUNCH);
+  await H.connect({ Deltas: true, ExecutionOutput: true });
+  await settle(20);
+  assert.equal(H.launched().length, 1, 'the launch script never ran');
+});
+
+test('run on launch survives being refused for encryption, and the switch is prompt', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const H = await boot(t);
+  // "Encryption: Required" and this client never pinned: the server serves the
+  // capabilities (with its offer) and nothing else.
+  H.behaviour.launchConfig = () => {};
+  // As RegisterOfferOnly answers it.
+  await H.connect({ Deltas: false, ExecutionOutput: false, Secure: { ...OFFER, Required: true } });
+  let Waited = 0;
+  for (; Waited < 90 && H.sockets.length === 1; Waited += 1) {
+    t.mock.timers.tick(1000);
+    await settle();
+  }
+  H.behaviour.launchConfig = (Ack) => Ack(LAUNCH);
+  await H.connect({ Deltas: true, ExecutionOutput: true });
+  await settle(20);
+  assert.equal(H.launched().length, 1, 'the launch script never ran');
+  assert.ok(Waited <= 2, `stayed refused for ${Waited} s`);
+});
+
+test('refused until it encrypts, it switches at once and still runs its launch script', async (t) => {
+  const H = await boot(t);
+  const Asked = [];
+  H.behaviour.launchConfig = (Ack) => Asked.push(Ack); // never answered on plain
+  await H.connect({
+    Deltas: false,
+    ExecutionOutput: false,
+    Secure: { ...OFFER, Required: true },
+  });
+  await settle(40);
+  assert.equal(H.sockets.length, 2, 'the switch does not wait for an answer that never comes');
+  assert.equal(H.current().url, `https://${IP}:${PORT}`);
+  await H.connect({ Deltas: true, ExecutionOutput: true });
+  await settle(20);
+  assert.equal(
+    H.current().emitted('GetLaunchConfig').length,
+    1,
+    'the launch script is asked for again on the connection that is let in'
+  );
+});
+
+test('run on launch survives a link that drops after the settings and before the scripts', async (t) => {
+  const H = await boot(t);
+  H.behaviour.launchConfig = (Ack) => {
+    H.behaviour.holdScripts = true; // the launch sequence's own request is next
+    Ack(LAUNCH);
+  };
+  const socket = await H.connect({ Deltas: true, ExecutionOutput: true });
+  await settle(20);
+  assert.equal(H.launched().length, 0);
+  await socket.trigger('disconnect');
+  H.behaviour.holdScripts = false;
+  H.behaviour.launchConfig = (Ack) => Ack(LAUNCH);
+  await H.connect({ Deltas: true, ExecutionOutput: true });
+  await settle(20);
+  assert.equal(H.launched().length, 1);
+});
+
+test('a slow answer to the launch settings on a connection that holds still counts', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const H = await boot(t);
+  let Answer;
+  H.behaviour.launchConfig = (Ack) => (Answer = Ack);
+  await H.connect({ Deltas: true, ExecutionOutput: true });
+  t.mock.timers.tick(30_000);
+  await settle();
+  Answer(LAUNCH);
+  await settle(20);
+  assert.equal(H.launched().length, 1);
 });

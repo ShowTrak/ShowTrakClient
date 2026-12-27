@@ -155,6 +155,8 @@ export const Manager = {
     if (State.Socket) {
       State.Socket.disconnect();
     }
+    // One that never got as far as connecting says nothing when it goes.
+    State.abandonLaunchSequence?.();
 
     registerUSBListeners();
     registerDisplayListeners();
