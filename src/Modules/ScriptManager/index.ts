@@ -69,6 +69,13 @@ export type { OutputReporter, ProgressReporter };
 
 const Logger = CreateLogger('ScriptManager');
 
+// How long fetching the scripts again may take before a run the server asked for
+// is given up. The server waits 45 seconds longer than the script's Timeout for a
+// run as administrator, and then tells the operator it failed: started after that,
+// it would run with nobody expecting it, and again if they had asked once more.
+// What is left of the 45 is for the helper to start.
+const RESYNC_LIMIT_MS = 35000;
+
 // The catalog as the server sent it (GetScripts). Typed as what ANY supported
 // server sends, back to 3.0.0: entries from 3.0.0 - 3.2.x carry a single `Path`
 // and no `Platforms`, and later fields arrived release by release.
@@ -456,10 +463,21 @@ export const Manager = {
             `${Script.Name}: its files here are not the ones the server has; syncing scripts again`
           );
           Report(15, 'Syncing scripts');
+          const Began = performance.now();
           try {
             await ResyncScripts();
           } catch (Err) {
             Logger.warn(`Syncing scripts again failed: ${ErrorMessage(Err, 'no reason given')}`);
+          }
+          if (
+            typeof Options.Elevated === 'boolean' &&
+            performance.now() - Began > RESYNC_LIMIT_MS
+          ) {
+            Logger.warn(`${Script.Name}: syncing took too long for this run; not starting it`);
+            return [
+              'The files of this script had to be synced first, and that took too long. It was not run. Run it again.',
+              false,
+            ];
           }
           // The sync brought the catalog as it is now: everything decided
           // from the old one is decided again.
