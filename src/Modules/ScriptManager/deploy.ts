@@ -65,6 +65,12 @@ export interface DeploySource {
   StillWanted: () => boolean;
 }
 
+// A listed path as it goes into a URL. A `#`, `?` or `%` in a file name means
+// something else there, and the server would be asked for another file.
+function EncodePath(Path: string): string {
+  return Path.replaceAll('\\', '/').split('/').map(encodeURIComponent).join('/');
+}
+
 // One of a script's files, as DownloadScripts deploys it: fetched unless the
 // copy here already has the catalog's checksum, checked, then written. Answers
 // why it could not be deployed (already logged), or null.
@@ -89,7 +95,7 @@ export async function DeployFile(
     Logger.success(`File does not exist: ${Path}, downloading`);
   }
   if (ShouldDownload) {
-    const fileUrl = `${Trust ? 'https' : 'http'}://${IP}:${Port}/${Script.ID}/${Path.replaceAll('\\', '/')}`;
+    const fileUrl = `${Trust ? 'https' : 'http'}://${IP}:${Port}/${Script.ID}/${EncodePath(Path)}`;
     try {
       const response = await FetchScriptFile(fileUrl, Trust);
       if (!response.Ok) {
