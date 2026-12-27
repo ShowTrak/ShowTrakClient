@@ -249,6 +249,16 @@ function XmlEscape(Text: string): string {
 }
 
 /**
+ * Which command a task was written for, in plain letters. schtasks writes a task
+ * out in the console's code page, so the path of an account called José does not
+ * come back as it was put in, and one in another alphabet comes back as `???`.
+ */
+function TaskMark(Command: HelperCommand): string {
+  const Line = [Command.File.toLowerCase(), ...Command.Args].join('\n');
+  return `ShowTrak Client ${crypto.createHash('sha256').update(Line).digest('hex').slice(0, 16)}`;
+}
+
+/**
  * The task, as Task Scheduler stores one. Started only on demand, as the
  * signed-in account with the most rights it has, at normal priority (a task's
  * default is below normal, and the show's own programs are started from here),
@@ -260,6 +270,7 @@ export function TaskXml(Sid: string, Command: HelperCommand): string {
     '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
     '  <RegistrationInfo>',
     '    <Author>ShowTrak Client</Author>',
+    `    <Source>${TaskMark(Command)}</Source>`,
     '    <Description>Lets ShowTrak Client run scripts and Live Terminal sessions as administrator when ShowTrak Server asks for it, without a prompt at this machine. Delete this task to take that away.</Description>',
     '  </RegistrationInfo>',
     '  <Triggers />',
@@ -317,16 +328,20 @@ export interface RegisteredTask {
   Command: string | null;
   Arguments: string | null;
   RunLevel: string | null;
+  /** Set by this app (TaskMark); missing from a task registered before it was. */
+  Source?: string;
   Enabled: boolean;
 }
 
 /** What `schtasks /query /xml` says of a task. */
 export function ParseTaskXml(Xml: unknown): RegisteredTask | null {
   if (typeof Xml !== 'string' || !/<Task[\s>]/i.test(Xml)) return null;
+  const Source = TagText(Xml, 'Source');
   return {
     Command: TagText(Xml, 'Command'),
     Arguments: TagText(Xml, 'Arguments'),
     RunLevel: TagText(Xml, 'RunLevel'),
+    ...(Source === null ? {} : { Source }),
     // Absent means enabled.
     Enabled: (TagText(Xml, 'Enabled') ?? 'true').toLowerCase() !== 'false',
   };
@@ -336,6 +351,8 @@ export function ParseTaskXml(Xml: unknown): RegisteredTask | null {
 export function TaskMatches(Task: RegisteredTask | null, Command: HelperCommand): boolean {
   if (!Task || !Task.Enabled) return false;
   if ((Task.RunLevel ?? '').toLowerCase() !== 'highestavailable') return false;
+  if (Task.Source === TaskMark(Command)) return true;
+  // Registered before tasks carried the mark.
   if ((Task.Command ?? '').toLowerCase() !== Command.File.toLowerCase()) return false;
   return (Task.Arguments ?? '') === Command.Args.map(QuoteWindowsArgument).join(' ');
 }

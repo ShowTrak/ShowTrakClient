@@ -213,7 +213,8 @@ test('a task registered from here reads back as the same command', () => {
       ],
     },
   ]) {
-    const Task = ParseTaskXml(TaskXml(SID, Command));
+    const { Source, ...Task } = ParseTaskXml(TaskXml(SID, Command));
+    assert.match(Source, /^ShowTrak Client [0-9a-f]{16}$/);
     assert.deepEqual(
       Task,
       {
