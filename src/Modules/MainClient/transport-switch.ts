@@ -92,7 +92,18 @@ async function TryUpgrade(Ctx: Connection, Offer: SecureTransportOffer): Promise
       TryUpgrade(Ctx, Offer).catch(() => {});
       return;
     }
-    ServerTrust.Save(Candidate);
+    try {
+      ServerTrust.Save(Candidate);
+    } catch (Err) {
+      noteUpgradeFailure();
+      Logger.warn(
+        `The server's certificate could not be saved; staying on plain HTTP and retrying in ${Math.round(State.upgradeBackoffMs / 1000)}s`,
+        Err
+      );
+      State.upgradeInFlight = false;
+      TryUpgrade(Ctx, Offer).catch(() => {});
+      return;
+    }
     if (!(await WaitUntilIdle(Ctx))) return;
     await AnnounceHandoff(Ctx.Socket);
     SwitchTransport(Ctx, 'secure', 'the server offered an encrypted connection');
