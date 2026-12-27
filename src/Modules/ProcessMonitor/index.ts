@@ -298,6 +298,10 @@ async function emitSnapshot(force = false): Promise<void> {
     // Foreground and capabilities are left out: nothing was read, and the status
     // says why. The next good sample differs from this, so it is reported.
     lastExtrasSignature = null;
+    // The server's list is now empty, so what was reported before is no baseline
+    // for a delta: the next good sample goes out in full.
+    lastSignature = null;
+    lastItems = [];
     activeSocket.emit('RunningApplications', {
       SampledAt: lastEmitAt,
       TotalCount: 0,
@@ -344,7 +348,7 @@ async function emitSnapshot(force = false): Promise<void> {
   // Report the change only, when the server understands one and this is not the
   // periodic resync (which must carry the full list, since that is what the
   // server replaces its state from).
-  if (!force && changed && ServerCapabilities.SupportsDeltas()) {
+  if (!force && changed && lastSignature !== null && ServerCapabilities.SupportsDeltas()) {
     const delta = DiffByKey(
       lastItems,
       snapshot.Items,
