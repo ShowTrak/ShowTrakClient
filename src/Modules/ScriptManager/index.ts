@@ -57,6 +57,7 @@ import {
   RemoveTree,
   RemoveUnlistedFiles,
   RemoveUnlistedScripts,
+  RemoveUnwritableFolders,
   ResolveInsideScriptsDirectory,
   StillExists,
   VerifyDeployedFiles,
@@ -608,6 +609,9 @@ export const Manager = {
       }
 
       const ScriptFiles = Array.isArray(Script.Files) ? Script.Files : [];
+      if (Script.Elevated === true && Source.StillWanted()) {
+        await RemoveUnwritableFolders(ScriptPath, ScriptFiles);
+      }
       const Arrived: ScriptFileEntry[] = [];
       for (const File of ScriptFiles) {
         const { Path, Type } = File;

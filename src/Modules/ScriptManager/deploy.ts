@@ -299,6 +299,33 @@ export function RemoveThroughHelper(Target: string): Promise<void> {
   });
 }
 
+// Take away the listed folders this account cannot write to, before a script's
+// files are put in place: one that ran as administrator may have made such a
+// folder again, and it is then root's. Outermost first, so what was in it is
+// fetched again with it. Not on Windows, where such a folder stays this account's.
+// One that cannot be removed is left for the deploy to report.
+export async function RemoveUnwritableFolders(
+  Folder: string,
+  Files: ScriptCatalogWireEntry['Files']
+): Promise<void> {
+  if (process.platform === 'win32') return;
+  for (const Name of RecordFiles(Files).keys()) {
+    const Full = ResolveListedFile(Folder, Name);
+    try {
+      if (!Full || !fs.lstatSync(Full).isDirectory()) continue;
+      fs.accessSync(Full, fs.constants.W_OK | fs.constants.X_OK);
+    } catch (Err) {
+      if (!Full || (Err as NodeJS.ErrnoException).code !== 'EACCES') continue;
+      try {
+        await RemoveTree(Full);
+        Logger.log(`Removed ${Full}: this account cannot write to it`);
+      } catch (RemoveErr) {
+        Logger.warn(`Could not remove ${Full}: ${(RemoveErr as Error).message}`);
+      }
+    }
+  }
+}
+
 // Take away what the catalog does not list for a script, so its folder holds
 // the server's files and nothing else. Answers what could not be removed.
 //
