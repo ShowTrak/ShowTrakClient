@@ -36,7 +36,8 @@ class MainClientState {
   upgradeBackoffMs = 0;
   upgradeNotBefore = 0;
   upgradeRetryTimer: NodeJS.Timeout | null = null;
-  upgradeInFlight = false;
+  // The connection a switch to TLS is under way for.
+  upgradeInFlight: Connection | null = null;
   // Work that must not be cut off by swapping the connection underneath it: a
   // script run, a deployment, the run-on-launch sequence. Each answers the server
   // on the socket it started on.

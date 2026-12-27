@@ -617,3 +617,16 @@ test('a pin that cannot be saved is tried again, not given up on', async (t) => 
     `probes: ${H.state.probes.length}, sockets: ${H.sockets.length}`
   );
 });
+
+test('an offer on a new connection is not lost to a check still running for the old one', async (t) => {
+  const H = await boot(t);
+  let Answer;
+  H.state.probe = () => new Promise((r) => (Answer = r));
+  await H.connect({ Secure: OFFER });
+  await H.Manager.Init('client-uuid', IP, PORT); // the service restarted meanwhile
+  H.state.probe = true;
+  await H.connect({ Secure: OFFER });
+  Answer(false);
+  await settle(20);
+  assert.equal(H.current().url, `https://${IP}:${PORT}`);
+});

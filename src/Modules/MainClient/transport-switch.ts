@@ -66,7 +66,10 @@ function AnnounceHandoff(ActiveSocket: ShowTrakSocket): Promise<void> {
 // Pin what the server offered (if it is not pinned already), check that it
 // really answers TLS with it, and only then give up this connection.
 async function TryUpgrade(Ctx: Connection, Offer: SecureTransportOffer): Promise<void> {
-  if (State.upgradeInFlight || !Ctx.IsCurrent()) return;
+  if (!Ctx.IsCurrent()) return;
+  // One at a time, but one for a connection since replaced does not count: this
+  // connection's offer is made once, and would be lost to it.
+  if (State.upgradeInFlight === Ctx) return;
   const WaitMs = State.upgradeNotBefore - performance.now();
   if (WaitMs > 0) {
     clearUpgradeRetry();
@@ -77,7 +80,7 @@ async function TryUpgrade(Ctx: Connection, Offer: SecureTransportOffer): Promise
     if (typeof State.upgradeRetryTimer.unref === 'function') State.upgradeRetryTimer.unref();
     return;
   }
-  State.upgradeInFlight = true;
+  State.upgradeInFlight = Ctx;
   try {
     const Candidate = ServerTrust.Prepare(Offer, { ServerIdentity: Ctx.ExpectedServerIdentity });
     if (!Candidate) return;
@@ -88,7 +91,7 @@ async function TryUpgrade(Ctx: Connection, Offer: SecureTransportOffer): Promise
       Logger.warn(
         `The server offered an encrypted connection but did not answer one; staying on plain HTTP and retrying in ${Math.round(State.upgradeBackoffMs / 1000)}s`
       );
-      State.upgradeInFlight = false;
+      State.upgradeInFlight = null;
       TryUpgrade(Ctx, Offer).catch(() => {});
       return;
     }
@@ -100,7 +103,7 @@ async function TryUpgrade(Ctx: Connection, Offer: SecureTransportOffer): Promise
         `The server's certificate could not be saved; staying on plain HTTP and retrying in ${Math.round(State.upgradeBackoffMs / 1000)}s`,
         Err
       );
-      State.upgradeInFlight = false;
+      State.upgradeInFlight = null;
       TryUpgrade(Ctx, Offer).catch(() => {});
       return;
     }
@@ -108,7 +111,7 @@ async function TryUpgrade(Ctx: Connection, Offer: SecureTransportOffer): Promise
     await AnnounceHandoff(Ctx.Socket);
     SwitchTransport(Ctx, 'secure', 'the server offered an encrypted connection');
   } finally {
-    State.upgradeInFlight = false;
+    if (State.upgradeInFlight === Ctx) State.upgradeInFlight = null;
   }
 }
 
