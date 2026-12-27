@@ -258,9 +258,20 @@ export class NoLinuxAudioStackError extends Error {
   }
 }
 
+// ALSA names the same hardware differently, so falling back to it reads as every
+// monitored device unplugged. A sound server that answered before is given this
+// long to come back (a restart takes a second or two); until then the sample is
+// reported as failed, which the server does not judge.
+const PULSE_OUTAGE_HOLD_MS = 60000;
+const PulseState = { LastAnswerAt: -Infinity, Now: () => performance.now() };
+
 export async function CollectLinuxAudio(): Promise<Result<AudioSample & { Note?: string }>> {
   const [PulseError, Pulse] = await CollectPulse();
-  if (!PulseError && Pulse) return [null, Pulse];
+  if (!PulseError && Pulse) {
+    PulseState.LastAnswerAt = PulseState.Now();
+    return [null, Pulse];
+  }
+  if (PulseState.Now() - PulseState.LastAnswerAt < PULSE_OUTAGE_HOLD_MS) return [PulseError, null];
 
   const [AlsaError, Alsa] = await CollectAlsa();
   if (!AlsaError && Alsa) {
@@ -316,3 +327,5 @@ export async function SetLinuxAudioLevel(
   }
   return [null, true];
 }
+
+export const _internal = { PulseState, PULSE_OUTAGE_HOLD_MS };

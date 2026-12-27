@@ -590,3 +590,43 @@ test('a slow answer to the launch settings on a connection that holds still coun
   await settle(20);
   assert.equal(H.launched().length, 1);
 });
+
+test('a pin that cannot be saved is tried again, not given up on', async (t) => {
+  const H = await boot(t);
+  const Save = H.Trust.Save;
+  let Failed = 0;
+  H.Trust.Save = () => {
+    Failed += 1;
+    throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+  };
+  // The back-off is measured on performance.now(), so that has to move as well.
+  let Ahead = 0;
+  const Now = performance.now.bind(performance);
+  t.mock.method(performance, 'now', () => Now() + Ahead);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await H.connect({ Secure: { ...OFFER, Required: true } });
+  assert.equal(Failed, 1);
+  H.Trust.Save = Save;
+  for (let i = 0; i < 40; i += 1) {
+    Ahead += 61_000;
+    t.mock.timers.tick(61_000);
+    await settle();
+  }
+  assert.ok(
+    H.state.probes.length > 1,
+    `probes: ${H.state.probes.length}, sockets: ${H.sockets.length}`
+  );
+});
+
+test('an offer on a new connection is not lost to a check still running for the old one', async (t) => {
+  const H = await boot(t);
+  let Answer;
+  H.state.probe = () => new Promise((r) => (Answer = r));
+  await H.connect({ Secure: OFFER });
+  await H.Manager.Init('client-uuid', IP, PORT); // the service restarted meanwhile
+  H.state.probe = true;
+  await H.connect({ Secure: OFFER });
+  Answer(false);
+  await settle(20);
+  assert.equal(H.current().url, `https://${IP}:${PORT}`);
+});

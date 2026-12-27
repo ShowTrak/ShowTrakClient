@@ -105,7 +105,14 @@ export const Manager = {
     if (cached !== undefined) return cached;
     try {
       cached = Normalize(JSON.parse(ReadTextFileSync(TrustPath())));
-    } catch {
+    } catch (Err) {
+      // There, and not to be read just now: not the same as no pin. It is looked
+      // at again next time, before anything is pinned over it.
+      const Code = (Err as NodeJS.ErrnoException | null)?.code;
+      if (Code && Code !== 'ENOENT') {
+        Logger.error('The pinned server cannot be read just now', Err);
+        return null;
+      }
       cached = null;
     }
     return cached;

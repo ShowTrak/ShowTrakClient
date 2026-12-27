@@ -59,7 +59,15 @@ function getPendingRecoveryCandidate(): ServerCandidate | null {
   return pendingRecoveryCandidate;
 }
 
+// A retry waits out the cooldown while the client's own socket keeps trying. If
+// that gets through first there is nothing left to recover, and the retry would
+// take down a working connection to search for the server it is connected to.
+function onLinkStatus(Info: MainClientConnectionStatus): void {
+  if (Info && Info.State === 'connected') clearRecoveryRetryTimer();
+}
+
 function clearRecoveryRetryTimer(): void {
+  BroadcastManager.removeListener('MainClientConnectionStatus', onLinkStatus);
   if (recoveryRetryTimer) {
     clearTimeout(recoveryRetryTimer);
     recoveryRetryTimer = null;
@@ -78,6 +86,7 @@ function scheduleRecoveryRetry(waitMs: number, Info: ServerConnectFailedInfo): v
   if (recoveryRetryTimer) return;
   const Delay = Math.max(0, Number(waitMs) || 0);
   recoveryRetryInfo = Info ?? null;
+  BroadcastManager.on('MainClientConnectionStatus', onLinkStatus);
   recoveryRetryTimer = setTimeout(async () => {
     const pendingInfo = recoveryRetryInfo;
     clearRecoveryRetryTimer();

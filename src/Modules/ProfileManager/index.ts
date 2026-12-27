@@ -113,7 +113,7 @@ function BuildIdentityBlock(Identity: ResolvedIdentity): ProfileIdentity {
  * for one still on an identity from its network cards, which moves to its
  * firmware's here).
  */
-async function WriteFreshProfile(): Promise<ClientProfile> {
+async function WriteFreshProfile(KeepManualServer = false): Promise<ClientProfile> {
   const Identity = await HardwareIdentityManager.Resolve({ ForNewIdentity: true });
   const NewProfile: ClientProfile = {
     UUID: Identity.UUID,
@@ -121,7 +121,7 @@ async function WriteFreshProfile(): Promise<ClientProfile> {
     Identity: BuildIdentityBlock(Identity),
   };
   WriteProfileFile(NewProfile);
-  DeleteManualServerFromDisk();
+  if (!KeepManualServer) DeleteManualServerFromDisk();
   return NewProfile;
 }
 
@@ -426,7 +426,9 @@ export const Manager = {
   },
 
   async ForceResetProfile(): Promise<void> {
-    await WriteFreshProfile();
+    // The manual server is in a file of its own, which is not damaged. Without it
+    // a client on another subnet could not find its server again.
+    await WriteFreshProfile(true);
     Logger.log('Profile.json overwritten');
   },
 

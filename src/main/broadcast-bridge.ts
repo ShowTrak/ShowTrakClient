@@ -25,6 +25,7 @@ import { sendRecoveryStatus } from './recovery-status';
 import { noteServerLink } from './server-link-status';
 import {
   getPendingRecoveryCandidate,
+  clearRecoveryRetryTimer,
   handlePrimaryFailure,
   isRecoveryInProgress,
 } from './recovery';
@@ -79,6 +80,7 @@ async function onServerAdoptionRejected(Info: ServerAdoptionRejectedInfo): Promi
   }
 
   Logger.warn('Server rejected client adoption; resetting profile to pending adoption state.');
+  clearRecoveryRetryTimer();
   await ProfileManager.ResetAdoption();
   await restartService('server-unadopt');
 }

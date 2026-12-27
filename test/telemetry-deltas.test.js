@@ -681,3 +681,43 @@ test('losing focus detection mid-session is reported as a capability change', as
     H.restore();
   }
 });
+
+test('the first good reading after a failed one is sent in full, not as a delta', async () => {
+  const H = loadProcessMonitor({ deltas: true });
+  try {
+    await H.Manager.Start(H.socket);
+    H.setError(new Error('tasklist timed out'));
+    H.advance(3000);
+    await H.tick();
+    // The server replaces its list with this empty one.
+    assert.equal(H.emissions[1][0], 'RunningApplications');
+    assert.deepEqual(H.emissions[1][1].Items, []);
+
+    H.setSample(['Safari', 'Code', 'QLab']);
+    H.advance(3000);
+    await H.tick();
+    const [event, snapshot] = H.emissions[2];
+    assert.equal(event, 'RunningApplications');
+    assert.deepEqual(snapshot.Items.map((i) => i.Name).sort(), ['Code', 'QLab', 'Safari']);
+    await H.Manager.Stop();
+  } finally {
+    H.restore();
+  }
+});
+
+test('every application of a busy computer is reported', async () => {
+  const H = loadProcessMonitor({ deltas: true });
+  try {
+    // Sorted by name, the monitored one is the last of them.
+    const Many = Array.from({ length: 200 }, (_, i) => `App ${String(i).padStart(3, '0')}`);
+    H.setSample([...Many, 'zShow']);
+    await H.Manager.Start(H.socket);
+    const [, snapshot] = H.emissions[0];
+    assert.equal(snapshot.Items.length, 201);
+    assert.equal(snapshot.Truncated, false);
+    assert.ok(snapshot.Items.some((i) => i.Name === 'zShow'));
+    await H.Manager.Stop();
+  } finally {
+    H.restore();
+  }
+});

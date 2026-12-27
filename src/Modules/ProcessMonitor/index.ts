@@ -30,7 +30,9 @@ const KEEPALIVE_INTERVAL_MS = 20000;
 // Unconditional full snapshot, so a server that missed an emit (or restarted)
 // converges within a minute without waiting for the next application change.
 const FULL_RESYNC_INTERVAL_MS = 60000;
-const MAX_REPORTED_APPLICATIONS = 64;
+// A monitored application left out of the list reads as not running, so this only
+// guards against a runaway list. The server accepts up to 4096.
+const MAX_REPORTED_APPLICATIONS = 1024;
 
 /** The states setStatus is ever called with; anything else degrades to unknown. */
 const KNOWN_STATES: ReadonlySet<string> = new Set<ProcessMonitorState>([
@@ -298,6 +300,10 @@ async function emitSnapshot(force = false): Promise<void> {
     // Foreground and capabilities are left out: nothing was read, and the status
     // says why. The next good sample differs from this, so it is reported.
     lastExtrasSignature = null;
+    // The server's list is now empty, so what was reported before is no baseline
+    // for a delta: the next good sample goes out in full.
+    lastSignature = null;
+    lastItems = [];
     activeSocket.emit('RunningApplications', {
       SampledAt: lastEmitAt,
       TotalCount: 0,
@@ -344,7 +350,7 @@ async function emitSnapshot(force = false): Promise<void> {
   // Report the change only, when the server understands one and this is not the
   // periodic resync (which must carry the full list, since that is what the
   // server replaces its state from).
-  if (!force && changed && ServerCapabilities.SupportsDeltas()) {
+  if (!force && changed && lastSignature !== null && ServerCapabilities.SupportsDeltas()) {
     const delta = DiffByKey(
       lastItems,
       snapshot.Items,

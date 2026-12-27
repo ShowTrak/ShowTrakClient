@@ -89,6 +89,8 @@ export interface HelperProbe {
   Detail: string;
   /** What to run as administrator to install it by hand, when that is an option. */
   ManualCommand: string | null;
+  /** The system gave no answer (it was too busy, say): worth asking again. */
+  Unanswered?: boolean;
 }
 
 export interface ChangeResult {
@@ -143,7 +145,8 @@ async function SudoersOptionsFor(
 ): Promise<SudoersOptions> {
   if (!Command.File.includes(' ')) return {};
   const Version = await Facts.Run(Sudo, ['--version']);
-  return { SpaceAsWildcard: IsSudoRs(Version.Stdout) };
+  // sudo-rs 0.2.8 (Ubuntu 25.10) says it on stderr, later ones on stdout.
+  return { SpaceAsWildcard: IsSudoRs(Version.Stdout) || IsSudoRs(Version.Stderr) };
 }
 
 /** Write the rule and the script that installs it; answers the script's path. */
@@ -365,12 +368,20 @@ function System32(Facts: SystemFacts, Program: string): string {
   return path.win32.join(Root, 'System32', Program);
 }
 
-async function WindowsAccountOf(Facts: SystemFacts): Promise<WindowsAccount | null> {
+// `Silent` when Windows gave no answer in time, as against one that names nobody.
+async function WindowsAccountOf(
+  Facts: SystemFacts,
+  Silent: () => void = () => {}
+): Promise<WindowsAccount | null> {
   const WhoAmI = System32(Facts, 'whoami.exe');
   const [User, Groups] = await Promise.all([
     Facts.Run(WhoAmI, ['/user', '/fo', 'csv', '/nh']),
     Facts.Run(WhoAmI, ['/groups', '/fo', 'csv', '/nh']),
   ]);
+  if (User.Code === null || Groups.Code === null) {
+    Silent();
+    return null;
+  }
   const Parsed = ParseWhoAmI(User.Stdout);
   if (!Parsed) return null;
   return {
@@ -417,7 +428,8 @@ function CreateArguments(TaskName: string, XmlFile: string): string[] {
 }
 
 async function ProbeWindows(Facts: SystemFacts): Promise<HelperProbe> {
-  const Account = await WindowsAccountOf(Facts);
+  let Unanswered = false;
+  const Account = await WindowsAccountOf(Facts, () => (Unanswered = true));
   if (!Account) {
     return {
       Installed: false,
@@ -425,6 +437,7 @@ async function ProbeWindows(Facts: SystemFacts): Promise<HelperProbe> {
       CanRemove: false,
       Detail: 'Windows did not say which account this is.',
       ManualCommand: null,
+      ...(Unanswered ? { Unanswered } : {}),
     };
   }
   if (!Account.Administrator) {
@@ -444,6 +457,16 @@ async function ProbeWindows(Facts: SystemFacts): Promise<HelperProbe> {
     TaskName,
     '/xml',
   ]);
+  if (Query.Code === null) {
+    return {
+      Installed: false,
+      CanInstall: false,
+      CanRemove: false,
+      Detail: 'Task Scheduler did not answer.',
+      ManualCommand: null,
+      Unanswered: true,
+    };
+  }
   const Task = Query.Code === 0 ? ParseTaskXml(Query.Stdout) : null;
   if (TaskMatches(Task, CommandFor(Facts))) {
     return {
