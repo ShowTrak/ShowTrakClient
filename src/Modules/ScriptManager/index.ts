@@ -85,6 +85,13 @@ let ConnectionEncrypted: () => boolean = () => false;
 // Fetches the scripts from the server again (see Manager.UseConnection). Null
 // until the module that owns the connection has said how.
 let ResyncScripts: (() => Promise<void>) | null = null;
+// Syncs run one at a time, in the order they were asked for: side by side, the one
+// with the older catalog could finish last and remove what the newer one brought.
+let LastSync: Promise<void> = Promise.resolve();
+// The newest catalog asked for, and how its sync ends. An older sync stops where it
+// is and leaves the rest, and its answer, to that one.
+let LatestCatalog = 0;
+let LatestOutcome: Promise<void> = Promise.resolve();
 let LastAppliedDeploymentFingerprint: string | null = null;
 // What this client itself put in each script's folder, by script ID: the only
 // things a deploy may take out of it again, unless the script runs as
@@ -566,13 +573,44 @@ export const Manager = {
     return;
   },
 
-  async DownloadScripts(
+  DownloadScripts(
     IP: string,
     Port: number,
     Scripts: ScriptCatalogWireEntry[] | null | undefined,
     // The pinned server, when the connection that asked for this is encrypted:
     // the files are then fetched over TLS and held to the same certificate.
     Options: { Trust?: ServerTrustState | null } = {}
+  ): Promise<void> {
+    // An answer that is not a catalog replaces nothing: the sync under way
+    // still finishes.
+    const IsCatalog = Array.isArray(Scripts);
+    if (IsCatalog) LatestCatalog += 1;
+    const Catalog = LatestCatalog;
+    const Replaced = (): boolean => Catalog !== LatestCatalog;
+    // One asked for on a plain connection does not go on once a catalog has come
+    // over an encrypted one: nothing on the network may change what that vouches for.
+    const WasTrusted = CatalogTrusted;
+    const Outdone = (): boolean => !Options.Trust && !WasTrusted && CatalogTrusted;
+    const Superseded = (): boolean => Replaced() || Outdone();
+    const Sync = LastSync.then(async () => {
+      if (!Superseded()) await Manager.SyncScripts(IP, Port, Scripts, Options, Superseded);
+      if (Outdone())
+        throw new Error(
+          'the unencrypted connection this was asked for on has been left for an encrypted one'
+        );
+    });
+    LastSync = Sync.catch(() => {});
+    const Outcome = LastSync.then(() => (Replaced() ? LatestOutcome : Sync));
+    if (IsCatalog) LatestOutcome = Outcome;
+    return Outcome;
+  },
+
+  async SyncScripts(
+    IP: string,
+    Port: number,
+    Scripts: ScriptCatalogWireEntry[] | null | undefined,
+    Options: { Trust?: ServerTrustState | null } = {},
+    Superseded: () => boolean = () => false
   ): Promise<void> {
     const Trust = Options.Trust || null;
     ScriptCache = Scripts || [];
@@ -614,6 +652,7 @@ export const Manager = {
       }
       const Arrived: ScriptFileEntry[] = [];
       for (const File of ScriptFiles) {
+        if (Superseded()) break;
         const { Path, Type } = File;
 
         const FilePath = Internal.ResolveListedFile(ScriptPath, Path);
@@ -641,8 +680,13 @@ export const Manager = {
         }
       }
 
-      const Complete = Failures.length === FailuresBefore;
+      const Complete = Failures.length === FailuresBefore && !Superseded();
       await Internal.TidyScriptFolder(Script, ScriptPath, Arrived, Complete);
+      if (Superseded()) {
+        Logger.log('The server sent a newer script catalog; going on with that one');
+        Internal.PersistDeploymentState();
+        return;
+      }
 
       Logger.success(`Downloaded script ${Script.ID}`);
     }
