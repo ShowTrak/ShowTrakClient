@@ -123,6 +123,13 @@ function StopRetrying(): void {
   retryTimer = null;
 }
 
+// A failure comes back through OnStartFailed, a success through OnStarted.
+function TryStarting(): void {
+  GetBroker()
+    .Try()
+    .catch(() => {});
+}
+
 function ClearStartFailure(): void {
   StopRetrying();
   if (startFailure === null) return;
@@ -153,11 +160,7 @@ function OnStartFailed(Why: string): void {
     }
     retryTimer = setTimeout(() => {
       retryTimer = null;
-      if (startFailure === null) return;
-      // A failure comes back through OnStartFailed, a success through OnStarted.
-      GetBroker()
-        .Try()
-        .catch(() => {});
+      if (startFailure !== null) TryStarting();
     }, retryEveryMs);
     if (typeof retryTimer.unref === 'function') retryTimer.unref();
   });
@@ -412,6 +415,8 @@ export const Manager = {
     const Result = await Probe();
     // Not installed any more: there is nothing left that failed to start.
     if (!Result.Installed) ClearStartFailure();
+    // Put back since by somebody outside this app, with no try pending: tried now.
+    else if (startFailure !== null && !retryTimer) TryStarting();
     return StatusNow();
   },
 
