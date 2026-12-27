@@ -107,6 +107,12 @@ interface ScriptOutput {
 
 export const RunningScripts = new Set<RunningScript>();
 
+/**
+ * The progress a run is at once its process is going. Below it the script has
+ * not started, and a run that ends there never ran it.
+ */
+export const RUNNING_PROGRESS = 65;
+
 // Compile a script's optional ConsoleFilter ({ Mode, Pattern }) into a line
 // predicate, or return null when no filtering should be applied. Filtering is
 // intentionally done on the CLIENT so scripts control what console output the
@@ -320,7 +326,7 @@ function CreateConsoleTail(
     FlushTimer = null;
     if (!LatestLine || LatestLine === LastSentLine) return;
     LastSentLine = LatestLine;
-    Report(65, LatestLine.slice(0, 200));
+    Report(RUNNING_PROGRESS, LatestLine.slice(0, 200));
   };
   const QueueOutput = (chunk: string) => {
     const line = ExtractLastLine(chunk);
@@ -467,7 +473,7 @@ export async function RunScriptFile(
 
     // The process is now live - the server treats the Running stage (progress
     // >= 50) as the spinner state; StatusText from here on is live console tail.
-    Child.on('spawn', () => Report(65, 'Running'));
+    Child.on('spawn', () => Report(RUNNING_PROGRESS, 'Running'));
 
     const Tail = CreateConsoleTail(ConsoleFilter, Report);
     const Output = CollectOutput(

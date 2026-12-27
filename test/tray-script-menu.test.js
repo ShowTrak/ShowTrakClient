@@ -149,7 +149,7 @@ test('tray menu exposes run script submenu and refreshes on ScriptsUpdated', asy
     './Modules/ScriptManager': {
       Manager: {
         GetTrayScriptEntries: () => scriptEntries,
-        Execute: async () => [null, true],
+        RunHere: async () => ({ Error: null, Started: true }),
         DeleteScripts: async () => {},
       },
     },

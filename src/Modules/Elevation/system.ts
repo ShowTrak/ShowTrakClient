@@ -294,6 +294,10 @@ async function ProbePosix(Facts: SystemFacts): Promise<HelperProbe> {
   };
 }
 
+// Both places that show this show the command under it.
+export const NO_PROMPT_ERROR =
+  'This desktop has no way to ask for approval. Run the command below as administrator instead.';
+
 /** Run a script as root by asking whoever is at the machine to approve it. */
 async function RunWithApproval(Facts: SystemFacts, Script: string): Promise<ChangeResult> {
   // However long somebody takes to find the password.
@@ -316,7 +320,7 @@ async function RunWithApproval(Facts: SystemFacts, Script: string): Promise<Chan
   if (!Pkexec) {
     return {
       Ok: false,
-      Error: 'This desktop has no way to ask for approval. Run the command above as administrator.',
+      Error: NO_PROMPT_ERROR,
     };
   }
   const Result = await Facts.Run(Pkexec, ['/bin/sh', Script], PROMPT_TIMEOUT_MS);
@@ -325,7 +329,7 @@ async function RunWithApproval(Facts: SystemFacts, Script: string): Promise<Chan
   if (Result.Code === 127) {
     return {
       Ok: false,
-      Error: 'This desktop has no way to ask for approval. Run the command above as administrator.',
+      Error: NO_PROMPT_ERROR,
     };
   }
   return { Ok: false, Error: Result.Stderr.trim().split('\n').pop() || 'The system refused.' };
@@ -528,6 +532,24 @@ export async function StartTask(Facts: SystemFacts): Promise<ChangeResult> {
   return Result.Code === 0
     ? { Ok: true, Error: null }
     : { Ok: false, Error: (Result.Stderr || Result.Stdout).trim() || 'Task Scheduler refused.' };
+}
+
+/**
+ * Windows, as the client is uninstalled: delete the helper's task if this account
+ * can. Asks nobody. `refused` is the usual answer: the task takes administrator
+ * rights to delete, which the helper it starts has (see RemovalCommand).
+ */
+export async function DeleteTaskAsAccount(
+  Facts: SystemFacts
+): Promise<'none' | 'deleted' | 'refused'> {
+  const Account = await WindowsAccountOf(Facts);
+  if (!Account) return 'none';
+  const Schtasks = System32(Facts, 'schtasks.exe');
+  const Task = ['/tn', TaskNameOf(Facts, Account)];
+  const Query = await Facts.Run(Schtasks, ['/query', ...Task]);
+  if (Query.Code !== 0) return 'none';
+  const Deleted = await Facts.Run(Schtasks, ['/delete', ...Task, '/f']);
+  return Deleted.Code === 0 ? 'deleted' : 'refused';
 }
 
 // --- Either --------------------------------------------------------------------

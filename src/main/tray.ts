@@ -27,9 +27,15 @@ import { CreateLogger } from '../Modules/Logger';
 import { Manager as AppDataManager } from '../Modules/AppData';
 import { Manager as ScriptManager } from '../Modules/ScriptManager';
 import { Manager as Terminal } from '../Modules/Terminal';
-import { Manager as Elevation } from '../Modules/Elevation';
+import { Manager as Elevation, NO_PROMPT_ERROR } from '../Modules/Elevation';
 import { ErrorMessage } from '../Modules/Utils';
-import { dismissMainWindow, getMainWindow, hasMainWindow, openConfigureWindow } from './app-window';
+import {
+  dismissMainWindow,
+  getMainWindow,
+  hasMainWindow,
+  isAppQuitRequested,
+  openConfigureWindow,
+} from './app-window';
 
 const Logger = CreateLogger('Tray');
 
@@ -103,7 +109,7 @@ function buildTrayScriptMenuItems(): MenuItemConstructorOptions[] {
     return [{ label: 'No scripts available', enabled: false }];
   }
 
-  return ScriptEntries.map(({ Script, Enabled, DisabledReason }) => {
+  return ScriptEntries.map(({ Script, Enabled }) => {
     const ScriptLabel = String(
       (Script && Script.Name) || (Script && Script.ID) || 'Unnamed Script'
     );
@@ -112,16 +118,31 @@ function buildTrayScriptMenuItems(): MenuItemConstructorOptions[] {
       enabled: Enabled,
       click: async () => {
         if (!Enabled || !Script || !Script.ID) return;
-        const [Err, Success] = await ScriptManager.Execute('tray', Script.ID);
-        if (Err || !Success) {
-          Logger.warn('Tray script execution failed', {
-            scriptId: Script.ID,
-            scriptName: ScriptLabel,
-            reason: Err || DisabledReason || 'unknown_error',
-          });
-        }
+        await runScriptFromTray(Script.ID, ScriptLabel);
       },
     };
+  });
+}
+
+// A script that could not be started is said in a box: whoever clicked it is
+// standing here waiting for it. One that did start says nothing when it fails,
+// as that can be long after they have gone and the show is on the screen.
+async function runScriptFromTray(ScriptID: string, ScriptLabel: string): Promise<void> {
+  const { Error: Reason, Started } = await ScriptManager.RunHere('tray', ScriptID);
+  if (Reason === null) return;
+  Logger.warn('Tray script execution failed', {
+    scriptId: ScriptID,
+    scriptName: ScriptLabel,
+    reason: Reason,
+  });
+  if (Started || isAppQuitRequested()) return;
+  await askFromTray({
+    type: 'warning',
+    title: 'Run Script',
+    message: `"${ScriptLabel}" was not run.`,
+    detail: Reason,
+    buttons: ['OK'],
+    noLink: true,
   });
 }
 
@@ -191,18 +212,22 @@ async function installElevationFromTray(): Promise<void> {
     Logger.log('Administrator helper installed from the tray menu');
   } catch (Err) {
     const Reason = ErrorMessage(Err, 'It was not installed.');
+    // Nothing here can ask for approval, and the reason says to run a command: it
+    // is shown under it, and then in the config window, where it can be copied.
+    const Command = Reason === NO_PROMPT_ERROR ? Elevation.Status().ManualCommand : null;
     Logger.warn('Installing the administrator helper from the tray menu failed', Reason);
     await askFromTray(
       {
         type: 'warning',
         title: 'Install Administrator Helper',
         message: 'The administrator helper was not installed.',
-        detail: Reason,
+        detail: Command ? `${Reason}\n\n${Command}` : Reason,
         buttons: ['OK'],
         noLink: true,
       },
       'access'
     );
+    if (Command) openConfigureWindow('access');
   }
 }
 

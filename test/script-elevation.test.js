@@ -307,3 +307,44 @@ test('every file of the script is checked, not only the one that is started', as
   fs.writeFileSync(path.join(H.scriptFolder, 'lib', 'common.sh'), Extra, 'utf8');
   assert.deepEqual((await H.run(SERVER_ELEVATED)).result, [null, true]);
 });
+
+// --- A run this client starts itself ------------------------------------------------
+
+test('a run started here says whether the script ever ran', async () => {
+  // Refused before anything is started.
+  const None = await setup({ mode: null, script: { Elevated: true } });
+  assert.deepEqual(await None.Manager.RunHere('tray', 'script-1'), {
+    Error:
+      'This script is set to run as administrator, and the administrator helper is not installed on this client.',
+    Started: false,
+  });
+  assert.equal(None.state.spawned.length, 0);
+
+  // Asked of a helper that cannot start it.
+  const running = async (H) => {
+    const Run = H.Manager.RunHere('launch', 'script-1');
+    while (H.state.children.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    return { Run, Child: H.state.children[0] };
+  };
+  const Broken = await setup({ script: { Elevated: true } });
+  Broken.state.autoSpawn = false;
+  const Never = await running(Broken);
+  Never.Child.emit('error', new Error('The administrator helper could not be started'));
+  assert.deepEqual(await Never.Run, {
+    Error: 'The administrator helper could not be started',
+    Started: false,
+  });
+
+  // Started, and then failed or finished.
+  for (const [Code, Expected] of [
+    [5, { Error: 'Script exited with code 5.', Started: true }],
+    [0, { Error: null, Started: true }],
+  ]) {
+    const H = await setup({ script: { Elevated: true } });
+    const { Run, Child } = await running(H);
+    await settle();
+    Child.exitCode = Code;
+    Child.emit('close', Code, null);
+    assert.deepEqual(await Run, Expected);
+  }
+});

@@ -5,7 +5,11 @@
 // previously a bare EventEmitter, so a mistyped channel name failed silently;
 // every channel now has to appear here to compile.
 
-import type { LaunchConfigPayload, ScriptCatalogWireEntry } from '@showtrak/protocol';
+import type {
+  LaunchConfigPayload,
+  LaunchScriptFailedPayload,
+  ScriptCatalogWireEntry,
+} from '@showtrak/protocol';
 import type { ClientProfile, ProcessMonitorStatus } from '@showtrak/protocol/client';
 import type {
   LanUpdateRequest,
@@ -48,6 +52,8 @@ export interface ClientBroadcastEvents {
   ScriptsUpdated: (scripts: ScriptCatalogWireEntry[]) => void;
   /** Run-on-launch handoff: main shows the countdown and executes. */
   RunLaunchAction: (config: LaunchConfigPayload) => void;
+  /** The run-on-launch script could not be started; the server is told. */
+  LaunchScriptFailed: (failure: LaunchScriptFailedPayload) => void;
 
   /** The Live Terminal preference changed in the config window. */
   TerminalPreferenceChanged: (allowed: boolean) => void;

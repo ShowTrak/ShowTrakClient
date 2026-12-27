@@ -34,6 +34,7 @@ import { clearUpgradeRetry, HandleSecureOffer } from './transport-switch';
 import { RegisterLiveTerminal } from './live-terminal';
 import { RegisterConnectionEvents } from './lifecycle';
 import { RegisterServerCommands } from './commands';
+import { ReportLaunchFailure } from './scripts';
 
 export { shouldWarnConnectError } from './lifecycle';
 
@@ -63,6 +64,10 @@ if (BroadcastManager && typeof BroadcastManager.on === 'function') {
 if (BroadcastManager && typeof BroadcastManager.on === 'function') {
   BroadcastManager.on('IdentifyStoppedByUser', () => {
     if (State.Socket && State.Socket.connected) State.Socket.emit('IdentifyStopped');
+  });
+  BroadcastManager.on('LaunchScriptFailed', (Failure) => {
+    State.unreportedLaunchFailure = Failure;
+    ReportLaunchFailure();
   });
 }
 

@@ -151,6 +151,8 @@ function load(t, { Root = false, Platform = null, Electron = PACKAGED, Direct } 
     Sudo: '/usr/bin/sudo',
     Removal: REMOVAL,
     RemovalFails: null,
+    // What deleting the task without the helper comes to (Windows, uninstalling).
+    TaskDeletion: 'refused',
   };
   const asking = (List) => (Facts) => {
     const Question = { Facts, ...deferred() };
@@ -187,6 +189,7 @@ function load(t, { Root = false, Platform = null, Electron = PACKAGED, Direct } 
         return System.Removal;
       },
       CommandFor: () => COMMAND,
+      DeleteTaskAsAccount: async () => System.TaskDeletion,
       FindSudo: () => System.Sudo,
       RendezvousFileFor: () => Note,
     },
@@ -229,6 +232,10 @@ function load(t, { Root = false, Platform = null, Electron = PACKAGED, Direct } 
             Broker.Closed += 1;
           },
         };
+        const Ending = new Promise((Resolve) => {
+          Broker.End = Resolve;
+        });
+        Broker.Ended = () => Ending;
         Brokers.push(Broker);
         return Broker;
       },

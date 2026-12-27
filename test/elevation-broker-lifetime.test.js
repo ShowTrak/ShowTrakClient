@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -122,6 +123,37 @@ test('what was said before the helper was let go still reaches it', async (t) =>
   // Nobody releases the program: the helper can only stop because it was killed.
   assert.equal(await within(Helpers[0].Done, 'the helper to stop'), 0);
   assert.equal(fs.existsSync(Finished), false);
+});
+
+test('a helper let go with nothing left to do stops at once, however long it would have stayed', async (t) => {
+  const { Broker, Helpers } = createHarness(t, { HelperIdleMs: 60_000 });
+  await Broker.Try();
+  Broker.Close();
+  assert.equal(await within(Helpers[0].Done, 'the helper to stop'), 0);
+  assert.equal(Helpers[0].Log.at(-1), 'Stopping: the client has gone and nothing is left running');
+});
+
+test('a helper that was let go has ended once its process has, not when its connection closes', async (t) => {
+  const Process = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)']);
+  t.after(() => Process.kill());
+  const { Broker, Peers } = createHarness(t, {
+    Start: (Meeting, _OnEnded, Harness) => {
+      Harness.connectPeer(Meeting, (Message, Peer) => {
+        if (Message.T === 'challenge') Peer.Send(hello(Meeting, Message, { Pid: Process.pid }));
+      });
+    },
+  });
+  await within(Broker.Ended(), 'no helper to have ended');
+
+  await Broker.Try();
+  Broker.Close();
+  let Ended = false;
+  const Waiting = Broker.Ended().then(() => (Ended = true));
+  await until(() => Peers[0].Socket.closed, 'the connection to close');
+  await new Promise((Resolve) => setTimeout(Resolve, 120));
+  assert.equal(Ended, false, 'its process is still running');
+  Process.kill();
+  await within(Waiting, 'the helper to have ended');
 });
 
 test('a helper with nothing to do stops by itself, but never while something is running', async (t) => {

@@ -266,3 +266,47 @@ test('with nothing of this app to remove, the helper is not started to remove it
   assert.equal(System.Probes.length, 3);
   assert.equal(Manager.Status().Busy, false);
 });
+
+// --- Uninstalling the client (Windows) -------------------------------------------------
+
+test('uninstalling: the helper is only started when there is a task only it can delete', async (t) => {
+  for (const Outcome of ['none', 'deleted']) {
+    const { Manager, System, Brokers } = load(t, { Platform: 'win32' });
+    System.TaskDeletion = Outcome;
+    await Manager.RemoveForUninstall();
+    assert.equal(Brokers.length, 0, Outcome);
+    // Looking for a helper writes what would install one: not as the app goes.
+    assert.equal(System.Probes.length, 0, Outcome);
+  }
+
+  const { Manager, System, Brokers } = load(t, { Platform: 'win32' });
+  const Removing = Manager.RemoveForUninstall();
+  await settled();
+  assert.equal(System.Installs.length, 0);
+  assert.deepEqual(Brokers[0].Pipes[0].Request, {
+    File: REMOVAL.File,
+    Args: REMOVAL.Args,
+    Cwd: null,
+    Env: {},
+  });
+  Brokers[0].Pipes[0].emit('close', 0, null);
+  await settled();
+  assert.equal(Brokers[0].Closed, 1, 'and let go');
+  let Done = false;
+  Removing.then(() => (Done = true));
+  await settled();
+  assert.equal(Done, false, 'still running the program that is about to be deleted');
+  Brokers[0].End();
+  await Removing;
+});
+
+test('uninstalling: a helper that cannot do it is an error for the log', async (t) => {
+  const { Manager, Brokers } = load(t, { Platform: 'win32' });
+  const Failed = assert.rejects(Manager.RemoveForUninstall(), {
+    message: 'The helper could not be removed.',
+  });
+  await settled();
+  Brokers[0].Pipes[0].emit('close', 1, null);
+  Brokers[0].End();
+  await Failed;
+});

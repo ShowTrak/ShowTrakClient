@@ -414,3 +414,38 @@ test('a terminal the helper could not start is answered with the reason', async 
   });
   assert.deepEqual(Second, { Ok: false, Error: 'no pseudo-terminal' });
 });
+
+// --- Run on Launch ------------------------------------------------------------------
+
+test('a run-on-launch script that could not be started is reported once', async () => {
+  const Failure = { ScriptID: 'open-show', Error: 'No administrator helper here.' };
+  const { socket, probes, broadcast } = await boot();
+  probes[0]({ Elevation: true });
+  assert.deepEqual(socket.emitted('LaunchScriptFailed'), []);
+  broadcast.emit('LaunchScriptFailed', Failure);
+  assert.deepEqual(socket.emitted('LaunchScriptFailed'), [['LaunchScriptFailed', Failure]]);
+
+  // The connection dropping and coming back does not say it again.
+  socket.trigger('disconnect');
+  socket.trigger('connect');
+  await settle();
+  probes.at(-1)({ Elevation: true });
+  assert.equal(socket.emitted('LaunchScriptFailed').length, 1);
+});
+
+test('with no connection it is kept, and reported on the next one', async () => {
+  // Being without one is itself why a script that runs as administrator is refused.
+  const Failure = { ScriptID: 'open-show', Error: 'It needs an encrypted connection.' };
+  const { socket, probes, broadcast } = await boot();
+  socket.connected = false;
+  socket.trigger('disconnect');
+  broadcast.emit('LaunchScriptFailed', Failure);
+  assert.deepEqual(socket.emitted('LaunchScriptFailed'), []);
+
+  socket.connected = true;
+  socket.trigger('connect');
+  await settle();
+  assert.deepEqual(socket.emitted('LaunchScriptFailed'), [], 'not before the server has answered');
+  probes.at(-1)({});
+  assert.deepEqual(socket.emitted('LaunchScriptFailed'), [['LaunchScriptFailed', Failure]]);
+});

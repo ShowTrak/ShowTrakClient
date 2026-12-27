@@ -52,6 +52,7 @@ import {
 import { StartWithSudo } from './start';
 import {
   CommandFor,
+  DeleteTaskAsAccount,
   FindSudo,
   InstallHelper,
   ProbeHelper,
@@ -63,6 +64,8 @@ import {
   type SystemFacts,
 } from './system';
 import type { Rendezvous } from './wire';
+
+export { NO_PROMPT_ERROR } from './system';
 
 const Logger = CreateLogger('Elevation');
 
@@ -458,6 +461,19 @@ export const Manager = {
       Logger.warn('The administrator helper was removed, but the system still starts it');
       return 'What ShowTrak Client installed has been removed, but something else on this machine still lets this account start the helper as administrator.';
     });
+  },
+
+  /**
+   * Windows, as the client is uninstalled: take the helper's task with it. It
+   * would be left behind otherwise, naming a program that is no longer there and
+   * that anything running as this account could put back. Asks nobody.
+   */
+  async RemoveForUninstall(): Promise<void> {
+    if ((await DeleteTaskAsAccount(Facts())) !== 'refused') return;
+    const Failure = await RemoveStep();
+    // It runs the program that is about to be deleted.
+    await GetBroker().Ended();
+    if (Failure) throw new Error(Failure);
   },
 
   /** Start a program as administrator, through the helper. */

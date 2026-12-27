@@ -16,6 +16,8 @@ const { execFile } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 
 const REPO = path.join(__dirname, '..');
+// What the Linux packages run once they have been removed.
+const AFTER_REMOVE = path.join(REPO, 'build', 'linux', 'after-remove.sh');
 const FORGE_LOADER = path.join(
   REPO,
   'node_modules',
@@ -131,12 +133,12 @@ test('Forge loads forge.config.ts and resolves its makers', async () => {
     {
       name: '@electron-forge/maker-deb',
       platforms: ['linux'],
-      config: { options: { bin: 'showtrak-client' } },
+      config: { options: { bin: 'showtrak-client', scripts: { postrm: AFTER_REMOVE } } },
     },
     {
       name: '@electron-forge/maker-rpm',
       platforms: ['linux'],
-      config: { options: { bin: 'showtrak-client' } },
+      config: { options: { bin: 'showtrak-client', scripts: { postun: AFTER_REMOVE } } },
     },
   ]);
   assert.deepEqual(Config.publishers, []);
@@ -429,3 +431,64 @@ test('packageAfterCopy aborts when the package lacks what Node needs to resolve 
     );
   }
 });
+
+// ===========================================================================
+// Removing the Linux packages
+// ===========================================================================
+
+test(
+  'removing a Linux package takes the administrator helper rules for it, and an update takes none',
+  { skip: process.platform === 'win32' ? 'runs a real /bin/sh script' : false },
+  async () => {
+    const { SudoersRule, HelperCommandFor } = require('../dist/Modules/Elevation/launcher');
+    const ruleFor = (Uid, ExecPath) =>
+      SudoersRule(
+        Uid,
+        HelperCommandFor({
+          Platform: 'linux',
+          ExecPath,
+          AppPath: null,
+          RendezvousFile: null,
+          Exists: () => true,
+        })
+      );
+    // The script itself, on a folder made for the test instead of sudo's.
+    const Script = fs.readFileSync(AFTER_REMOVE, 'utf8');
+    assert.equal(Script.split('/etc/sudoers.d/').length, 2, 'one place names the folder');
+
+    const leftAfter = (...Args) => {
+      const Folder = tempDir('forge-after-remove-');
+      const Installed = '/usr/lib/showtrak-client/showtrak-client';
+      touch(path.join(Folder, 'showtrak-client-helper-1000'), ruleFor(1000, Installed));
+      touch(path.join(Folder, 'showtrak-client-helper-1001'), ruleFor(1001, Installed));
+      // The .zip, unpacked somewhere of its own.
+      touch(
+        path.join(Folder, 'showtrak-client-helper-1002'),
+        ruleFor(1002, '/opt/ShowTrak Client/showtrak-client')
+      );
+      touch(path.join(Folder, 'another-program'), ruleFor(1000, Installed));
+      const File = path.join(tempDir('forge-after-remove-script-'), 'after-remove.sh');
+      fs.writeFileSync(File, Script.replace('/etc/sudoers.d/', `${Folder}/`));
+      return new Promise((resolve, reject) => {
+        execFile('/bin/sh', [File, ...Args], (Err) =>
+          Err ? reject(Err) : resolve(fs.readdirSync(Folder).sort())
+        );
+      });
+    };
+
+    const EVERYTHING = [
+      'another-program',
+      'showtrak-client-helper-1000',
+      'showtrak-client-helper-1001',
+      'showtrak-client-helper-1002',
+    ];
+    const REMOVED = ['another-program', 'showtrak-client-helper-1002'];
+    // dpkg says what it is doing; rpm how many versions of the package are left.
+    for (const Args of [['remove'], ['purge'], ['0']]) {
+      assert.deepEqual(await leftAfter(...Args), REMOVED, Args[0]);
+    }
+    for (const Args of [['upgrade', '3.33.0'], ['failed-upgrade'], ['1'], []]) {
+      assert.deepEqual(await leftAfter(...Args), EVERYTHING, Args[0]);
+    }
+  }
+);

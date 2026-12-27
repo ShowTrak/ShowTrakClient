@@ -42,6 +42,7 @@ import {
   ResolveTimeoutMs,
   RunningScripts,
   RunScriptFile,
+  RUNNING_PROGRESS,
   TailText,
   type OutputReporter,
   type ProgressReporter,
@@ -508,6 +509,23 @@ export const Manager = {
       const Message = ErrorMessage(error, '').trim();
       return [Message || 'Failed to run script.', false];
     }
+  },
+
+  /**
+   * Run a script nobody asked for from the server: from the tray, or on launch.
+   * `Started` is false when it never ran: refused (it runs as administrator and
+   * may not here, say), or its process could not be started. Whoever asked is
+   * told that; how a script that did run ended is in the log.
+   */
+  async RunHere(
+    Origin: 'tray' | 'launch',
+    ScriptID: string
+  ): Promise<{ Error: string | null; Started: boolean }> {
+    let Started = false;
+    const [Err, Success] = await Manager.Execute(Origin, ScriptID, (Progress) => {
+      if (Progress >= RUNNING_PROGRESS) Started = true;
+    });
+    return { Error: Success ? null : Err || 'Failed to run script.', Started };
   },
 
   // Stop every script this client is still running - direct child processes

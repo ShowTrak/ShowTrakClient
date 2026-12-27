@@ -55,6 +55,8 @@ export interface BrokerState {
   connection: Connection | null;
   connecting: Promise<Connection> | null;
   nextID: number;
+  /** The process of the helper that connected last, which may have ended since. */
+  helperPid: number | null;
 }
 
 // Called whenever what is asked of a helper changes. With nothing left, the
@@ -176,6 +178,7 @@ async function Connect(State: BrokerState): Promise<Connection> {
             Settled = true;
             Tidy();
             State.connection = Current;
+            State.helperPid = Message.Pid;
             Deps.Log(`Administrator helper connected (process ${Message.Pid})`);
             Resolve(Current);
             // Whoever it was started for may have changed their mind.

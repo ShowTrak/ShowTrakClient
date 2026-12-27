@@ -13,6 +13,7 @@ const path = require('node:path');
 
 const {
   CommandFor,
+  DeleteTaskAsAccount,
   ProbeHelper,
   RealFacts,
   RemovalCommand,
@@ -64,6 +65,36 @@ test("removing on Windows deletes this account's task, by the name it was looked
 
   // No account, no task of its own to name.
   assert.equal(await RemovalCommand(createMachine(WINDOWS, windows({ Who: '' })).Facts), null);
+});
+
+test('uninstalling on Windows: the task is looked for, and deleted if this account can', async () => {
+  const outcome = async (Answers) => {
+    const { Facts, Calls, Written } = createMachine(WINDOWS, windows(Answers));
+    const Outcome = await DeleteTaskAsAccount(Facts);
+    assert.deepEqual(Written, [], 'an uninstall writes nothing');
+    const Tasks = Calls.filter((Call) => Call.File === SCHTASKS).map((Call) => Call.Args);
+    return { Outcome, Tasks, Facts };
+  };
+
+  // No helper installed: nothing is deleted, or started to delete it.
+  const None = await outcome({ Tasks: { '/query': NO_SUCH_TASK } });
+  assert.equal(None.Outcome, 'none');
+  assert.deepEqual(
+    None.Tasks.map((Args) => Args[0]),
+    ['/query']
+  );
+
+  // The usual: it takes administrator rights.
+  const Refused = await outcome({ Tasks: { '/query': { Code: 0 }, '/delete': { Code: 1 } } });
+  assert.equal(Refused.Outcome, 'refused');
+  // The same task the helper would be asked to delete.
+  assert.deepEqual(Refused.Tasks.at(-1), (await RemovalCommand(Refused.Facts)).Args);
+
+  // The uninstaller itself runs as administrator.
+  const Deleted = await outcome({ Tasks: { '/query': { Code: 0 }, '/delete': { Code: 0 } } });
+  assert.equal(Deleted.Outcome, 'deleted');
+
+  assert.equal((await outcome({ Who: '' })).Outcome, 'none');
 });
 
 // --- The command, the note and the task's name -------------------------------------

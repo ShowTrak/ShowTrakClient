@@ -8,7 +8,7 @@ import { Manager as BroadcastManager } from '../Broadcast';
 import { Manager as ScriptManager } from '../ScriptManager';
 import { Manager as VariableStore } from '../Variables';
 import { Manager as LaunchConfigManager } from '../LaunchConfig';
-import { HoldBusy, type Connection } from './state';
+import { HoldBusy, State, type Connection } from './state';
 
 const Logger = CreateLogger('MainClient');
 
@@ -69,6 +69,16 @@ export function CreateScriptResync(Ctx: Connection): () => Promise<void> {
         }
       });
     });
+}
+
+// Tells the server that the run-on-launch script could not be started. Kept until
+// there is a connection to say it on: being without one is among the reasons a
+// script that runs as administrator is refused.
+export function ReportLaunchFailure(): void {
+  const Failure = State.unreportedLaunchFailure;
+  if (!Failure || !State.Socket || !State.Socket.connected) return;
+  State.unreportedLaunchFailure = null;
+  State.Socket.emit('LaunchScriptFailed', Failure);
 }
 
 // Run-on-launch orchestration (client side). Runs at most once per process,

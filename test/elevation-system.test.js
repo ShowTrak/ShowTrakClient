@@ -551,7 +551,7 @@ test('Linux installs through pkexec, wherever the desktop keeps it', async () =>
 });
 
 test('Linux: declined, no way to ask, and a script that failed are told apart', async () => {
-  const BY_HAND = /no way to ask for approval\. Run the command above as administrator\./;
+  const BY_HAND = /no way to ask for approval\. Run the command below as administrator instead\./;
   const outcome = async (Result, Existing = LINUX.Existing) => {
     const Machine = createMachine({ ...LINUX, Existing }, program('pkexec', Result));
     return { Result: await InstallHelper(Machine.Facts), Calls: Machine.Calls };

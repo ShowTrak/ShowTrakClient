@@ -239,7 +239,9 @@ export async function RunHelper(Options: HelperRunOptions): Promise<number> {
       }
       Connected = false;
       Helper.Disconnect();
-      // The idle check ends the helper once nothing it started is left.
+      // Something it started may still be ending: the idle check then ends the
+      // helper once nothing of it is left.
+      if (Helper.IsIdle()) Finish(0, 'the client has gone and nothing is left running');
     });
   });
 }

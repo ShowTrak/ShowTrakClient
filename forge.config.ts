@@ -62,6 +62,9 @@ const osxNotarize: OsxNotarizeOptions | undefined =
       }
     : undefined;
 
+// Clears up the administrator helper's sudo rules when the package is removed.
+const afterRemoveScript = path.resolve(__dirname, 'build/linux/after-remove.sh');
+
 const config: ForgeConfig = {
   packagerConfig: {
     // node-pty (the Live Terminal) is unpacked whole, next to the archive: it
@@ -187,6 +190,7 @@ const config: ForgeConfig = {
       config: {
         options: {
           bin: 'showtrak-client',
+          scripts: { postrm: afterRemoveScript },
         },
       },
     },
@@ -196,6 +200,7 @@ const config: ForgeConfig = {
       config: {
         options: {
           bin: 'showtrak-client',
+          scripts: { postun: afterRemoveScript },
         },
       },
     },

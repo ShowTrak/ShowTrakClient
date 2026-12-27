@@ -2,7 +2,7 @@
 // server per process, and the files it is split into (see ./index) share what
 // it keeps between events; everything else in them is stateless. Also the
 // per-connection context those files are handed.
-import type { ClientDisplay } from '@showtrak/protocol';
+import type { ClientDisplay, LaunchScriptFailedPayload } from '@showtrak/protocol';
 import type { ServerTrustState } from '@showtrak/protocol/client';
 import type { ShowTrakSocket } from '../../types/socket';
 import { CreateLogger } from '../Logger';
@@ -46,6 +46,9 @@ class MainClientState {
   // connection. This module-level flag survives reconnects/service restarts (the
   // module instance is cached for the process lifetime), so it never re-runs.
   launchSequenceStarted = false;
+  // Why the run-on-launch script could not be started, until the server has been
+  // told (see ReportLaunchFailure). A reason to refuse it is having no connection.
+  unreportedLaunchFailure: LaunchScriptFailedPayload | null = null;
 
   // Tells the connected server what Live Terminal this machine offers. Set by the
   // live connection once the server has said it has the feature, and cleared when

@@ -87,10 +87,30 @@ export interface Broker {
   Try(): Promise<void>;
   /** Let the helper go. It ends once nothing it started is left. */
   Close(): void;
+  /** Resolves once the helper that was let go is no longer running. */
+  Ended(): Promise<void>;
+}
+
+const ENDED_CHECK_MS = 50;
+
+function IsRunning(Pid: number): boolean {
+  try {
+    process.kill(Pid, 0);
+    return true;
+  } catch (Err) {
+    // Not allowed to signal it, which has more rights than this process: there.
+    return (Err as NodeJS.ErrnoException).code === 'EPERM';
+  }
 }
 
 export function CreateBroker(Deps: BrokerDependencies): Broker {
-  const State: BrokerState = { Deps, connection: null, connecting: null, nextID: 1 };
+  const State: BrokerState = {
+    Deps,
+    connection: null,
+    connecting: null,
+    nextID: 1,
+    helperPid: null,
+  };
 
   return {
     SpawnPipe: (Request) => SpawnPipe(State, Request),
@@ -113,6 +133,12 @@ export function CreateBroker(Deps: BrokerDependencies): Broker {
       if (Current.IdleTimer) clearTimeout(Current.IdleTimer);
       Current.IdleTimer = null;
       Current.Socket.end();
+    },
+
+    async Ended(): Promise<void> {
+      while (State.helperPid !== null && IsRunning(State.helperPid)) {
+        await new Promise((Resolve) => setTimeout(Resolve, ENDED_CHECK_MS));
+      }
     },
   };
 }

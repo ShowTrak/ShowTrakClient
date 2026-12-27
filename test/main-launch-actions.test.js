@@ -52,10 +52,13 @@ function loadLaunchActions({
   executed = [],
   shown = [],
   waits = [],
+  outcome = { Error: null, Started: true },
+  broadcasts = [],
 } = {}) {
   return loadWithMocks(MODULE_PATH, {
     '../Modules/Logger': { CreateLogger: () => silentLogger },
     '../Modules/AppData': { Manager: { GetProfileDirectory: () => profileDir } },
+    '../Modules/Broadcast': { Manager: { emit: (...args) => broadcasts.push(args) } },
     '../Modules/LaunchConfig': require(REAL_LAUNCH_CONFIG),
     '../Modules/LaunchCountdownOverlay': {
       Manager: {
@@ -68,9 +71,9 @@ function loadLaunchActions({
     '../Modules/ScriptManager': {
       Manager: {
         GetLaunchState: () => launchState,
-        Execute: async (source, scriptId) => {
+        RunHere: async (source, scriptId) => {
           executed.push([source, scriptId]);
-          return [null, true];
+          return outcome;
         },
       },
     },
@@ -263,7 +266,10 @@ test('a throwing overlay does not escape RunLaunchActions', async () => {
       },
     },
     '../Modules/ScriptManager': {
-      Manager: { GetLaunchState: () => RUNNABLE, Execute: async () => [null, true] },
+      Manager: {
+        GetLaunchState: () => RUNNABLE,
+        RunHere: async () => ({ Error: null, Started: true }),
+      },
     },
     '../Modules/Utils': { Wait: async () => {} },
   });
@@ -271,4 +277,25 @@ test('a throwing overlay does not escape RunLaunchActions', async () => {
   await RunLaunchActions({ ScriptID: 'open-show', DelaySeconds: 10, ShowCountdown: true });
   // Reaching here without throwing is the assertion.
   assert.ok(true);
+});
+
+test('a script that could not be started is reported to the server, one that ran is not', async () => {
+  const Reason = 'The administrator helper is not installed on this client.';
+  const run = async (outcome) => {
+    const broadcasts = [];
+    const { RunLaunchActions } = loadLaunchActions({
+      profileDir: tempDir('la-report-'),
+      launchState: RUNNABLE,
+      outcome,
+      broadcasts,
+    });
+    await RunLaunchActions({ ScriptID: 'open-show', DelaySeconds: 10, ShowCountdown: false });
+    return broadcasts;
+  };
+
+  assert.deepEqual(await run({ Error: Reason, Started: false }), [
+    ['LaunchScriptFailed', { ScriptID: 'open-show', Error: Reason }],
+  ]);
+  assert.deepEqual(await run({ Error: 'Script exited with code 1.', Started: true }), []);
+  assert.deepEqual(await run({ Error: null, Started: true }), []);
 });

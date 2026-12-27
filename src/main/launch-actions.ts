@@ -14,6 +14,7 @@ import type { LaunchConfigPayload } from '@showtrak/protocol';
 
 import { CreateLogger } from '../Modules/Logger';
 import { Manager as AppDataManager } from '../Modules/AppData';
+import { Manager as BroadcastManager } from '../Modules/Broadcast';
 import { Manager as LaunchConfigManager } from '../Modules/LaunchConfig';
 import { Manager as LaunchCountdownOverlay } from '../Modules/LaunchCountdownOverlay';
 import { Manager as ScriptManager } from '../Modules/ScriptManager';
@@ -93,8 +94,12 @@ async function RunLaunchActions(Config: LaunchConfigPayload): Promise<void> {
     }
 
     Logger.log(`Run-on-launch: executing "${LaunchState.Name}"`);
-    const [Err] = await ScriptManager.Execute('launch', ScriptID);
-    if (Err) Logger.error(`Run-on-launch execution failed: ${Err}`);
+    const { Error: Reason, Started } = await ScriptManager.RunHere('launch', ScriptID);
+    if (Reason === null) return;
+    Logger.error(`Run-on-launch execution failed: ${Reason}`);
+    // Nobody is at this machine to be told, and its screen may be in front of an
+    // audience: the operator hears of it on the server.
+    if (!Started) BroadcastManager.emit('LaunchScriptFailed', { ScriptID, Error: Reason });
   } catch (Err) {
     Logger.error('RunLaunchActions failed', Err);
   }

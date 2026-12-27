@@ -17,12 +17,17 @@ const NOT_INSTALLED = {
   Busy: false,
 };
 
+const NO_PROMPT_ERROR = 'No way to ask. Run the command below as administrator instead.';
+
 function loadTray({
   status = NOT_INSTALLED,
   startFailing = false,
   checked = true,
   install = async () => ({ ...NOT_INSTALLED, Mode: 'helper', CanInstall: false }),
   answers = [0],
+  scripts = [],
+  outcome = { Error: null, Started: true },
+  quitting = false,
 } = {}) {
   const Dialogs = [];
   const Calls = [];
@@ -45,9 +50,18 @@ function loadTray({
     },
     '../Modules/Logger': { CreateLogger: () => createSilentLogger() },
     '../Modules/AppData': { Manager: { GetLogsDirectory: () => '/tmp', OpenFolder: () => true } },
-    '../Modules/ScriptManager': { Manager: { GetTrayScriptEntries: () => [] } },
+    '../Modules/ScriptManager': {
+      Manager: {
+        GetTrayScriptEntries: () => scripts,
+        RunHere: async (...Args) => {
+          Calls.push(['RunHere', ...Args]);
+          return outcome;
+        },
+      },
+    },
     '../Modules/Terminal': createNoTerminal({ ActiveCount: () => 0 }),
     '../Modules/Elevation': {
+      NO_PROMPT_ERROR,
       Manager: {
         Status: () => status,
         StartFailing: () => startFailing,
@@ -63,6 +77,7 @@ function loadTray({
       dismissMainWindow: () => Calls.push('dismissMainWindow'),
       getMainWindow: () => ({ isVisible: () => true }),
       hasMainWindow: () => true,
+      isAppQuitRequested: () => quitting,
     },
   });
   return { Tray, Dialogs, Calls };
@@ -180,6 +195,72 @@ test('a failed install is said, with the reason', async () => {
   assert.equal(Dialogs.length, 2);
   assert.equal(Dialogs[1].message, 'The administrator helper was not installed.');
   assert.equal(Dialogs[1].detail, 'Approval was not given.');
+});
+
+test('no way to ask for approval: the box shows the command, and the tab it can be copied from opens', async () => {
+  const ManualCommand = 'sudo sh /home/show/install.sh';
+  const { Tray, Calls, Dialogs } = loadTray({
+    status: { ...NOT_INSTALLED, ManualCommand },
+    install: async () => {
+      throw new Error(NO_PROMPT_ERROR);
+    },
+  });
+  only(Tray.buildTrayElevationMenuItems()).click();
+  await settle();
+  assert.equal(Dialogs[1].detail, `${NO_PROMPT_ERROR}\n\n${ManualCommand}`);
+  assert.equal(Calls.at(-1), 'openConfigureWindow access');
+
+  // Any other failure has nothing to run by hand in it.
+  const Declined = loadTray({
+    status: { ...NOT_INSTALLED, ManualCommand },
+    install: async () => {
+      throw new Error('Approval was not given.');
+    },
+  });
+  only(Declined.Tray.buildTrayElevationMenuItems()).click();
+  await settle();
+  assert.equal(Declined.Dialogs[1].detail, 'Approval was not given.');
+});
+
+// --- Run Script --------------------------------------------------------------------
+
+const SCRIPTS = [
+  { Script: { ID: 'RestartPlayback', Name: 'Restart Playback App' }, Enabled: true },
+];
+const REFUSED =
+  'This script is set to run as administrator, and the administrator helper is not installed on this client.';
+
+async function runFromTray(Options) {
+  const H = loadTray({ scripts: SCRIPTS, ...Options });
+  const Menu = H.Tray.buildTrayContextMenuTemplate().find((Item) => Item.label === 'Run Script');
+  await only(Menu.submenu).click();
+  assert.deepEqual(
+    H.Calls.filter((Call) => Call[0] === 'RunHere'),
+    [['RunHere', 'tray', 'RestartPlayback']]
+  );
+  return H.Dialogs;
+}
+
+test('a script picked from the tray that could not be started is said, with the reason', async () => {
+  const Box = only(await runFromTray({ outcome: { Error: REFUSED, Started: false } }));
+  assert.equal(Box.type, 'warning');
+  assert.equal(Box.message, '"Restart Playback App" was not run.');
+  assert.equal(Box.detail, REFUSED);
+  assert.deepEqual(Box.buttons, ['OK']);
+});
+
+test('one that ran, whatever came of it, shows nothing: the show may be on the screen by then', async () => {
+  assert.deepEqual(await runFromTray({}), []);
+  const Failed = { Error: 'Script exited with code 1.', Started: true };
+  assert.deepEqual(await runFromTray({ outcome: Failed }), []);
+});
+
+test('nothing is asked of anybody while the app is quitting', async () => {
+  const Stopped = {
+    Error: 'Script was stopped because ShowTrak Client is quitting.',
+    Started: false,
+  };
+  assert.deepEqual(await runFromTray({ outcome: Stopped, quitting: true }), []);
 });
 
 test('no user-facing string has an em dash', () => {

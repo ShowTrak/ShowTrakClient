@@ -16,7 +16,12 @@ import { Manager as ServerCapabilities } from '../ServerCapabilities';
 import { Manager as Terminal } from '../Terminal';
 import { ErrorMessage } from '../Utils';
 import type { AvailabilityReports } from './live-terminal';
-import { CatalogOrEmpty, CreateScriptResync, RunLaunchSequence } from './scripts';
+import {
+  CatalogOrEmpty,
+  CreateScriptResync,
+  ReportLaunchFailure,
+  RunLaunchSequence,
+} from './scripts';
 import { HoldBusy, Quietly, State, type Connection } from './state';
 import { disposeDisplayIdentity, StartTelemetry, type ConnectionTelemetry } from './telemetry';
 import { HandleSecureOffer, NoteTransportFailure } from './transport-switch';
@@ -95,6 +100,7 @@ function RegisterConnect(
     // reply also carries the server's encryption offer, if it has one.
     ServerCapabilities.Probe(ActiveSocket, (Capabilities) => {
       HandleSecureOffer(Ctx, Capabilities.Secure);
+      if (IsCurrent()) ReportLaunchFailure();
       // A server with the Live Terminal is told what this machine offers. An
       // older one never hears of it.
       if (Capabilities.Terminal && IsCurrent()) {
