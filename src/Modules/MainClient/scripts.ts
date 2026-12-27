@@ -81,6 +81,8 @@ export function ReportLaunchFailure(): void {
   State.Socket.emit('LaunchScriptFailed', Failure);
 }
 
+const NO_ANSWER = Symbol('no answer');
+
 // Run-on-launch orchestration (client side). Runs at most once per process,
 // after the first successful connection. Ensures the script catalog (metadata +
 // files on disk) and the auto-start settings are up to date with the server,
@@ -93,21 +95,48 @@ export async function RunLaunchSequence(
   Port: number,
   Trust: ServerTrustState | null
 ): Promise<void> {
+  // The server does not answer on a connection that dropped, or that it refused
+  // (encryption required). Nothing has run by then, so the next connection starts over.
+  let Abandon = () => {};
+  const Abandoned = new Promise<typeof NO_ANSWER>((resolve) => {
+    Abandon = () => {
+      Logger.warn('Run-on-launch: no answer from the server; trying again on the next connection');
+      Answered();
+      State.launchSequenceStarted = false;
+      resolve(NO_ANSWER);
+    };
+  });
+  // From here on it runs to its end, whatever becomes of the connection.
+  const Answered = () => {
+    if (State.abandonLaunchSequence === Abandon) State.abandonLaunchSequence = null;
+  };
+  State.abandonLaunchSequence = Abandon;
   try {
     // 1. Fetch the auto-start settings fresh from the server (single source of
     // truth - the client keeps no local copy). If nothing is configured, stop
     // here so we don't needlessly re-sync scripts on every launch.
-    const LaunchConfig = await new Promise<unknown>((resolve) => {
-      ActiveSocket.emit('GetLaunchConfig', (Result) => resolve(Result));
-    });
+    const LaunchConfig = await Promise.race([
+      Abandoned,
+      new Promise<unknown>((resolve) => {
+        ActiveSocket.emit('GetLaunchConfig', (Result) => resolve(Result));
+      }),
+    ]);
+    if (LaunchConfig === NO_ANSWER) return;
     const Normalized = LaunchConfigManager.Normalize(LaunchConfig);
     if (!Normalized.ScriptID) return;
 
     // 2. A launch script is configured: ensure the catalog + files are current
     // on disk before we run it.
-    const Scripts = await new Promise<ScriptCatalogWireEntry[] | null>((resolve) => {
-      ActiveSocket.emit('GetScripts', (Result) => resolve(CatalogOrNull(Result)));
-    });
+    const Scripts = await Promise.race([
+      Abandoned,
+      new Promise<ScriptCatalogWireEntry[] | null>((resolve) => {
+        ActiveSocket.emit('GetScripts', (Result) => {
+          Answered();
+          resolve(CatalogOrNull(Result));
+        });
+      }),
+    ]);
+    if (Scripts === NO_ANSWER) return;
     try {
       // The pinned server only on an encrypted connection; a plain one calls
       // this exactly as it always has.
@@ -153,5 +182,7 @@ export async function RunLaunchSequence(
     BroadcastManager.emit('RunLaunchAction', Normalized);
   } catch (Err) {
     Logger.error('Run-on-launch sequence failed', Err);
+  } finally {
+    Answered();
   }
 }
