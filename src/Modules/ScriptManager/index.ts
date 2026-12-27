@@ -483,6 +483,12 @@ export const Manager = {
           Logger.error(`Script will not be run as administrator: ${Stale}`);
           return [Stale, false];
         }
+        // Checking the files takes a moment, and the connection may have gone in it.
+        [Refusal] = Internal.ResolveElevation(Script, Options);
+        if (Refusal) {
+          Logger.error(`Script will not be run as administrator: ${Refusal}`);
+          return [Refusal, false];
+        }
       }
       const PlatformArgString = Internal.ResolvePlatformArguments(Script);
       // Split the same way the Server splits a script it runs on its own
@@ -576,7 +582,7 @@ export const Manager = {
 
     const ScriptsDirectory = AppDataManager.GetScriptsDirectory();
     const Failures: string[] = [];
-    const Source = { IP, Port, Trust };
+    const Source = { IP, Port, Trust, StillWanted: () => Trust !== null || !CatalogTrusted };
 
     for (const Script of Scripts || []) {
       const FailuresBefore = Failures.length;

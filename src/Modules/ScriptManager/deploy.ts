@@ -61,6 +61,8 @@ export interface DeploySource {
   IP: string;
   Port: number;
   Trust: ServerTrustState | null;
+  /** False once a catalog has come over an encrypted connection and this one did not. */
+  StillWanted: () => boolean;
 }
 
 // One of a script's files, as DownloadScripts deploys it: fetched unless the
@@ -119,6 +121,12 @@ export async function DeployFile(
         Logger.warn(`No checksum published for ${Script.ID}/${Path}; writing unverified contents`);
       }
 
+      // Fetching took a while. On an unencrypted connection anybody on the network
+      // can make it take as long as they like: by now the files here may be the
+      // ones a script is about to be run as administrator from.
+      if (!Source.StillWanted()) {
+        return `Not deploying ${Script.ID}/${Path}: it came over the unencrypted connection this client has since left`;
+      }
       WriteDeployedFile(FilePath, Contents);
       Logger.success(`Downloaded ${FilePath}`);
     } catch (Err) {
