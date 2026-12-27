@@ -19,13 +19,14 @@ export const MAX_REPORTED_SENSORS = 32;
 /**
  * Drop implausible readings, round to a tenth of a degree, give every sensor a
  * unique name and cap the list. Names are made unique by suffixing " #2", " #3"
- * in reading order, so a machine's sensor names stay stable between reports.
+ * in reading order, so a machine's sensor names stay stable between reports. Over
+ * the cap the hottest are kept (in reading order): the server judges the hottest
+ * sensor, so that one must never be the one left out.
  */
 export function SanitizeSensors(Sensors: readonly TemperatureSensor[]): TemperatureSensor[] {
   const Out: TemperatureSensor[] = [];
   const Seen = new Map<string, number>();
   for (const Sensor of Sensors) {
-    if (Out.length >= MAX_REPORTED_SENSORS) break;
     if (!Sensor) continue;
     const Celsius = Number(Sensor.Celsius);
     if (!Number.isFinite(Celsius)) continue;
@@ -40,7 +41,11 @@ export function SanitizeSensors(Sensors: readonly TemperatureSensor[]): Temperat
       Celsius: Math.round(Celsius * 10) / 10,
     });
   }
-  return Out;
+  if (Out.length <= MAX_REPORTED_SENSORS) return Out;
+  const Hottest = new Set(
+    [...Out].sort((A, B) => B.Celsius - A.Celsius).slice(0, MAX_REPORTED_SENSORS)
+  );
+  return Out.filter((Sensor) => Hottest.has(Sensor));
 }
 
 /** Tenths of a kelvin (how ACPI and the thermal-zone counters report) to °C. */
