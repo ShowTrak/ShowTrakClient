@@ -145,7 +145,8 @@ async function SudoersOptionsFor(
 ): Promise<SudoersOptions> {
   if (!Command.File.includes(' ')) return {};
   const Version = await Facts.Run(Sudo, ['--version']);
-  return { SpaceAsWildcard: IsSudoRs(Version.Stdout) };
+  // sudo-rs 0.2.8 (Ubuntu 25.10) says it on stderr, later ones on stdout.
+  return { SpaceAsWildcard: IsSudoRs(Version.Stdout) || IsSudoRs(Version.Stderr) };
 }
 
 /** Write the rule and the script that installs it; answers the script's path. */
