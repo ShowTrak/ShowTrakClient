@@ -90,6 +90,33 @@ let factsOverride: SystemFacts | null = null;
 let startFailure: string | null = null;
 let retryTimer: NodeJS.Timeout | null = null;
 let retryEveryMs = 60 * 1000;
+// Asks the system again after it gave no answer: soon at first, then less often.
+let askAgainTimer: NodeJS.Timeout | null = null;
+let askAgainMs = 0;
+const ASK_AGAIN_FIRST_MS = 5 * 1000;
+const ASK_AGAIN_MAX_MS = 60 * 1000;
+
+function StopAskingAgain(): void {
+  if (askAgainTimer) clearTimeout(askAgainTimer);
+  askAgainTimer = null;
+}
+
+// A machine that has just been switched on can be too busy to answer in time.
+// That says nothing about the helper, so it does not stand until somebody opens
+// the config window.
+function AskAgainIfSilent(Result: HelperProbe): void {
+  StopAskingAgain();
+  if (Result.Unanswered !== true) {
+    askAgainMs = 0;
+    return;
+  }
+  askAgainMs = Math.min(ASK_AGAIN_MAX_MS, askAgainMs ? askAgainMs * 2 : ASK_AGAIN_FIRST_MS);
+  askAgainTimer = setTimeout(() => {
+    askAgainTimer = null;
+    void Probe();
+  }, askAgainMs);
+  if (typeof askAgainTimer.unref === 'function') askAgainTimer.unref();
+}
 
 function StopRetrying(): void {
   if (retryTimer) clearTimeout(retryTimer);
@@ -208,6 +235,7 @@ function Probe(): Promise<HelperProbe> {
         if (Look !== looks) return Result;
         const Changed = JSON.stringify(Result) !== JSON.stringify(probe);
         probe = Result;
+        AskAgainIfSilent(Result);
         if (Changed) NoteChanged();
         return Result;
       });
@@ -489,12 +517,15 @@ export const Manager = {
   /** The app is quitting: the helper is let go. */
   Shutdown(): void {
     StopRetrying();
+    StopAskingAgain();
     broker?.Close();
   },
 
   /** For tests: a machine of their own, and nothing remembered. */
   ResetForTesting(Override: SystemFacts | null = null, RetryEveryMs = 60 * 1000): void {
     StopRetrying();
+    StopAskingAgain();
+    askAgainMs = 0;
     startFailure = null;
     retryEveryMs = RetryEveryMs;
     factsOverride = Override;
