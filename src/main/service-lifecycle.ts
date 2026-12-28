@@ -16,7 +16,7 @@ import { Manager as AdoptionClientManager } from '../Modules/AdoptionClient';
 import { Manager as BonjourManager } from '../Modules/Bonjour';
 import { Manager as MainClientManager } from '../Modules/MainClient';
 import { Manager as ProfileManager } from '../Modules/ProfileManager';
-import { discoverSingleServer } from './discovery';
+import { discoverSingleServer, type ServerCandidate } from './discovery';
 import { sendRecoveryStatus } from './recovery-status';
 
 const Logger = CreateLogger('ServiceLifecycle');
@@ -36,6 +36,10 @@ const DISCOVERY_RETRY_MAX_MS = 30000;
 
 let discoveryRetryTimer: NodeJS.Timeout | null = null;
 let discoveryRetryAttempts = 0;
+
+// Where this client last waited for adoption. When a new search finds nothing it
+// goes on trying there: that server may only be switched off, or be heard badly.
+let lastFoundServer: ServerCandidate | null = null;
 
 // Bumped by every restart, stop and boot. A discovery still in flight from an
 // older boot compares its captured value against this when it returns, so it
@@ -96,6 +100,16 @@ function scheduleDiscoveryRetry(Generation: number): void {
   if (typeof discoveryRetryTimer.unref === 'function') discoveryRetryTimer.unref();
 }
 
+// The server this client waits at for adoption has stopped answering: it may have
+// another address by now, or be another server altogether, so search again.
+async function searchAgain(Generation: number): Promise<void> {
+  if (serviceStopped || Generation !== bootGeneration || isReinitializing) return;
+  Logger.warn('The server found for adoption does not answer; searching again');
+  const Now = invalidateBoot();
+  await AdoptionClientManager.Terminate();
+  if (Now === bootGeneration) await Main();
+}
+
 // A restart that waits (see restartServiceAfter). At most one is pending.
 let delayedRestartTimer: NodeJS.Timeout | null = null;
 
@@ -148,6 +162,7 @@ async function restartService(reason: string): Promise<void> {
   // backoff, and disown a discovery the previous boot is still waiting on.
   invalidateBoot();
   discoveryRetryAttempts = 0;
+  lastFoundServer = null;
   try {
     try {
       await BonjourManager.Stop();
@@ -223,18 +238,29 @@ async function Main(): Promise<void> {
       Message: 'Searching for ShowTrak Server for adoption…',
     });
 
-    const Candidate = await discoverSingleServer(12000);
+    // A client that belonged to a server before goes back to that one if it can.
+    const Candidate = await discoverSingleServer(12000, {
+      PreferredServerIdentity: Profile.ServerIdentityLock,
+    });
     // The service was restarted or stopped while we searched; whatever replaced
     // this boot owns what happens next.
     if (Generation !== bootGeneration) return;
-    if (!Candidate || !Candidate.IP || !Candidate.Port) {
+    const Found = Candidate && Candidate.IP && Candidate.Port ? Candidate : null;
+    if (Found) lastFoundServer = Found;
+    if (!lastFoundServer) {
       scheduleDiscoveryRetry(Generation);
       return;
     }
 
     discoveryRetryAttempts = 0;
-    await AdoptionClientManager.Init(Profile.UUID, Candidate.IP, Candidate.Port, {
-      ServerIdentity: Candidate.ServerIdentity || null,
+    // Straight after a search that found nothing, the next one can wait a little.
+    const NotBefore = Found ? 0 : Date.now() + DISCOVERY_RETRY_MAX_MS;
+    await AdoptionClientManager.Init(Profile.UUID, lastFoundServer.IP, lastFoundServer.Port, {
+      ServerIdentity: lastFoundServer.ServerIdentity || null,
+      OnUnreachable: () => {
+        if (Date.now() < NotBefore) return;
+        searchAgain(Generation).catch((Err) => Logger.error('Searching again failed', Err));
+      },
     });
   }
 }

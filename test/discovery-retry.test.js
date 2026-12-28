@@ -37,7 +37,9 @@ function createHarness({
 } = {}) {
   const statuses = [];
   const searches = [];
+  const preferred = [];
   const adoptionInits = [];
+  const unreachable = [];
   const mainInits = [];
   const queue = results.slice();
   let currentProfile = profile;
@@ -46,8 +48,9 @@ function createHarness({
     '../Modules/Logger': { CreateLogger: () => createSilentLogger() },
     '../Modules/AdoptionClient': {
       Manager: {
-        Init: async (...args) => {
-          adoptionInits.push(args);
+        Init: async (UUID, IP, Port, { OnUnreachable, ...Options }) => {
+          adoptionInits.push([UUID, IP, Port, Options]);
+          unreachable.push(OnUnreachable);
         },
         Terminate: async () => {},
       },
@@ -73,8 +76,9 @@ function createHarness({
       },
     },
     './discovery': {
-      discoverSingleServer: async (timeoutMs) => {
+      discoverSingleServer: async (timeoutMs, Options) => {
         searches.push(timeoutMs);
+        preferred.push(Options.PreferredServerIdentity);
         const Next = queue.length ? queue.shift() : null;
         return typeof Next === 'function' ? Next() : Next;
       },
@@ -88,7 +92,13 @@ function createHarness({
     ...mod,
     statuses,
     searches,
+    preferred,
     adoptionInits,
+    /** What AdoptionClient says when the server it was last given does not answer. */
+    serverGone: async () => {
+      unreachable.at(-1)();
+      await flush();
+    },
     mainInits,
     setProfile: (next) => {
       currentProfile = next;
@@ -150,6 +160,55 @@ test('the backoff doubles up to a 30s ceiling', async (t) => {
   }
   assert.deepEqual(Delays, [5, 10, 20, 30, 30, 30]);
   assert.equal(H.DISCOVERY_RETRY_MAX_MS, 30000);
+});
+
+test('a server that stops answering while adoption is waited for is searched for again', async () => {
+  const Moved = { ...CANDIDATE, IP: '10.0.0.120' };
+  const H = createHarness({ results: [CANDIDATE, Moved] });
+
+  await H.Main();
+  await H.serverGone();
+  assert.equal(H.searches.length, 2);
+  assert.deepEqual(
+    H.adoptionInits.map(([, IP]) => IP),
+    ['10.0.0.99', '10.0.0.120']
+  );
+});
+
+test('while the search finds nothing, the last server is tried on, with a pause between searches', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const H = createHarness({ results: [CANDIDATE, null, null] });
+
+  await H.Main();
+  await H.serverGone();
+  assert.equal(H.searches.length, 2);
+  assert.equal(H.adoptionInits.length, 2, 'it may only be switched off');
+  assert.deepEqual(H.adoptionInits[1], H.adoptionInits[0]);
+
+  await H.serverGone();
+  assert.equal(H.searches.length, 2, 'searched again straight away');
+  t.mock.timers.tick(H.DISCOVERY_RETRY_MAX_MS);
+  await H.serverGone();
+  assert.equal(H.searches.length, 3);
+});
+
+test('a client whose adoption came through is not sent searching by the old connection', async () => {
+  const H = createHarness({ results: [CANDIDATE] });
+  await H.Main();
+  H.setProfile({ UUID: 'client-uuid', Adopted: true, Server: { IP: '10.0.0.99', Port: 3000 } });
+  await H.restartService('external-reinitialize');
+  await H.serverGone();
+  assert.equal(H.searches.length, 1);
+  assert.equal(H.mainInits.length, 1);
+});
+
+test('the search prefers the server the client last belonged to', async () => {
+  const H = createHarness({
+    profile: { UUID: 'client-uuid', Adopted: false, ServerIdentityLock: 'server-token-1' },
+    results: [CANDIDATE],
+  });
+  await H.Main();
+  assert.deepEqual(H.preferred, ['server-token-1']);
 });
 
 test('stopping the service cancels a pending retry for good', async (t) => {

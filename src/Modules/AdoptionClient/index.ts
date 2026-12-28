@@ -20,6 +20,10 @@ let adoptionHeartbeatInterval: NodeJS.Timeout | null = null;
 // How long the adopting server gets to answer over TLS (see Adopt).
 const TLS_PROBE_TIMEOUT_MS = 3000;
 
+// Failed connections in a row before the server is taken to be gone from there,
+// as MainClient counts them for an adopted client.
+const UNREACHABLE_AFTER_FAILURES = 3;
+
 // When the identify overlay is dismissed locally (esc/click) while this client
 // is still pending adoption, notify the server so it clears identify state.
 // Guarded for unit tests that provide a partial BroadcastManager mock.
@@ -96,7 +100,11 @@ export const Manager = {
     UUID: string,
     IP: string,
     Port: number,
-    Options: { ServerIdentity?: string | null } = {}
+    Options: {
+      ServerIdentity?: string | null;
+      /** Called on every failed connection from the third in a row. */
+      OnUnreachable?: () => void;
+    } = {}
   ): Promise<void> {
     const BootTime = Date.now();
     const ServerIdentity = ReadIdentityToken(Options) || null;
@@ -114,8 +122,10 @@ export const Manager = {
     });
     Socket = ThisSocket;
 
+    let FailuresInARow = 0;
     // Example: Listen for connection
     Socket.on('connect', async () => {
+      FailuresInARow = 0;
       Logger.log('Connected to host and advertised for adoption. UUID:', UUID);
       await SendAdoptionHeartbeat();
     });
@@ -142,6 +152,10 @@ export const Manager = {
     Socket.on('connect_error', () => {
       // Ensure identify overlay is never left open during transient failures.
       BroadcastManager.emit('HideIdentifyOverlay');
+      FailuresInARow += 1;
+      if (FailuresInARow >= UNREACHABLE_AFTER_FAILURES && Socket === ThisSocket) {
+        Options.OnUnreachable?.();
+      }
     });
 
     let Adopting = false;

@@ -99,3 +99,38 @@ test('AdoptionClient reinit/terminate clears adoption heartbeat intervals', asyn
     global.clearInterval = originalClearInterval;
   }
 });
+
+test('AdoptionClient says so from the third failed connection in a row', async () => {
+  const handlers = {};
+  const socket = {
+    connected: true,
+    on: (event, callback) => (handlers[event] = callback),
+    emit() {},
+    disconnect() {},
+  };
+  const modulePath = path.join(__dirname, '..', 'dist', 'Modules', 'AdoptionClient', 'index.js');
+  const { Manager } = loadWithMocks(modulePath, {
+    '../Logger': { CreateLogger: () => createSilentLogger() },
+    'socket.io-client': { io: () => socket },
+    '../Config': { Config: { Application: { Version: 'test' } } },
+    '../OS': { Manager: { Hostname: 'test-host' } },
+    '../Broadcast': { Manager: { emit: () => {} } },
+    '../ServerTrust': createNoServerTrust(),
+    '../ProfileManager': { Manager: { Adopt: async () => {} } },
+  });
+
+  let unreachable = 0;
+  await Manager.Init('uuid-1', '127.0.0.1', 3000, { OnUnreachable: () => (unreachable += 1) });
+  try {
+    handlers.connect_error();
+    handlers.connect_error();
+    await handlers.connect();
+    handlers.connect_error();
+    handlers.connect_error();
+    assert.equal(unreachable, 0, 'a connection in between starts the count again');
+    handlers.connect_error();
+    assert.equal(unreachable, 1);
+  } finally {
+    await Manager.Terminate();
+  }
+});
