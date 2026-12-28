@@ -140,7 +140,7 @@ export function GetScriptLaunchState(
     return { Enabled: false, DisabledReason: 'Script ID is not a valid directory name.' };
   }
   if (!fs.existsSync(ScriptPath)) {
-    return { Enabled: false, DisabledReason: 'Script path does not exist.' };
+    return { Enabled: false, DisabledReason: 'Script path does not exist.', NotHere: true };
   }
 
   const TargetFile = ResolveContained(ScriptPath, RelativePath);
@@ -154,6 +154,7 @@ export function GetScriptLaunchState(
     return {
       Enabled: false,
       DisabledReason: 'Script file for this operating system was not found.',
+      NotHere: true,
     };
   }
 

@@ -1,6 +1,5 @@
 import fs from 'fs';
 import path from 'path';
-import crypto from 'crypto';
 
 import type {
   ScriptCatalogWireEntry,
@@ -16,6 +15,7 @@ import { Manager as VariableStore } from '../Variables';
 import { Manager as Elevation } from '../Elevation';
 import type { ServerTrustState } from '@showtrak/protocol/client';
 import { ErrorMessage, type Unverified } from '../Utils';
+import { ReplaceFileSync } from '../Utils/held-files';
 import { ResolveScriptFolder as ResolveScriptFolderIn } from '@showtrak/protocol/runtime';
 import { IsRecord, ParseArgumentString } from '@showtrak/protocol/common';
 // The module is split by concern: where a script's files are and how it is
@@ -47,8 +47,10 @@ import {
   type OutputReporter,
   type ProgressReporter,
 } from './run';
+import { BuildDeploymentFingerprint } from './fingerprint';
 import {
   DeployFile,
+  DeployFolder,
   FindUnlistedFiles,
   MergeRecords,
   RecordFiles,
@@ -61,8 +63,10 @@ import {
   ResolveInsideScriptsDirectory,
   StillExists,
   VerifyDeployedFiles,
+  WhyNot,
   WriteDeployedFile,
   type DeployedRecord,
+  type DeploySource,
 } from './deploy';
 
 export type { OutputReporter, ProgressReporter };
@@ -104,6 +108,10 @@ let LastAppliedDeploymentFingerprint: string | null = null;
 // things a deploy may take out of it again, unless the script runs as
 // administrator (see RemoveDroppedFiles).
 const DeployedFiles = new Map<string, DeployedRecord>();
+// The scripts whose files here are not all of one version, by ID, each with the
+// reason: a deployment was not finished, or one of the files did not arrive (the
+// disk was full, say). None of them is run until a deployment has brought it whole.
+const Unfinished = new Map<string, string>();
 let DeploymentStateLoaded = false;
 
 /**
@@ -112,6 +120,8 @@ let DeploymentStateLoaded = false;
  */
 type StoredDeploymentState = ScriptDeploymentState & {
   DeployedFiles?: Record<string, Record<string, string | null>>;
+  /** Unfinished; from 3.32.1-beta07 on. */
+  Unfinished?: Record<string, string>;
 };
 
 /** How one run is asked for, beyond which script. */
@@ -132,73 +142,9 @@ export interface ExecuteOptions {
   Encrypted?: boolean;
 }
 
-interface NormalizedFileEntry {
-  Path: string;
-  Type: string;
-  Checksum: string | null;
-}
-
 const Internal = {
   GetDeploymentStatePath(): string {
     return path.join(AppDataManager.GetProfileDirectory(), 'ScriptDeploymentState.json');
-  },
-
-  NormalizeFileEntryForFingerprint(
-    File: ScriptFileEntry | null | undefined
-  ): NormalizedFileEntry | null {
-    if (!File || typeof File !== 'object') return null;
-    return {
-      Path: String(File.Path || ''),
-      Type: String(File.Type || ''),
-      Checksum: File.Checksum ? String(File.Checksum) : null,
-    };
-  },
-
-  // The fingerprint goes to the server in every heartbeat (ScriptsFingerprint)
-  // and is compared with the server's own, so what is hashed here only changes
-  // deliberately: test/script-catalog-generations.test.js pins it. (Servers from
-  // 3.9.0 also hash each script's Icon, which this does not, so for a non-empty
-  // catalog the two have not matched since.)
-  BuildDeploymentFingerprint(Scripts: ScriptCatalogWireEntry[] | null | undefined): string {
-    const Normalized = (Array.isArray(Scripts) ? Scripts : [])
-      .map((Script) => {
-        if (!Script || typeof Script !== 'object') return null;
-        const Files = (Array.isArray(Script.Files) ? Script.Files : [])
-          .map((File) => Internal.NormalizeFileEntryForFingerprint(File))
-          .filter((File): File is NormalizedFileEntry => File !== null)
-          .sort((A, B) => {
-            if (A.Path === B.Path) return A.Type.localeCompare(B.Type);
-            return A.Path.localeCompare(B.Path);
-          });
-
-        return {
-          ID: String(Script.ID || ''),
-          Name: String(Script.Name || ''),
-          Description: String(Script.Description || ''),
-          Colour: typeof Script.Colour === 'number' ? Script.Colour : 6,
-          Weight: typeof Script.Weight === 'number' ? Script.Weight : 0,
-          Confirmation: !!Script.Confirmation,
-          Timeout: typeof Script.Timeout === 'number' ? Script.Timeout : 15000,
-          Enabled: !!Script.isEnabled,
-          Platforms: Script.Platforms || {},
-          Arguments: Script.Arguments || {},
-          ConsoleFilter:
-            Script.ConsoleFilter && typeof Script.ConsoleFilter === 'object'
-              ? {
-                  Mode: String(Script.ConsoleFilter.Mode || 'none'),
-                  Pattern: String(Script.ConsoleFilter.Pattern || ''),
-                  Strip: Script.ConsoleFilter.Strip === true,
-                }
-              : { Mode: 'none', Pattern: '', Strip: false },
-          isValid: Script.isValid !== false,
-          ParseError: Script.ParseError ? String(Script.ParseError) : '',
-          Files,
-        };
-      })
-      .filter((Script): Script is NonNullable<typeof Script> => Script !== null)
-      .sort((A, B) => A.ID.localeCompare(B.ID));
-
-    return crypto.createHash('sha256').update(JSON.stringify(Normalized)).digest('hex');
   },
 
   LoadDeploymentState(): void {
@@ -228,6 +174,8 @@ const Internal = {
           )
         );
       }
+      const Halfway = IsRecord(State.Unfinished) ? State.Unfinished : {};
+      for (const [ID, Why] of Object.entries(Halfway)) Unfinished.set(ID, String(Why));
     } catch (Err) {
       Logger.warn(`Failed to load script deployment state: ${(Err as Error).message}`);
       LastAppliedDeploymentFingerprint = null;
@@ -242,14 +190,17 @@ const Internal = {
       DeployedFiles: Object.fromEntries(
         [...DeployedFiles].map(([ID, Record]) => [ID, Object.fromEntries(Record)])
       ),
+      Unfinished: Object.fromEntries(Unfinished),
     };
     try {
-      fs.writeFileSync(StatePath, JSON.stringify(State, null, 2));
+      // All of it or none: on a full disk what it said before still counts.
+      ReplaceFileSync(StatePath, JSON.stringify(State, null, 2));
     } catch (Err) {
       Logger.warn(`Failed to persist script deployment state: ${(Err as Error).message}`);
     }
   },
 
+  BuildDeploymentFingerprint,
   GetPlatformPreference,
   NormalizeRelativePath,
   IsSafeRelativeSegment,
@@ -308,6 +259,14 @@ const Internal = {
       ];
     }
     return [null, true];
+  },
+
+  // Why a script may not be run until it is deployed again (see Unfinished), or null.
+  WhyUnfinished(ScriptID: string): string | null {
+    Internal.LoadDeploymentState();
+    const Why = Unfinished.get(ScriptID);
+    if (Why === undefined) return null;
+    return `This script was not run, because its files on this client are not complete: ${Why}. Deploy the scripts to this client again.`;
   },
 
   WriteDeployedFile,
@@ -422,7 +381,9 @@ export const Manager = {
     const State = Internal.GetScriptLaunchState(Script);
     return {
       Found: true,
-      Enabled: !!State.Enabled,
+      // One whose file did not arrive goes ahead: Execute refuses it, and the server
+      // is then told why, which it is not for one that is only passed over.
+      Enabled: !!State.Enabled || (!!State.NotHere && Internal.WhyUnfinished(ScriptID) !== null),
       DisabledReason: State.DisabledReason || '',
       Name: Script.Name ? String(Script.Name) : ScriptID,
     };
@@ -451,14 +412,21 @@ export const Manager = {
     try {
       Report(10, 'Preparing');
       let LaunchState = Internal.GetScriptLaunchState(Script);
+      const NotWhole = Internal.WhyUnfinished(ScriptID);
       if (!LaunchState.Enabled || !LaunchState.ScriptPath) {
-        Logger.error(`Script is not runnable on this platform: ${LaunchState.DisabledReason}`);
-        return [LaunchState.DisabledReason, false];
+        const Reason = (LaunchState.NotHere && NotWhole) || LaunchState.DisabledReason;
+        Logger.error(`Script is not runnable on this platform: ${Reason}`);
+        return [Reason, false];
       }
       let [Refusal, ThroughHelper] = Internal.ResolveElevation(Script, Options);
       if (Refusal) {
         Logger.error(`Script will not be run as administrator: ${Refusal}`);
         return [Refusal, false];
+      }
+      // Through the helper, every file is checked below and fetched again if need be.
+      if (NotWhole && !ThroughHelper) {
+        Logger.error(`Script will not be run: ${NotWhole}`);
+        return [NotWhole, false];
       }
       if (ThroughHelper) {
         let Stale = await Internal.VerifyDeployedFiles(Script, LaunchState.ScriptPath);
@@ -586,6 +554,7 @@ export const Manager = {
     Internal.LoadDeploymentState();
     LastAppliedDeploymentFingerprint = null;
     DeployedFiles.clear();
+    Unfinished.clear();
     Internal.PersistDeploymentState();
     BroadcastManager.emit('ScriptsUpdated', Manager.GetScripts());
     return;
@@ -639,12 +608,17 @@ export const Manager = {
 
     const ScriptsDirectory = AppDataManager.GetScriptsDirectory();
     const Failures: string[] = [];
-    const Source = {
+    const Source: DeploySource = {
       IP,
       Port,
       Trust,
       StillWanted: () => Trust !== null || !CatalogTrusted,
       Superseded,
+      Changing: (ID) => {
+        if (Unfinished.has(ID)) return;
+        Unfinished.set(ID, 'its last deployment has not finished');
+        Internal.PersistDeploymentState();
+      },
     };
 
     for (const Script of Scripts || []) {
@@ -666,8 +640,14 @@ export const Manager = {
       }
       Logger.log(`Downloading SCRIPT: ${Script.ID}`);
 
-      if (!fs.existsSync(ScriptPath)) {
+      try {
         fs.mkdirSync(ScriptPath, { recursive: true });
+      } catch (Err) {
+        const Message = `Failed to create folder ${Script.ID} for ${Script.ID}: ${WhyNot(Err)}`;
+        Logger.error(Message);
+        Failures.push(Message);
+        Unfinished.set(Script.ID, Message);
+        continue;
       }
 
       const ScriptFiles = Array.isArray(Script.Files) ? Script.Files : [];
@@ -675,6 +655,8 @@ export const Manager = {
         await RemoveUnwritableFolders(ScriptPath, ScriptFiles);
       }
       const Arrived: ScriptFileEntry[] = [];
+      const Deployed: DeployedRecord =
+        DeployedFiles.get(Script.ID) || new Map<string, string | null>();
       for (const File of ScriptFiles) {
         if (Superseded()) break;
         const { Path, Type } = File;
@@ -687,24 +669,15 @@ export const Manager = {
           continue;
         }
 
-        if (Type === 'directory') {
-          try {
-            fs.mkdirSync(FilePath, { recursive: true });
-            Arrived.push(File);
-            Logger.success(`Created Folder ${FilePath}`);
-          } catch (Err) {
-            const Message = `Failed to create folder ${Path} for ${Script.ID}: ${(Err as Error).message}`;
-            Logger.error(Message);
-            Failures.push(Message);
-          }
-        } else {
-          const Failure = await DeployFile(Source, Script, File, FilePath);
-          if (Failure) Failures.push(Failure);
-          else Arrived.push(File);
-        }
+        const Deploy = Type === 'directory' ? DeployFolder : DeployFile;
+        const Failure = await Deploy(Source, Script, File, FilePath, Deployed);
+        if (Failure) Failures.push(Failure);
+        else Arrived.push(File);
       }
 
       const Complete = Failures.length === FailuresBefore && !Superseded();
+      if (Complete) Unfinished.delete(Script.ID);
+      else if (!Superseded()) Unfinished.set(Script.ID, Failures[FailuresBefore] ?? '');
       await Internal.TidyScriptFolder(Script, ScriptPath, Arrived, Complete);
       if (Superseded()) {
         Logger.log('The server sent a newer script catalog; going on with that one');
@@ -726,7 +699,9 @@ export const Manager = {
     if (Array.isArray(Scripts)) {
       await Internal.RemoveUnlistedScripts(ScriptsDirectory, Scripts);
       const Kept = new Set(Scripts.map((Script) => Script.ID));
-      for (const ID of DeployedFiles.keys()) if (!Kept.has(ID)) DeployedFiles.delete(ID);
+      for (const Known of [DeployedFiles, Unfinished]) {
+        for (const ID of Known.keys()) if (!Kept.has(ID)) Known.delete(ID);
+      }
     }
 
     LastAppliedDeploymentFingerprint = Internal.BuildDeploymentFingerprint(Scripts || []);

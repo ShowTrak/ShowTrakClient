@@ -70,18 +70,64 @@ async function FetchScriptFile(
   }
 }
 
-// Write one deployed file. A script that ran as administrator may have
-// rewritten one of its own files, which is then root's and cannot be opened
-// for writing by this account; the folder is still this account's, so the
-// file can be taken away and written afresh.
+// Write one deployed file: beside the scripts first, flushed to the disk, and then
+// renamed into place, so that a full disk or a power cut never leaves half a file
+// where a script is run from. There is one such file at a time, and one left behind
+// goes with whatever else is not a script (RemoveUnlistedScripts).
+//
+// Where renaming is not possible the file is written in place, as it always was: on
+// Windows when another program has the old one open, and in a folder that is
+// root's. A script that ran as administrator may also have rewritten one of its own
+// files, which is then root's; that one is taken away and written afresh.
 export function WriteDeployedFile(FilePath: string, Contents: Buffer): void {
+  const Incoming = path.join(AppDataManager.GetScriptsDirectory(), '.incoming');
+  const Denied = (Err: unknown): boolean =>
+    ['EACCES', 'EPERM', 'EBUSY', 'EXDEV'].includes((Err as NodeJS.ErrnoException).code || '');
+  try {
+    fs.writeFileSync(Incoming, Contents, { flush: true });
+    // What the old file's owner may do with it, start it for one, the new one keeps.
+    const Old = fs.statSync(FilePath, { throwIfNoEntry: false });
+    if (Old && process.platform !== 'win32') fs.chmodSync(Incoming, Old.mode & 0o777);
+    fs.renameSync(Incoming, FilePath);
+    return;
+  } catch (Err) {
+    fs.rmSync(Incoming, { force: true });
+    if (!Denied(Err)) throw Err;
+  }
   try {
     fs.writeFileSync(FilePath, Contents);
   } catch (Err) {
-    const Code = (Err as NodeJS.ErrnoException).code;
-    if (Code !== 'EACCES' && Code !== 'EPERM') throw Err;
+    if (!Denied(Err)) throw Err;
     fs.rmSync(FilePath, { force: true });
     fs.writeFileSync(FilePath, Contents);
+  }
+}
+
+// Take away what is where a listed file or folder belongs when it is the other of
+// the two: the script had a file `data` and now has a folder `data`, or the other
+// way round. A file gives way as it does to a new version of itself. Of a folder
+// only what this client put in it goes (see RemoveDroppedFiles), or all of it for a
+// script that runs as administrator. Throws when something else is in it.
+async function MakeWay(
+  Script: ScriptCatalogWireEntry,
+  File: ScriptFileEntry,
+  FilePath: string,
+  Deployed: DeployedRecord
+): Promise<void> {
+  const Found = fs.statSync(FilePath, { throwIfNoEntry: false });
+  const IsFolder = File.Type === 'directory';
+  if (!Found || Found.isDirectory() === IsFolder) return;
+  if (IsFolder || Script.Elevated === true) return RemoveTree(FilePath);
+  const Folder = ResolveScriptFolder(Script.ID);
+  const Inside = FoldName(`${NormalizeRelativePath(File.Path)}/`);
+  const Ours = [...Deployed].filter(([Name]) => FoldName(Name).startsWith(Inside));
+  if (Folder) await RemoveDroppedFiles(Folder, Script.Files, new Map(Ours));
+  try {
+    fs.rmdirSync(FilePath);
+  } catch {
+    throw new Error(
+      'a folder of that name is there, with files in it that this client did not put there'
+    );
   }
 }
 
@@ -94,12 +140,43 @@ export interface DeploySource {
   StillWanted: () => boolean;
   /** Whether a newer catalog has taken this one's place. */
   Superseded: () => boolean;
+  /** Called right before anything of this script on the disk is changed. */
+  Changing: (ScriptID: string) => void;
 }
 
 // A listed path as it goes into a URL. A `#`, `?` or `%` in a file name means
 // something else there, and the server would be asked for another file.
 function EncodePath(Path: string): string {
   return Path.replaceAll('\\', '/').split('/').map(encodeURIComponent).join('/');
+}
+
+// One of a script's folders, as DownloadScripts deploys it. Answers why it could not
+// be made (already logged), or null.
+export async function DeployFolder(
+  Source: DeploySource,
+  Script: ScriptCatalogWireEntry,
+  File: ScriptFileEntry,
+  FilePath: string,
+  Deployed: DeployedRecord
+): Promise<string | null> {
+  try {
+    if (fs.statSync(FilePath, { throwIfNoEntry: false })?.isDirectory()) return null;
+    Source.Changing(Script.ID);
+    await MakeWay(Script, File, FilePath, Deployed);
+    fs.mkdirSync(FilePath, { recursive: true });
+    Logger.success(`Created Folder ${FilePath}`);
+    return null;
+  } catch (Err) {
+    const Message = `Failed to create folder ${File.Path} for ${Script.ID}: ${WhyNot(Err)}`;
+    Logger.error(Message);
+    return Message;
+  }
+}
+
+// What an error on the way to the disk says to the operator.
+export function WhyNot(Err: unknown): string {
+  const { code, message } = Err as NodeJS.ErrnoException;
+  return code === 'ENOSPC' ? 'the disk of this client is full' : message;
 }
 
 // One of a script's files, as DownloadScripts deploys it: fetched unless the
@@ -109,7 +186,8 @@ export async function DeployFile(
   Source: DeploySource,
   Script: ScriptCatalogWireEntry,
   File: ScriptFileEntry,
-  FilePath: string
+  FilePath: string,
+  Deployed: DeployedRecord
 ): Promise<string | null> {
   const { IP, Port, Trust } = Source;
   const { Path, Checksum } = File;
@@ -164,10 +242,12 @@ export async function DeployFile(
       if (!Source.StillWanted()) {
         return `Not deploying ${Script.ID}/${Path}: it came over the unencrypted connection this client has since left`;
       }
+      Source.Changing(Script.ID);
+      await MakeWay(Script, File, FilePath, Deployed);
       WriteDeployedFile(FilePath, Contents);
       Logger.success(`Downloaded ${FilePath}`);
     } catch (Err) {
-      const Message = `Failed to deploy ${Script.ID}/${Path}: ${(Err as Error).message}`;
+      const Message = `Failed to deploy ${Script.ID}/${Path}: ${WhyNot(Err)}`;
       Logger.error(Message);
       return Message;
     }

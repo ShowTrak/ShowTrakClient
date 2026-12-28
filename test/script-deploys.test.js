@@ -242,3 +242,114 @@ test('a download that has died does not hold up the next deploy; one that is onl
     S.close();
   }
 });
+
+test('a file that became a folder of the same name is deployed, and the other way round', async () => {
+  const R = await rig({
+    'A/run.sh': 'a',
+    'A/data': 'was a file',
+    'A/data/a.txt': '1',
+    'A/data/sub/b.txt': '2',
+  });
+  const Folder = path.join(R.Scripts, 'A');
+  const AsFile = R.Entry('A', ['run.sh', 'data']);
+  const AsFolder = R.Entry('A', ['run.sh', 'data/', 'data/a.txt', 'data/sub/', 'data/sub/b.txt']);
+  try {
+    await R.deploy(AsFile);
+    await R.deploy(AsFolder);
+    assert.equal(fs.readFileSync(path.join(Folder, 'data', 'sub', 'b.txt'), 'utf8'), '2');
+    await R.deploy(AsFile);
+    assert.equal(fs.readFileSync(path.join(Folder, 'data'), 'utf8'), 'was a file');
+    // What the script itself wrote in there is not thrown away.
+    await R.deploy(AsFolder);
+    fs.writeFileSync(path.join(Folder, 'data', 'my.log'), 'kept');
+    await assert.rejects(R.deploy(AsFile), /Failed to deploy A\/data: a folder of that name/);
+    assert.equal(fs.readFileSync(path.join(Folder, 'data', 'my.log'), 'utf8'), 'kept');
+  } finally {
+    R.close();
+  }
+});
+
+// While `Full`, the disk has room for a few bytes of a script file and no more.
+function smallDisk(t) {
+  const Real = fs.writeFileSync;
+  const Disk = { Full: true };
+  t.mock.method(fs, 'writeFileSync', (Target, Contents, ...Rest) => {
+    if (!Disk.Full || !Buffer.isBuffer(Contents) || Contents.length <= 4) {
+      return Real(Target, Contents, ...Rest);
+    }
+    Real(Target, Contents.subarray(0, 4), ...Rest);
+    throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+  });
+  return Disk;
+}
+
+test('a script that did not arrive whole is not run, from anywhere, until a deploy brings it', async (t) => {
+  const Files = { 'A/run.sh': 'echo old\n', 'B/run.sh': 'echo b\n' };
+  const R = await rig(Files);
+  const Ran = async (Manager, ID) => {
+    const { Error: Why, Started } = await Manager.RunHere('launch', ID);
+    return Started || Why;
+  };
+  // Run for real only where a .sh file can be.
+  const Fine = process.platform === 'win32' ? undefined : true;
+  try {
+    const B = R.Entry('B', ['run.sh']);
+    await R.deploy(R.Entry('A', ['run.sh']), B);
+    if (Fine) assert.equal(await Ran(R.Manager, 'A'), Fine);
+
+    const Disk = smallDisk(t);
+    Files['A/run.sh'] = 'echo new\necho last\n';
+    const New = R.Entry('A', ['run.sh']);
+    const Full = /Failed to deploy A\/run\.sh: the disk of this client is full/;
+    await assert.rejects(R.deploy(New, B), Full);
+    assert.equal(fs.readFileSync(path.join(R.Scripts, 'A', 'run.sh'), 'utf8'), 'echo old\n');
+    assert.deepEqual(fs.readdirSync(R.Scripts).sort(), ['A', 'B'], 'no half file is left');
+    assert.match(await Ran(R.Manager, 'A'), Full);
+    if (Fine) assert.equal(await Ran(R.Manager, 'B'), Fine, 'only that script is held back');
+
+    // The same after the client has started again.
+    const Again = R.restart();
+    await Again.SetScripts([New, B]);
+    assert.match(await Ran(Again, 'A'), Full);
+
+    Disk.Full = false;
+    await Again.DownloadScripts('127.0.0.1', R.Port, [New, B]);
+    if (Fine) assert.equal(await Ran(Again, 'A'), Fine);
+    assert.equal(fs.readFileSync(path.join(R.Scripts, 'A', 'run.sh'), 'utf8'), Files['A/run.sh']);
+  } finally {
+    R.close();
+  }
+});
+
+test('a launch script that never arrived is still tried, so that the server hears why', async (t) => {
+  const R = await rig({ 'A/run.sh': 'echo new\n' });
+  try {
+    smallDisk(t);
+    await assert.rejects(R.deploy(R.Entry('A', ['run.sh'])));
+    assert.equal(R.Manager.GetLaunchState('A').Enabled, true);
+    const { Error: Why, Started } = await R.Manager.RunHere('launch', 'A');
+    assert.equal(Started, false);
+    assert.match(Why, /the disk of this client is full/);
+    // Taken off the server and put back later, it starts with a clean sheet.
+    await R.deploy();
+    await R.Manager.SetScripts([R.Entry('A', ['run.sh'])]);
+    assert.equal(R.Manager.GetLaunchState('A').Enabled, false);
+  } finally {
+    R.close();
+  }
+});
+
+test('an updated file keeps its permissions', { skip: process.platform === 'win32' }, async () => {
+  const Files = { 'A/run.sh': 'a', 'A/helper': '1' };
+  const R = await rig(Files);
+  try {
+    await R.deploy(R.Entry('A', ['run.sh', 'helper']));
+    fs.chmodSync(path.join(R.Scripts, 'A', 'helper'), 0o755);
+    Files['A/helper'] = '2';
+    await R.deploy(R.Entry('A', ['run.sh', 'helper']));
+    const Now = fs.statSync(path.join(R.Scripts, 'A', 'helper'));
+    assert.equal(Now.mode & 0o777, 0o755);
+  } finally {
+    R.close();
+  }
+});

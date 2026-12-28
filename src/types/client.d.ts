@@ -73,6 +73,8 @@ export interface ServerAdoptionRejectedInfo {
 export interface ScriptLaunchState {
   Enabled: boolean;
   DisabledReason: string;
+  /** Not enabled because the script's files are not on this machine. */
+  NotHere?: boolean;
   RelativePath?: string;
   /** Absolute path to the resolved platform script file. */
   ScriptPath?: string;
