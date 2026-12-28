@@ -19,6 +19,7 @@ import { LowerChildPriority } from '../Utils/process-priority';
 import { Hosts, RunPowerShell } from '../PowerShell';
 import { IsArray, IsRecord } from '@showtrak/protocol/common';
 import { parseEdid, fingerprintFromEdid } from './edid';
+import { GetWindowsLayout, MonitorKey, type MonitorPosition } from './windows-layout';
 
 /** A physical monitor as reported by one of the per-platform resolvers. */
 export interface DisplayIdentity {
@@ -32,6 +33,11 @@ export interface DisplayIdentity {
   Width: number | null;
   Height: number | null;
   Primary: boolean;
+  /**
+   * Where it is on the desktop, in pixels (Windows). Null for a monitor that is
+   * not in use; left out when that could not be told.
+   */
+  Position?: MonitorPosition | null;
 }
 
 /** The subset of an Electron display the matcher correlates against. */
@@ -272,7 +278,7 @@ interface WindowsMonitorRow {
   Instance?: unknown;
 }
 
-async function getWindowsIdentities(): Promise<DisplayIdentity[]> {
+async function getWindowsIdentities(ScreenCount = 1): Promise<DisplayIdentity[]> {
   const stdout = await runWindowsIdentityQuery();
   if (!stdout || !stdout.trim()) return [];
 
@@ -309,11 +315,20 @@ async function getWindowsIdentities(): Promise<DisplayIdentity[]> {
       Primary: false,
     });
   }
+  // One screen and one monitor belong together without asking.
+  if (identities.length > 1 || (identities.length === 1 && ScreenCount > 1)) {
+    const layout = await GetWindowsLayout();
+    for (const identity of layout.size ? identities : []) {
+      const key = MonitorKey(String(identity.ConnectorKey).replace(/^win:/, ''));
+      identity.Position = layout.get(key) ?? null;
+    }
+  }
   return identities;
 }
 
-// Dispatch to the correct platform resolver. Fail-soft: never throws.
-export async function GetDisplayIdentities(): Promise<DisplayIdentity[]> {
+// Dispatch to the correct platform resolver, on a machine with `ScreenCount`
+// screens. Fail-soft: never throws.
+export async function GetDisplayIdentities(ScreenCount = 1): Promise<DisplayIdentity[]> {
   try {
     switch (os.platform()) {
       case 'linux':
@@ -321,7 +336,7 @@ export async function GetDisplayIdentities(): Promise<DisplayIdentity[]> {
       case 'darwin':
         return await getMacIdentities();
       case 'win32':
-        return await getWindowsIdentities();
+        return await getWindowsIdentities(ScreenCount);
       default:
         return [];
     }
@@ -340,6 +355,8 @@ export async function GetDisplayIdentities(): Promise<DisplayIdentity[]> {
 //   1. Primary flag (when a resolver reports it, e.g. macOS).
 //   2. Unique physical-resolution match.
 //   3. Positional order for whatever remains.
+// On Windows the position of each monitor is known, and that alone decides: a
+// screen where no known monitor is gets no identity rather than another's.
 // Ambiguous cases (identical monitors) may mis-assign; callers should treat the
 // result as best-effort and rely on IsStableIdentity to know the confidence.
 function physicalWidth(display: MatchableDisplay | null | undefined): number {
@@ -353,11 +370,31 @@ function physicalHeight(display: MatchableDisplay | null | undefined): number {
   return Math.round(height * (Number.isFinite(scale) && scale > 0 ? scale : 1));
 }
 
+// Electron's positions went through its scale factors and back, so they can be a
+// pixel or two out. No two screens start this close to each other.
+const POSITION_TOLERANCE_PX = 4;
+
+function isAt(position: MonitorPosition | null | undefined, origin: MonitorPosition): boolean {
+  return (
+    !!position &&
+    Math.abs(position.X - origin.X) <= POSITION_TOLERANCE_PX &&
+    Math.abs(position.Y - origin.Y) <= POSITION_TOLERANCE_PX
+  );
+}
+
 export function matchDisplaysToIdentities(
   displays: MatchableDisplay[] | null | undefined,
-  identities: DisplayIdentity[] | null | undefined
+  identities: DisplayIdentity[] | null | undefined,
+  origins: Map<string, MonitorPosition> = new Map()
 ): Map<string, DisplayIdentity> {
   const result = new Map<string, DisplayIdentity>();
+  if (origins.size && identities?.some((entry) => entry?.Position)) {
+    for (const [SessionID, Origin] of origins) {
+      const identity = identities.find((entry) => isAt(entry?.Position, Origin));
+      if (identity) result.set(SessionID, identity);
+    }
+    return result;
+  }
   const pool = (Array.isArray(identities) ? identities : []).slice();
   const remaining = (Array.isArray(displays) ? displays : []).slice();
 

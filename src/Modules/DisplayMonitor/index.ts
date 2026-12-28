@@ -10,6 +10,7 @@ import {
   _internal as IdentityInternal,
   type DisplayIdentity,
 } from './identity';
+import type { MonitorPosition } from './windows-layout';
 
 const Logger = CreateLogger('DisplayMonitor');
 
@@ -60,7 +61,7 @@ const Internal = {
 
   GetDisplayIdentities,
 
-  async ResolveIdentitiesCached(): Promise<DisplayIdentity[]> {
+  async ResolveIdentitiesCached(ScreenCount = 1): Promise<DisplayIdentity[]> {
     const now = Date.now();
     const cache = Internal.identityCache;
     const ttl = cache.value.length ? IDENTITY_CACHE_TTL_MS : EMPTY_IDENTITY_CACHE_TTL_MS;
@@ -69,7 +70,7 @@ const Internal = {
     }
     let identities: DisplayIdentity[];
     try {
-      identities = await Internal.GetDisplayIdentities();
+      identities = await Internal.GetDisplayIdentities(ScreenCount);
     } catch (error) {
       Logger.error('Error resolving display identities:', error);
       identities = [];
@@ -120,10 +121,28 @@ const Internal = {
     };
   },
 
+  // Where each screen starts in pixels, as Windows counts them: Electron's own
+  // bounds are scaled. Empty elsewhere.
+  PixelOrigins(Displays: ClientDisplay[]): Map<string, MonitorPosition> {
+    const Origins = new Map<string, MonitorPosition>();
+    if (process.platform !== 'win32' || typeof screen?.dipToScreenRect !== 'function') {
+      return Origins;
+    }
+    for (const Display of Displays) {
+      const { x, y } = screen.dipToScreenRect(null, Display.Bounds);
+      Origins.set(Display.SessionID, { X: x, Y: y });
+    }
+    return Origins;
+  },
+
   // Merge OS hardware identities into the Electron display list, assigning each
   // display the most durable id we can determine (see buildStableIdentity).
   ApplyStableIdentities(Displays: ClientDisplay[], Identities: DisplayIdentity[]): ClientDisplay[] {
-    const Matches = matchDisplaysToIdentities(Displays, Identities);
+    const Matches = matchDisplaysToIdentities(
+      Displays,
+      Identities,
+      Internal.PixelOrigins(Displays)
+    );
     for (const Display of Displays) {
       const Identity = Matches.get(Display.SessionID) || null;
       const Resolved = buildStableIdentity(Display, Identity);
@@ -212,7 +231,7 @@ export const Manager = {
         .getAllDisplays()
         .map((Display, Index) => Internal.FormatDisplay(Display, PrimaryID, Index));
 
-      const Identities = await Internal.ResolveIdentitiesCached();
+      const Identities = await Internal.ResolveIdentitiesCached(Displays.length);
       Internal.ApplyStableIdentities(Displays, Identities);
 
       const StableCount = Displays.filter((d) => d.IsStableIdentity).length;
