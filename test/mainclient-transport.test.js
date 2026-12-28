@@ -148,6 +148,14 @@ async function boot(t, { trust = null, probe = true } = {}) {
             behaviour.execute ? behaviour.execute(...Args) : [null, true],
         },
       },
+      // Not the real one: on Windows that writes to the account the tests run in.
+      '../Variables': {
+        Manager: {
+          Set: async (...Args) => behaviour.variables?.(...Args),
+          Clear: async () => {},
+          Adopt: () => null,
+        },
+      },
       '../ServerCapabilities': {
         Manager: {
           Probe: (Socket, OnAnswer) => capabilityCallbacks.push({ Socket, OnAnswer }),
@@ -507,6 +515,15 @@ test('run on launch runs, once, when the first connection holds', async (t) => {
   await H.connect({ Deltas: true, ExecutionOutput: true });
   await settle(20);
   assert.equal(H.launched().length, 1, 'a reconnection must not run it again');
+});
+
+test('run on launch does not wait for the variables to be in the Windows environment', async (t) => {
+  const H = await boot(t);
+  H.behaviour.variables = () => new Promise(() => {}); // a window that does not answer
+  H.behaviour.launchConfig = (Ack) => Ack(LAUNCH);
+  await H.connect({ Deltas: true, ExecutionOutput: true });
+  await settle(20);
+  assert.equal(H.launched().length, 1);
 });
 
 test('run on launch survives a first connection that drops before the answer', async (t) => {

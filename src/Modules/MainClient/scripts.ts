@@ -167,9 +167,13 @@ export async function RunLaunchSequence(
         Finish();
       }, 5000);
       if (typeof Timer.unref === 'function') Timer.unref();
-      ActiveSocket.emit('GetVariables', async (Payload) => {
+      ActiveSocket.emit('GetVariables', (Payload) => {
         clearTimeout(Timer);
-        await VariableStore.Set(Payload);
+        // The values are in place at once, and scripts are handed them directly.
+        // Writing them to the Windows environment, for other programs, is not
+        // waited for: one window that does not answer holds that up for seconds
+        // for each variable.
+        void VariableStore.Set(Payload);
         Finish();
       });
     });

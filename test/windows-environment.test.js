@@ -198,6 +198,36 @@ test('a powershell failure is swallowed so scripts still run', async () => {
   });
 });
 
+test('a powershell that never ends is stopped, and the next change is tried again', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await asWindows(async () => {
+    let killed = 0;
+    let spawns = 0;
+    const { Manager } = loadExporter(() => {
+      spawns += 1;
+      const child = fakeChild(null);
+      child.on = () => child; // it never reports an end
+      child.kill = () => (killed += 1);
+      return child;
+    });
+    Manager.Reset();
+
+    let ended = 0;
+    const First = Manager.Reconcile({ SHOWTRAK_VAR_A: '1', SHOWTRAK_VAR_B: '2' });
+    First.then(() => (ended += 1));
+    t.mock.timers.tick(79_999);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(ended, 0, 'a slow one is given its time');
+    t.mock.timers.tick(1);
+    await First;
+    assert.equal(killed, 1);
+    const Second = Manager.Reconcile({ SHOWTRAK_VAR_A: '1', SHOWTRAK_VAR_B: '2' });
+    t.mock.timers.tick(80_000);
+    await Second;
+    assert.equal(spawns, 2);
+  });
+});
+
 test('a missing powershell.exe stops further attempts', async () => {
   await asWindows(async () => {
     let spawns = 0;

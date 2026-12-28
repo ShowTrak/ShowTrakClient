@@ -75,6 +75,15 @@ export function MatchesInheritedEnvironment(
   return Wanted.every((Name) => Inherited[Name] === Environment[Name]);
 }
 
+/**
+ * How long PowerShell may take: a minute, and ten seconds for every variable.
+ * Windows tells each open window about each of them, and gives one that does not
+ * answer some seconds every time, so a slow run is still one that gets there.
+ */
+function TimeLimitMs(Environment: VariableEnvironment): number {
+  return 60_000 + 10_000 * Object.keys(Environment).length;
+}
+
 function BuildSignature(Environment: VariableEnvironment): string {
   return JSON.stringify(
     Object.keys(Environment)
@@ -138,7 +147,7 @@ function BuildReconcileScript(Environment: VariableEnvironment): string {
   return Lines.join('\n');
 }
 
-function RunPowerShell(Script: string): Promise<void> {
+function RunPowerShell(Script: string, LimitMs: number): Promise<void> {
   return new Promise((resolve, reject) => {
     let Child;
     try {
@@ -152,6 +161,12 @@ function RunPowerShell(Script: string): Promise<void> {
       return reject(Err as Error);
     }
     LowerChildPriority(Child);
+    const Started = Child;
+    const Timer = setTimeout(() => {
+      Started.kill();
+      reject(new Error(`powershell did not finish within ${LimitMs / 1000} seconds`));
+    }, LimitMs);
+    Timer.unref();
 
     let StdErr = '';
     if (Child.stderr) {
@@ -163,12 +178,14 @@ function RunPowerShell(Script: string): Promise<void> {
     if (Child.stdout) Child.stdout.resume();
 
     Child.on('error', (Err: Error) => {
+      clearTimeout(Timer);
       // A spawn-time ENOENT lands here rather than as a throw.
       Unavailable = true;
       reject(Err);
     });
 
     Child.on('close', (Code: number | null) => {
+      clearTimeout(Timer);
       if (Code === 0) return resolve();
       reject(new Error(StdErr.trim() || `powershell exited with code ${Code}`));
     });
@@ -218,7 +235,7 @@ export const Manager = {
     }
 
     try {
-      await RunPowerShell(BuildReconcileScript(Environment));
+      await RunPowerShell(BuildReconcileScript(Environment), TimeLimitMs(Environment));
       LastAppliedSignature = Signature;
       Logger.success(
         `Windows environment reconciled (${Object.keys(Environment).length} variable(s) exported)`
