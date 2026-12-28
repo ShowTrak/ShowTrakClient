@@ -109,6 +109,7 @@ export function StartPipe(State: HelperState, Message: Extract<ToHelper, { T: 's
       cwd: Message.Cwd || Deps.Identity.Home || undefined,
       env: EnvironmentFor(Deps, CleanEnvironment(Message.Env)),
       windowsHide: true,
+      windowsVerbatimArguments: Message.Verbatim === true,
     });
   } catch (Err) {
     Send(State, { T: 'error', ID, Message: Reason(Err) });

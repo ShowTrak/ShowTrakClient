@@ -11,7 +11,7 @@ import type {
 } from '@showtrak/protocol';
 import { CreateLogger } from '../Logger';
 import { Manager as Elevation } from '../Elevation';
-import { ResolveLauncher } from './paths';
+import { ResolveCommand } from './paths';
 
 const Logger = CreateLogger('ScriptManager');
 
@@ -240,7 +240,7 @@ function StartScriptProcess(
 ): ScriptProcess {
   const { spawn } = require('child_process') as typeof import('child_process');
 
-  const Launcher = ResolveLauncher(ScriptPath);
+  const Command = ResolveCommand(ScriptPath, ExtraArgs);
 
   // Ensure the script is executable on POSIX platforms before launching it.
   if (process.platform !== 'win32') {
@@ -264,20 +264,22 @@ function StartScriptProcess(
   // in practice they cannot collide with anything the OS provides.
   const ScriptEnvironment = { ...process.env, ...(Variables || {}) };
 
-  // The same launcher, arguments, folder and environment either way. Run
+  // The same command, arguments, folder and environment either way. Run
   // by the helper, the script is the helper's child: stopping it (on
   // timeout, or when this app quits) is asked of the helper, and reaches
   // the same one process.
   const Child: ScriptProcess = ThroughHelper
     ? Elevation.SpawnPipe({
-        File: Launcher.command,
-        Args: Launcher.args.concat(ExtraArgs),
+        File: Command.command,
+        Args: Command.args,
+        Verbatim: Command.verbatim,
         Cwd: path.dirname(ScriptPath),
         Env: ScriptEnvironment as Record<string, string>,
       })
-    : spawn(Launcher.command, Launcher.args.concat(ExtraArgs), {
+    : spawn(Command.command, Command.args, {
         cwd: path.dirname(ScriptPath),
         windowsHide: true,
+        windowsVerbatimArguments: Command.verbatim,
         env: ScriptEnvironment,
       });
   return Child;

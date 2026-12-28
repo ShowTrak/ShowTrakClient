@@ -11,8 +11,8 @@ import {
   NormalizeScriptRelativePath,
   ResolveContainedPath,
   ResolveScriptFolder as ResolveScriptFolderIn,
-  ResolveScriptLauncher,
-  type ScriptLauncher,
+  ResolveScriptCommand,
+  type ScriptCommand,
 } from '@showtrak/protocol/runtime';
 
 // Ordered list of platform keys to try for the current OS, most specific first.
@@ -165,9 +165,8 @@ export function GetScriptLaunchState(
   };
 }
 
-// Resolve how to launch a script based on its file extension and the current
-// platform: the table ShowTrak Server uses for local runs too. Returns
-// { command, args } for child_process.spawn.
-export function ResolveLauncher(ScriptPath: string): ScriptLauncher {
-  return ResolveScriptLauncher(ScriptPath);
+// The command that runs a script with these arguments, from its file extension and
+// the current platform: the one ShowTrak Server uses for local runs too.
+export function ResolveCommand(ScriptPath: string, Args: string[]): ScriptCommand {
+  return ResolveScriptCommand(ScriptPath, Args);
 }

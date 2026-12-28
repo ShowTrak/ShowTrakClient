@@ -65,6 +65,8 @@ export type ElevatedPty = PtyLike & { Started: Promise<void> };
 export interface SpawnRequest {
   File: string;
   Args: string[];
+  /** Windows: the arguments are quoted already, and go to the program as they are. */
+  Verbatim?: boolean;
   Cwd: string | null;
   Env: Record<string, string>;
 }

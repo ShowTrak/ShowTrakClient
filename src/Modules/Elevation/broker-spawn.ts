@@ -100,6 +100,7 @@ export function SpawnPipe(State: BrokerState, Request: SpawnRequest): ElevatedPr
         Kind: 'pipe',
         File: Request.File,
         Args: Request.Args,
+        ...(Request.Verbatim ? { Verbatim: true } : {}),
         Cwd: Request.Cwd,
         Env: CleanEnvironment(Request.Env),
       });

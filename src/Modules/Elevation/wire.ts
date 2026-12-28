@@ -42,6 +42,8 @@ export type ToHelper =
       /** Null (pty only): the login shell of the account the helper runs as. */
       File: string | null;
       Args: string[];
+      /** Pipe only: for spawn's `windowsVerbatimArguments`. */
+      Verbatim?: boolean;
       /** Null: the home folder of the account the helper runs as. */
       Cwd: string | null;
       Env: Record<string, string>;

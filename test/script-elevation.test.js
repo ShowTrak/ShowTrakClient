@@ -52,9 +52,10 @@ test('a run the server asks for as administrator is started through the helper',
   assert.equal(H.state.spawned.length, 1);
   const [Request] = H.state.spawned;
   // The same program, arguments, folder and environment an ordinary run gets.
-  const Launcher = Runtime.ResolveScriptLauncher(H.scriptFile);
-  assert.equal(Request.File, Launcher.command);
-  assert.deepEqual(Request.Args, [...Launcher.args, '--flag', 'two words']);
+  const Command = Runtime.ResolveScriptCommand(H.scriptFile, ['--flag', 'two words']);
+  assert.equal(Request.File, Command.command);
+  assert.deepEqual(Request.Args, Command.args);
+  assert.equal(Request.Verbatim, Command.verbatim);
   assert.equal(Request.Cwd, H.scriptFolder);
   assert.equal(Request.Env.SHOWTRAK_VAR_ROOM, 'Studio 1');
   // By the name PATH has here: Windows spells it "Path", and the environment

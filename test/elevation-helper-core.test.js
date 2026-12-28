@@ -32,6 +32,7 @@ test('a program is started as asked, and every step of its life is reported', ()
   assert.equal(Child.Options.cwd, '/srv/show');
   assert.equal(Child.Options.env.SHOW, 'Hamlet');
   assert.equal(Child.Options.windowsHide, true);
+  assert.equal(Child.Options.windowsVerbatimArguments, false);
   // Nothing is said until the system says it started.
   assert.deepEqual(Sent, []);
 
@@ -58,6 +59,12 @@ test('a program is started as asked, and every step of its life is reported', ()
   Child.emit('close', 0, null);
   assert.deepEqual(Sent.at(-1), { T: 'close', ID: 7, Code: 0, Signal: null });
   assert.deepEqual(kinds(Sent), ['started', 'data', 'data', 'exit', 'close']);
+});
+
+test('arguments that are quoted already are handed to the program as they are', () => {
+  const { Helper, Children } = load({ Platform: 'win32' });
+  Helper.Handle(pipe({ File: 'cmd.exe', Args: ['/s', '/c', '"run.bat"'], Verbatim: true }));
+  assert.equal(Children[0].Options.windowsVerbatimArguments, true);
 });
 
 test('output is passed back byte for byte, whatever is in it', () => {

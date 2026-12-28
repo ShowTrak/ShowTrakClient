@@ -347,6 +347,10 @@ test('scripts launch with the launcher ShowTrak Server uses for local runs', () 
     profileDir: tempDir('stc-launcher-p-'),
   });
   for (const File of ['/s/run.sh', '/s/run.zsh', '/s/run.bat', '/s/run.ps1', '/s/run.py']) {
-    assert.deepEqual(_internal.ResolveLauncher(File), Runtime.ResolveScriptLauncher(File), File);
+    assert.deepEqual(
+      _internal.ResolveCommand(File, ['a b']),
+      Runtime.ResolveScriptCommand(File, ['a b']),
+      File
+    );
   }
 });
