@@ -20,13 +20,19 @@ import { setTimeout as Delay } from 'node:timers/promises';
 
 import type { ResolvedIdentity } from '../../types/client';
 import { CreateLogger } from '../Logger';
-import { GetFirmwareId, GetVirtualMachineEvidence, type FirmwareAnswer } from './probes';
+import {
+  GetBuiltInMacs,
+  GetFirmwareId,
+  GetVirtualMachineEvidence,
+  type FirmwareAnswer,
+} from './probes';
 import {
   IsTrustworthyFirmwareId,
   GetPhysicalMacs,
   GetVmMacs,
   DeriveUUID,
   MacWitness,
+  ParseMacWitness,
 } from './fingerprint';
 
 const Logger = CreateLogger('HardwareIdentity');
@@ -204,6 +210,21 @@ export const Manager = {
     return MacWitness(
       Source === 'mac' ? GetPhysicalMacs() : GetVmMacs(GetVirtualMachineEvidence())
     );
+  },
+
+  /**
+   * `Live`, the cards in use now, with those of `Remembered` that are built into
+   * this machine but not in use: the switch is not on yet, or only the Wi-Fi is
+   * connected. They still tell that this is the same machine. (Linux only.)
+   */
+  WithCardsNotInUse(Remembered: unknown, Live: string): string {
+    if (!Live) return Live;
+    const InUse = ParseMacWitness(Live);
+    const Missing = ParseMacWitness(Remembered).filter((Mac) => !InUse.includes(Mac));
+    if (!Missing.length) return Live;
+    const BuiltIn = GetBuiltInMacs();
+    const NotInUse = Missing.filter((Mac) => BuiltIn.includes(Mac));
+    return NotInUse.length ? MacWitness([...InUse, ...NotInUse].sort()) : Live;
   },
 
   // Test seam only.

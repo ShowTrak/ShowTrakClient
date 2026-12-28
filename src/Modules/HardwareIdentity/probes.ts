@@ -7,9 +7,10 @@
 
 import os from 'node:os';
 import fs from 'node:fs';
+import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { LowerChildPriority } from '../Utils/process-priority';
-import type { VirtualMachineEvidence } from './fingerprint';
+import { NormalizeMac, type VirtualMachineEvidence } from './fingerprint';
 
 const PROBE_TIMEOUT_MS = 5000;
 
@@ -169,6 +170,46 @@ export function GetVirtualMachineEvidence(
   } catch (_error) {
     return null;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Network cards built into this machine (Linux), whether they are in use or not:
+// os.networkInterfaces() leaves out one without a link or an address. Live from
+// sysfs, so a card is only ever listed on the machine it is in. Adapters that go
+// from one machine to the next (USB, a Thunderbolt dock) are left out.
+// ---------------------------------------------------------------------------
+const LINUX_NET_CLASS = '/sys/class/net';
+
+export function GetBuiltInMacs(
+  platform: string = os.platform(),
+  netClass: string = LINUX_NET_CLASS
+): string[] {
+  if (platform !== 'linux') return [];
+  const Macs: string[] = [];
+  try {
+    for (const Name of fs.readdirSync(netClass)) {
+      const Card = path.join(netClass, Name);
+      let Device: string;
+      try {
+        Device = fs.realpathSync(path.join(Card, 'device'));
+      } catch (_error) {
+        continue; // A bridge, a tunnel, a container's: no hardware behind it.
+      }
+      if (/\/usb\d/.test(Device)) continue;
+      if (readOptional(fs.readFileSync, path.join(Device, 'removable'))?.trim() === 'removable') {
+        continue;
+      }
+      // A Wi-Fi card that is not connected often shows a made-up address; the
+      // second file has its own.
+      for (const File of ['address', 'phy80211/macaddress']) {
+        const Mac = NormalizeMac(readOptional(fs.readFileSync, path.join(Card, File)));
+        if (Mac) Macs.push(Mac);
+      }
+    }
+  } catch (_error) {
+    // No sysfs: only the cards in use are known.
+  }
+  return Macs;
 }
 
 // Dispatch to the correct platform probe, which gets `timeout` ms to answer.

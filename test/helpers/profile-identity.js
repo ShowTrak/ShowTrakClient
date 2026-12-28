@@ -51,6 +51,8 @@ function loadProfileManager(
           return settled ?? identity;
         },
         NicWitness: () => nics,
+        // As on Windows and macOS, and on Linux with every card in use.
+        WithCardsNotInUse: (_Remembered, Live) => Live,
       },
     },
   });

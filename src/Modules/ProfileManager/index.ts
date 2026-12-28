@@ -189,10 +189,11 @@ function JudgePinnedRandom(
     return Cached.PinnedWitness === Live.Witness ? Profile : Rederive();
   }
 
-  if (!MacSetsOverlap(Cached.PinnedWitness, Live.Witness)) return Rederive();
-  if (Cached.PinnedWitness !== Live.Witness) {
+  const Cards = HardwareIdentityManager.WithCardsNotInUse(Cached.PinnedWitness, Live.Witness);
+  if (!MacSetsOverlap(Cached.PinnedWitness, Cards)) return Rederive();
+  if (Cached.PinnedWitness !== Cards) {
     Logger.log('Pinned MAC set changed but still overlaps; keeping UUID, refreshing pin.');
-    return Pin(Live.Witness);
+    return Pin(Cards);
   }
   return Profile;
 }
@@ -222,7 +223,10 @@ function JudgeFirmwareForNicIdentity(
     return Rederived(Profile, Live);
   }
 
-  const Nics = HardwareIdentityManager.NicWitness(Cached.Source);
+  const Nics = HardwareIdentityManager.WithCardsNotInUse(
+    Cached.Witness,
+    HardwareIdentityManager.NicWitness(Cached.Source)
+  );
   const IsPinned = Cached.PinnedSource === 'firmware' && !!Cached.PinnedWitness;
   // No card is up yet and nothing is pinned: nothing to tell by, so it is left
   // for the next look, like any probe that came back empty.
@@ -311,12 +315,17 @@ function JudgeIdentity(Profile: ClientProfile, Live: ResolvedIdentity): ClientPr
     // was just added or removed. Re-deriving on every set change would make the
     // client unadopt itself whenever someone plugged in a dock, so we keep the
     // UUID and refresh the witness. A clone shares no NIC with its source, so
-    // it still falls through to re-derivation below.
-    if (MacSetsOverlap(Cached.Witness, Live.Witness)) {
-      if (Cached.Witness === Live.Witness) return Profile;
+    // it still falls through to re-derivation below. A card that is built in but
+    // not in use this time counts, and stays remembered.
+    const Cards = HardwareIdentityManager.WithCardsNotInUse(Cached.Witness, Live.Witness);
+    if (MacSetsOverlap(Cached.Witness, Cards)) {
+      if (Cached.Witness === Cards) return Profile;
       Logger.log('MAC set changed but still overlaps; keeping UUID, refreshing witness.');
       // With a pinned firmware id, if it has one: only the cards have changed.
-      return { ...Profile, Identity: { ...Cached, ...BuildIdentityBlock(Live) } };
+      return {
+        ...Profile,
+        Identity: { ...Cached, ...BuildIdentityBlock({ ...Live, Witness: Cards }) },
+      };
     }
 
     Logger.warn(
