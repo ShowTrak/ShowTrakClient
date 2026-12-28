@@ -270,12 +270,13 @@ export const Manager = {
 
   /**
    * GET a file from the server over TLS, held to the pinned certificate.
-   * Resolves with the status and body; rejects on a connection or TLS failure.
+   * Resolves with the status and body; rejects on a connection or TLS failure, and
+   * when `Signal` calls it off. `OnData` is called for each piece that arrives.
    */
   Download(
     Url: string,
     Trust: ServerTrustState,
-    TimeoutMs = 60000
+    Options: { Signal?: AbortSignal; OnData?: () => void; TimeoutMs?: number } = {}
   ): Promise<{ Status: number; StatusText: string; Body: Buffer }> {
     return new Promise((resolve, reject) => {
       // Parsed as a URL so the path is percent-encoded the way fetch() does it.
@@ -289,11 +290,15 @@ export const Manager = {
           // A fresh connection per file: the agent pool would reuse a socket
           // across pins, and deployments are far too rare for it to matter.
           agent: false,
+          ...(Options.Signal ? { signal: Options.Signal } : {}),
           ...Manager.TlsOptions(Trust),
         },
         (Response) => {
           const Chunks: Buffer[] = [];
-          Response.on('data', (Chunk: Buffer) => Chunks.push(Chunk));
+          Response.on('data', (Chunk: Buffer) => {
+            Options.OnData?.();
+            Chunks.push(Chunk);
+          });
           Response.on('end', () =>
             resolve({
               Status: Response.statusCode || 0,
@@ -304,7 +309,9 @@ export const Manager = {
           Response.on('error', reject);
         }
       );
-      Request.setTimeout(TimeoutMs, () => Request.destroy(new Error('Download timed out')));
+      Request.setTimeout(Options.TimeoutMs ?? 60000, () =>
+        Request.destroy(new Error('Download timed out'))
+      );
       Request.on('error', reject);
     });
   },

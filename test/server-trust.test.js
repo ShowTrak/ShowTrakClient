@@ -336,3 +336,22 @@ test('Download: fetches over TLS from the pinned server only', async (t) => {
 
   await assert.rejects(Manager.Download(`https://127.0.0.1:${Port}/x`, trustIn(OTHER.Certificate)));
 });
+
+test('Download: can be called off in the middle, and says when something arrives', async (t) => {
+  const { Manager } = load(t);
+  const Port = await startTls(t, SERVER, (_req, res) => {
+    res.writeHead(200, { 'content-length': 1000 });
+    res.write('x');
+  });
+  const Abort = new AbortController();
+  const Arrived = [];
+  const Got = Manager.Download(`https://127.0.0.1:${Port}/big.bin`, trustIn(SERVER.Certificate), {
+    Signal: Abort.signal,
+    OnData: () => {
+      Arrived.push(1);
+      Abort.abort();
+    },
+  });
+  await assert.rejects(Got);
+  assert.equal(Arrived.length, 1);
+});

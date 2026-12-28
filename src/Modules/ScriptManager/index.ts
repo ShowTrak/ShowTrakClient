@@ -639,7 +639,13 @@ export const Manager = {
 
     const ScriptsDirectory = AppDataManager.GetScriptsDirectory();
     const Failures: string[] = [];
-    const Source = { IP, Port, Trust, StillWanted: () => Trust !== null || !CatalogTrusted };
+    const Source = {
+      IP,
+      Port,
+      Trust,
+      StillWanted: () => Trust !== null || !CatalogTrusted,
+      Superseded,
+    };
 
     for (const Script of Scripts || []) {
       const FailuresBefore = Failures.length;

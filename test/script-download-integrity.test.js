@@ -54,21 +54,9 @@ function loadScriptManager({ scriptsDir, profileDir, bufferChecksum }) {
   });
 }
 
-// `Buffer.from(str).buffer` hands back Node's shared 64KB allocation pool, not
-// the string's bytes - a real fetch() returns an exactly-sized ArrayBuffer, so
-// the slice below is what keeps this stub faithful to what the code under test
-// actually receives (and what lets the content assertion below mean anything).
-function exactArrayBuffer(text) {
-  const Bytes = Buffer.from(text);
-  return Bytes.buffer.slice(Bytes.byteOffset, Bytes.byteOffset + Bytes.byteLength);
-}
-
 function withStubbedFetch(run) {
   const originalFetch = global.fetch;
-  global.fetch = async () => ({
-    ok: true,
-    arrayBuffer: async () => exactArrayBuffer(DOWNLOAD_BODY),
-  });
+  global.fetch = async () => new Response(DOWNLOAD_BODY);
   return (async () => {
     try {
       return await run();

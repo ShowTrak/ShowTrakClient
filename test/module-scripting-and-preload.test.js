@@ -234,10 +234,7 @@ test('ScriptManager download, fingerprint, and delete flow', async () => {
   const profileDir = tempDir('showtrak-client-profile-dl-');
 
   const originalFetch = global.fetch;
-  global.fetch = async () => ({
-    ok: true,
-    arrayBuffer: async () => Buffer.from('echo deployed').buffer,
-  });
+  global.fetch = async () => new Response('echo deployed');
 
   const modulePath = path.join(__dirname, '..', 'dist', 'Modules', 'ScriptManager', 'index.js');
   const { Manager } = loadWithMocks(modulePath, {
@@ -298,12 +295,7 @@ test('ScriptManager handles invalid configs and launcher errors', async () => {
   const platform = localPlatformConfig();
 
   const originalFetch = global.fetch;
-  global.fetch = async () => ({
-    ok: false,
-    status: 500,
-    statusText: 'Internal Error',
-    arrayBuffer: async () => new ArrayBuffer(0),
-  });
+  global.fetch = async () => new Response('', { status: 500, statusText: 'Internal Error' });
 
   const modulePath = path.join(__dirname, '..', 'dist', 'Modules', 'ScriptManager', 'index.js');
   const { Manager } = loadWithMocks(modulePath, {

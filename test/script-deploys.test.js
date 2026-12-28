@@ -9,7 +9,8 @@ const http = require('node:http');
 const path = require('node:path');
 const { loadWithMocks, createSilentLogger } = require('./test-helpers');
 const MODULE_PATH = path.join(__dirname, '..', 'dist', 'Modules', 'ScriptManager', 'index.js');
-async function rig(Files, Delay = {}) {
+// `Slow`: file name -> what it does instead of answering, given the response.
+async function rig(Files, Delay = {}, Slow = {}) {
   const Asked = [];
   const Dir = fs.mkdtempSync(path.join(os.tmpdir(), 'st-rs-'));
   const Scripts = path.join(Dir, 's');
@@ -22,6 +23,7 @@ async function rig(Files, Delay = {}) {
       // Express answers 400 to a malformed escape; 404 here, it makes no odds.
     }
     Asked.push(Name);
+    if (Slow[Name]) return Slow[Name](Res);
     const Body = Files[Name];
     setTimeout(() => {
       Res.statusCode = Body === undefined ? 404 : 200;
@@ -29,13 +31,15 @@ async function rig(Files, Delay = {}) {
     }, Delay[Name] || 0);
   });
   await new Promise((R) => Server.listen(0, '127.0.0.1', R));
-  const { Manager } = loadWithMocks(MODULE_PATH, {
-    '../Logger': { CreateLogger: () => createSilentLogger() },
-    '../AppData': {
-      Manager: { GetScriptsDirectory: () => Scripts, GetProfileDirectory: () => Dir },
-    },
-    '../Broadcast': { Manager: { emit() {}, on() {} } },
-  });
+  const load = () =>
+    loadWithMocks(MODULE_PATH, {
+      '../Logger': { CreateLogger: () => createSilentLogger() },
+      '../AppData': {
+        Manager: { GetScriptsDirectory: () => Scripts, GetProfileDirectory: () => Dir },
+      },
+      '../Broadcast': { Manager: { emit() {}, on() {} } },
+    }).Manager;
+  const Manager = load();
   const Entry = (ID, Names) => ({
     ID,
     Name: ID,
@@ -44,14 +48,23 @@ async function rig(Files, Delay = {}) {
     Timeout: 5000,
     Platforms: { Linux: 'run.sh', macOS: 'run.sh', Windows: 'run.sh' },
     Arguments: {},
-    Files: Names.map((P) => ({
-      Path: P,
-      Type: 'file',
-      Checksum: Runtime.ChecksumBuffer(Buffer.from(Files[`${ID}/${P}`])),
-    })),
+    // `data/` is a folder.
+    Files: Names.map((P) =>
+      P.endsWith('/')
+        ? { Path: P.slice(0, -1), Type: 'directory' }
+        : {
+            Path: P,
+            Type: 'file',
+            Checksum: Runtime.ChecksumBuffer(Buffer.from(Files[`${ID}/${P}`])),
+          }
+    ),
   });
   return {
     Manager,
+    // The client started again: the module afresh over the same folders.
+    restart: load,
+    deploy: (...Entries) =>
+      Manager.DownloadScripts('127.0.0.1', Server.address().port, Entries, {}),
     Scripts,
     Entry,
     Asked,
@@ -183,5 +196,49 @@ test('a deploy over a plain connection stops once a catalog came over an encrypt
     assert.deepEqual(fs.readdirSync(R.Scripts), ['B']);
   } finally {
     R.close();
+  }
+});
+
+test('a download that has died does not hold up the next deploy; one that is only slow is finished', async () => {
+  let Died = false;
+  const R = await rig(
+    { 'A/dead.bin': 'x'.repeat(1000), 'A/run.sh': 'a', 'B/slow.bin': 'y'.repeat(9) },
+    {},
+    {
+      // The cable is pulled after the first byte: nothing more, and no end either.
+      'A/dead.bin': (Res) => {
+        if (Died) return Res.end('x'.repeat(1000));
+        Died = true;
+        Res.writeHead(200, { 'content-length': 1000 });
+        Res.write('x');
+      },
+    }
+  );
+  const S = await rig(
+    { 'B/slow.bin': 'y'.repeat(9) },
+    {},
+    {
+      'B/slow.bin': async (Res) => {
+        for (let I = 0; I < 9; I += 1) {
+          Res.write('y');
+          await pause(500);
+        }
+        Res.end();
+      },
+    }
+  );
+  try {
+    const Dead = R.Entry('A', ['dead.bin', 'run.sh']);
+    const Slow = S.Entry('B', ['slow.bin']);
+    const First = [R.deploy(Dead), S.deploy(Slow)];
+    await pause(200);
+    const Began = Date.now();
+    await Promise.all([R.deploy(Dead), S.deploy(Slow), ...First]);
+    assert.ok(Date.now() - Began < 15_000, `waited ${Date.now() - Began} ms`);
+    assert.deepEqual(R.Asked, ['A/dead.bin', 'A/dead.bin', 'A/run.sh']);
+    assert.deepEqual(S.Asked, ['B/slow.bin'], 'a slow download is not started over');
+  } finally {
+    R.close();
+    S.close();
   }
 });

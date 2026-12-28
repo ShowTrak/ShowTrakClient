@@ -19,26 +19,55 @@ const Logger = CreateLogger('ScriptManager');
 // How long the administrator helper is given to remove a folder (RemoveTree).
 const HELPER_REMOVE_TIMEOUT_MS = 30000;
 
+// How long a download may go without receiving anything once a newer deployment
+// is waiting for it. When a cable was pulled, the connection of a download never
+// says so, and by itself it is only given up after one to five minutes.
+const STALLED_MS = 3000;
+
 /**
  * GET one script file from the server: over TLS held to the pinned certificate
  * when there is one, with fetch() over plain HTTP otherwise.
  */
 async function FetchScriptFile(
   Url: string,
-  Trust: ServerTrustState | null
+  Trust: ServerTrustState | null,
+  Superseded: () => boolean
 ): Promise<{ Ok: boolean; Status: number; StatusText: string; Body: Buffer }> {
-  if (Trust) {
-    const Response = await ServerTrust.Download(Url, Trust);
-    return { Ok: Response.Status >= 200 && Response.Status < 300, ...Response };
-  }
-  const Response = await fetch(Url);
-  return {
-    Ok: Response.ok,
-    Status: Response.status,
-    StatusText: Response.statusText,
-    // Not read when the request failed: the caller reports the status instead.
-    Body: Response.ok ? Buffer.from(await Response.arrayBuffer()) : Buffer.alloc(0),
+  // A download that is still going is left to finish, whatever waits for it.
+  const Abort = new AbortController();
+  let LastData = performance.now();
+  const Arrived = (): void => {
+    LastData = performance.now();
   };
+  const Watch = setInterval(() => {
+    if (Superseded() && performance.now() - LastData >= STALLED_MS) Abort.abort();
+  }, 250);
+  try {
+    if (Trust) {
+      const Response = await ServerTrust.Download(Url, Trust, {
+        Signal: Abort.signal,
+        OnData: Arrived,
+      });
+      return { Ok: Response.Status >= 200 && Response.Status < 300, ...Response };
+    }
+    const Response = await fetch(Url, { signal: Abort.signal });
+    const Chunks: Uint8Array[] = [];
+    // Not read when the request failed: the caller reports the status instead.
+    if (Response.ok && Response.body) {
+      for await (const Chunk of Response.body as AsyncIterable<Uint8Array>) {
+        Arrived();
+        Chunks.push(Chunk);
+      }
+    }
+    return {
+      Ok: Response.ok,
+      Status: Response.status,
+      StatusText: Response.statusText,
+      Body: Buffer.concat(Chunks),
+    };
+  } finally {
+    clearInterval(Watch);
+  }
 }
 
 // Write one deployed file. A script that ran as administrator may have
@@ -63,6 +92,8 @@ export interface DeploySource {
   Trust: ServerTrustState | null;
   /** False once a catalog has come over an encrypted connection and this one did not. */
   StillWanted: () => boolean;
+  /** Whether a newer catalog has taken this one's place. */
+  Superseded: () => boolean;
 }
 
 // A listed path as it goes into a URL. A `#`, `?` or `%` in a file name means
@@ -97,7 +128,7 @@ export async function DeployFile(
   if (ShouldDownload) {
     const fileUrl = `${Trust ? 'https' : 'http'}://${IP}:${Port}/${Script.ID}/${EncodePath(Path)}`;
     try {
-      const response = await FetchScriptFile(fileUrl, Trust);
+      const response = await FetchScriptFile(fileUrl, Trust, Source.Superseded);
       if (!response.Ok) {
         const Message = `Failed to download ${Path} from ${fileUrl}: ${response.Status} ${response.StatusText}`;
         Logger.error(Message);
