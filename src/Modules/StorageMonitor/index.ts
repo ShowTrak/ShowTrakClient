@@ -4,6 +4,7 @@ import { CreateLogger } from '../Logger';
 import { ErrorText } from '../AudioMonitor/shared';
 import { CreateSnapshotReporter, SignatureChange, type SampleOptions } from '../SnapshotReporter';
 import { CollectStorage, DisposeStorageSamplers, type StorageCollection } from './samplers';
+import { HasNewWindowsDrive } from './windows';
 
 const Logger = CreateLogger('StorageMonitor');
 
@@ -18,6 +19,9 @@ const KEEPALIVE_INTERVAL_MS = 60000;
 // After a USB hotplug the OS takes a moment to mount what was plugged in;
 // sampling the instant the USB event fires would usually miss it.
 const HOTPLUG_SETTLE_MS = 3000;
+// On Windows a drive can appear without a USB event, and a full listing is only
+// made every five minutes, so the drive letters are looked at this often.
+const DRIVE_WATCH_INTERVAL_MS = 5000;
 // Free space is compared in steps of this size - a hundredth of the volume,
 // between 64 MB and 1 GB - so a disk being written to is reported as it fills
 // rather than on every sample. The value sent is still exact.
@@ -105,16 +109,42 @@ const Reporter = CreateSnapshotReporter({
   KeepLastSnapshot: true,
 });
 
+let driveWatchTimer: NodeJS.Timeout | null = null;
+
+function StopDriveWatch(): void {
+  if (driveWatchTimer) clearInterval(driveWatchTimer);
+  driveWatchTimer = null;
+}
+
+function StartDriveWatch(): void {
+  StopDriveWatch();
+  if (process.platform !== 'win32') return;
+  // One look at a time, on a machine too busy to answer in five seconds.
+  let looking = false;
+  driveWatchTimer = setInterval(async () => {
+    if (looking) return;
+    looking = true;
+    const IsNew = await HasNewWindowsDrive();
+    looking = false;
+    if (!IsNew || !Reporter.IsActive()) return;
+    Logger.log('A drive has appeared; listing the drives again');
+    void Reporter.Sample({ Queue: true, Relist: true });
+  }, DRIVE_WATCH_INTERVAL_MS);
+  if (typeof driveWatchTimer.unref === 'function') driveWatchTimer.unref();
+}
+
 export const Manager = {
   /** Begin reporting on a freshly connected socket. Resolves after the first report. */
   Start(Socket: ShowTrakSocket | null): Promise<void> {
     // The server replaces its state from the first report of a connection, so it
     // goes out even if nothing changed since the last one.
+    StartDriveWatch();
     return Reporter.Start(Socket, { Relist: true });
   },
 
   /** Stop reporting (the connection dropped, or the client is shutting down). */
   Stop(): void {
+    StopDriveWatch();
     Reporter.Stop();
     DisposeStorageSamplers();
   },

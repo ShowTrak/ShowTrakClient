@@ -36,6 +36,9 @@ import { ErrorText } from '../AudioMonitor/shared';
 // unreachable share would block one of Node's few I/O threads for the length of
 // an SMB timeout, while the WMI query is bounded by -OperationTimeoutSec in a
 // process of its own.
+//
+// Neither notices a drive that was not there before, so between listings the
+// drive letters are looked at as well (see HasNewWindowsDrive).
 
 export const WINDOWS_STORAGE_SCRIPT = [
   '& {',
@@ -358,6 +361,56 @@ export async function CollectWindowsStorage(
   return [null, ApplyWindowsStorageDetail(Volumes, await DetailFor(Volumes, Now))];
 }
 
+// Windows' own list of drive letters, with the DriveType of each ("C3,E2"). It
+// reads no drive, so it can go to the Desktop host, which is always warm and must
+// never be kept waiting.
+export const WINDOWS_DRIVES_SCRIPT =
+  "([IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1) + [int]$_.DriveType }) -join ','";
+const DRIVES_TIMEOUT_MS = 5000;
+
+const DriveWatch = {
+  /** The drives not in the listing that were there at the last look. */
+  Seen: [] as string[],
+  /** Being read right now. One that does not answer is not asked twice. */
+  Reading: new Set<string>(),
+};
+
+/**
+ * Whether a drive has appeared since the last look that the last full listing
+ * does not have: a card in a card reader, a disk in a bay, a volume that was
+ * unlocked or a share that is back. No USB event announces those. Each one is
+ * said once, also when the listing leaves it out.
+ */
+export async function HasNewWindowsDrive(StatFs_: StatFs = DefaultStatFs): Promise<boolean> {
+  if (!ListingCache.Volumes) return false;
+  const [Error_, Output] = await Hosts.Desktop.Run(WINDOWS_DRIVES_SCRIPT, DRIVES_TIMEOUT_MS);
+  if (Error_ || Output === null) return false;
+  const Listed = ListingCache.Volumes.map((Volume) => LetterOf(Volume.MountPoint));
+  // An empty card reader or a locked volume has a letter too, so a drive only
+  // counts once it can be read. Not asked of a share (it could take long), nor of
+  // A: and B:, which would run the motor of a floppy drive.
+  const Unlisted = Output.trim()
+    .split(',')
+    .filter((Entry) => /^[C-Z][234]$/.test(Entry) && !Listed.includes(Entry[0]!));
+  const There = await Promise.all(
+    Unlisted.map(async (Entry) => {
+      const Letter = Entry[0]!;
+      if (Entry[1] === '4') return Letter;
+      if (DriveWatch.Reading.has(Letter)) return null;
+      DriveWatch.Reading.add(Letter);
+      const Read = StatFs_(`${Letter}:\\`).finally(() => DriveWatch.Reading.delete(Letter));
+      return WithTimeout(Read, STATFS_TIMEOUT_MS).then(
+        () => Letter,
+        () => null
+      );
+    })
+  );
+  const Now = There.filter((Letter) => Letter !== null);
+  const IsNew = Now.some((Letter) => !DriveWatch.Seen.includes(Letter));
+  DriveWatch.Seen = Now;
+  return IsNew;
+}
+
 /**
  * Nothing resident to release: the WMI PowerShell host is shared, and left to
  * its idle shutdown so a reconnect within a few minutes stays warm.
@@ -377,5 +430,7 @@ export const _internal = {
     DetailCache.AttemptAt = -Infinity;
     DetailCache.Letters = '';
     DetailCache.Detail = NO_DETAIL;
+    DriveWatch.Seen = [];
+    DriveWatch.Reading.clear();
   },
 };

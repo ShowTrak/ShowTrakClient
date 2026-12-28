@@ -677,24 +677,26 @@ test('reports on start, then only on change or keepalive; stops cleanly', async 
     await H.Manager.Start(socket);
     assert.equal(socket.emits.length, 1);
     assert.equal(socket.emits[0][0], 'StorageVolumes');
-    assert.equal(H.intervals[0].ms, 20000);
+    // On Windows a second timer looks for new drive letters.
+    const poll = H.intervals.find((timer) => timer.ms === 20000);
+    assert.ok(poll, 'the volumes are sampled every 20 seconds');
     assert.equal(H.state.relists, 1, 'a new connection lists the volumes afresh');
 
     now += 20_000;
-    H.intervals[0].callback();
+    poll.callback();
     await flush();
     assert.equal(socket.emits.length, 1, 'nothing changed');
     assert.equal(H.state.relists, 1, 'an ordinary poll may refresh the last listing');
 
     H.state.next = reading(300 * GB);
     now += 20_000;
-    H.intervals[0].callback();
+    poll.callback();
     await flush();
     assert.equal(socket.emits.length, 2);
     assert.equal(socket.emits[1][1].Volumes[0].FreeBytes, 300 * GB);
 
     now += 60_000;
-    H.intervals[0].callback();
+    poll.callback();
     await flush();
     assert.equal(socket.emits.length, 3, 'keepalive');
 
