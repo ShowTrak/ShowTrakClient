@@ -164,8 +164,9 @@ test('without a list there is nothing to choose from', async (t) => {
   assert.match((await control('own', 'stop', 'user')).Error, /not known right now/);
   await begin();
   assert.deepEqual(await control('own', 'stop', 'user'), OK);
+  // After a short drop the server still shows the list, before it is read again.
   Manager.Stop();
-  assert.match((await control('own', 'stop', 'user')).Error, /not known right now/);
+  assert.deepEqual(await control('own', 'stop', 'user'), OK);
 });
 
 test('administrator rights are needed as for a script, and nobody is asked for them', async (t) => {

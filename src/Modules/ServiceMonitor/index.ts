@@ -56,6 +56,9 @@ let timer: NodeJS.Timeout | null = null;
 // Null until a connection has had its first list, and again after a failure: the
 // next good read then goes out in full.
 let reported: Reported | null = null;
+// The last list any server was sent. After a short drop the server still shows it,
+// buttons and all, while the first read of the new connection is under way.
+let known: ClientService[] | null = null;
 let failedAt = -Infinity;
 let failure: string | null = null;
 let administratorAt = -Infinity;
@@ -109,6 +112,7 @@ function Report(Socket: ShowTrakSocket, Backend: string, Reading: ServiceReading
   const { Items, Truncated } = LimitServices(Reading.Services);
   const Signature = `${Administrator} ${Truncated}`;
   failure = null;
+  known = Items;
 
   if (!reported || Now - reported.FullAt >= FULL_RESYNC_INTERVAL_MS) {
     reported = { Items, Signature, At: Now, FullAt: Now };
@@ -290,7 +294,7 @@ export const Manager = {
   Control(Request: unknown, Encrypted: boolean): Promise<ServiceControlResult> {
     return ControlService(Request, {
       Collector: COLLECTORS[process.platform],
-      Services: reported?.Items ?? null,
+      Services: known,
       Encrypted,
       ReportAgain,
     });
