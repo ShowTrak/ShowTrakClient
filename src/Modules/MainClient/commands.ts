@@ -14,7 +14,7 @@ import { CreateOutputStreamer } from '../ScriptManager/output-stream';
 import { Manager as ServerCapabilities } from '../ServerCapabilities';
 import { ErrorMessage, ReadIdentityToken } from '../Utils';
 import { CatalogOrNull } from './scripts';
-import { HoldBusy, type Connection } from './state';
+import { HoldBusy, HoldBusyForAnswer, type Connection } from './state';
 
 const Logger = CreateLogger('MainClient');
 
@@ -89,11 +89,10 @@ function RegisterScriptDeployment({ Socket: ActiveSocket, IP, Port, Trust }: Con
   });
 
   ActiveSocket.on('UpdateScripts', async (RequestID) => {
-    // Capped: the catalog is waited for, and would never come if this
-    // connection dropped first.
-    const Release = HoldBusy(120000);
+    const { Release, Answered } = HoldBusyForAnswer(120000);
     try {
       ActiveSocket.emit('GetScripts', async (Scripts) => {
+        Answered();
         try {
           await ScriptManager.DownloadScripts(
             IP,

@@ -20,7 +20,7 @@ import { ReadIdentityToken } from '../Utils';
 // what it reports (./telemetry), switching transport (./transport-switch), the
 // Live Terminal (./live-terminal), its own events (./lifecycle), the scripts
 // (./scripts) and the server's commands (./commands).
-import { Quietly, State, type Connection } from './state';
+import { AbandonAnswers, Quietly, State, type Connection } from './state';
 import {
   clearIntervals,
   CreateConnectionTelemetry,
@@ -159,6 +159,7 @@ export const Manager = {
     }
     // One that never got as far as connecting says nothing when it goes.
     State.abandonLaunchSequence?.();
+    AbandonAnswers();
 
     registerUSBListeners();
     registerDisplayListeners();

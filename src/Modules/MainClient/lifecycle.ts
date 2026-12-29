@@ -23,7 +23,7 @@ import {
   ReportLaunchFailure,
   RunLaunchSequence,
 } from './scripts';
-import { HoldBusy, Quietly, State, type Connection } from './state';
+import { AbandonAnswers, HoldBusy, Quietly, State, type Connection } from './state';
 import { disposeDisplayIdentity, StartTelemetry, type ConnectionTelemetry } from './telemetry';
 import { HandleSecureOffer, NoteTransportFailure } from './transport-switch';
 
@@ -171,6 +171,7 @@ function RegisterDisconnect(
     ServerCapabilities.Reset();
     // What the launch sequence asked on this connection is not answered any more.
     State.abandonLaunchSequence?.();
+    AbandonAnswers();
     // A shell never outlives the connection it was opened on: with nobody
     // watching it, it is an unattended open door.
     if (State.reportTerminalAvailability === ReportTerminal) {
