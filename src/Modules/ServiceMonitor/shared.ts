@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 
-import type { ClientService } from '@showtrak/protocol';
+import type { ClientService, ServiceAction } from '@showtrak/protocol';
 import type { Result } from '../../types/client';
 import { CLocaleEnv } from '../StorageMonitor/df';
 import { LowerChildPriority } from '../Utils/process-priority';
@@ -20,7 +20,18 @@ export interface ServiceReading {
 /** Runs one of the platform's own programs as administrator and answers what it printed. */
 export type RunAsAdministrator = (File: string, Args: string[]) => Promise<Result<string>>;
 
-/** One platform's way to read its services. */
+/** What a program that was run to start or stop something said about it. */
+export interface ActionOutput {
+  /** Null when it was ended by a signal. */
+  Code: number | null;
+  Output: string;
+  Errors: string;
+}
+
+/** Runs one of the platform's own programs with the rights the service needs. Rejects when it cannot. */
+export type RunAction = (File: string, Args: string[]) => Promise<ActionOutput>;
+
+/** One platform's way to read its services, and to start and stop them. */
 export interface ServiceCollector {
   /** The facility that answers: "windows", "systemd" or "launchd". */
   Backend: string;
@@ -32,6 +43,11 @@ export interface ServiceCollector {
   ReadAsAdministrator(Run: RunAsAdministrator): Promise<unknown>;
   /** The rights are gone: what was read with them no longer counts. */
   ForgetAdministrator(): void;
+  /**
+   * Start, stop or restart a service from the last read, and look at what came of
+   * it. Answers why it did not work, in words for the operator, or null.
+   */
+  Control(Service: ClientService, Action: ServiceAction, Run: RunAction): Promise<string | null>;
 }
 
 /** How often what is hidden is read as administrator, while something may be going on. */
@@ -49,6 +65,15 @@ export function ServiceKey(Service: Pick<ClientService, 'Name' | 'Scope'>): stri
  */
 export function AsUnknown(Services: ClientService[]): ClientService[] {
   return Services.map((Service) => ({ ...Service, State: 'unknown', Pid: null }));
+}
+
+/** How long a service that was just started has to keep running to count as started. */
+export const WATCH_MS = 2000;
+
+/** The start of what the operator reads when an action did not work. */
+export function CouldNot(Action: ServiceAction, Reason: string): string {
+  const Done = { start: 'started', stop: 'stopped', restart: 'restarted' }[Action];
+  return `It could not be ${Done}: ${Reason}`;
 }
 
 const COMMAND_TIMEOUT_MS = 10000;

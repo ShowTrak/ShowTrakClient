@@ -1,8 +1,14 @@
 // The machine's background services: Windows services, systemd units, launchd
 // jobs. The whole list on connect and every few minutes, what changed in between,
 // and an empty change as a sign of life. Only ever started for a server that says
-// it accepts them (see StartTelemetry).
-import type { ClientService, CollectorStatus, ServicesSnapshot } from '@showtrak/protocol';
+// it accepts them (see StartTelemetry). And starting and stopping one, when that
+// server asks for it (./control).
+import type {
+  ClientService,
+  CollectorStatus,
+  ServiceControlResult,
+  ServicesSnapshot,
+} from '@showtrak/protocol';
 import type { ShowTrakSocket } from '../../types/socket';
 import { ErrorText } from '../AudioMonitor/shared';
 import { Manager as BroadcastManager } from '../Broadcast';
@@ -14,6 +20,7 @@ import {
   LookForHelper,
   RunThroughHelper,
 } from './administrator';
+import { ControlService } from './control';
 import { Collector as Launchd } from './macos';
 import { Collector as Systemd } from './linux';
 import { ServiceKey, type ServiceCollector, type ServiceReading } from './shared';
@@ -54,10 +61,14 @@ let failure: string | null = null;
 let administratorAt = -Infinity;
 let administratorBusy = false;
 let administratorFailure: string | null = null;
+// Something was done to a service since the last read as administrator began.
+let administratorStale = false;
 // Every Start and Stop begins another session; what was still being read for the
 // one before is thrown away.
 let session = 0;
 let listening = false;
+/** The read that is under way, or the last one. */
+let polling: Promise<void> = Promise.resolve();
 
 /** Everything that counts as a change. Another process alone does not. */
 export function ServiceSignature(Service: ClientService): string {
@@ -149,6 +160,8 @@ function ReportFailure(
 function ReadAsAdministrator(Collector: ServiceCollector, EveryMs: number): void {
   if (administratorBusy || Date.now() - administratorAt < EveryMs) return;
   administratorBusy = true;
+  const Awaited = administratorStale;
+  administratorStale = false;
   void Collector.ReadAsAdministrator(RunThroughHelper)
     .catch((Err: unknown) => Err)
     .then((Failed) => {
@@ -157,8 +170,9 @@ function ReadAsAdministrator(Collector: ServiceCollector, EveryMs: number): void
         Logger.warn(`Reading services as administrator failed: ${Why}`);
       }
       administratorFailure = Why;
-      administratorAt = Date.now();
+      administratorAt = administratorStale ? -Infinity : Date.now();
       administratorBusy = false;
+      if (Awaited || administratorStale) void ReadNow();
     });
 }
 
@@ -194,8 +208,24 @@ async function Sample(Collector: ServiceCollector | undefined): Promise<void> {
   }
 }
 
-/** Read now, and again after a rest, for as long as this session lasts. */
-async function Poll(First = false): Promise<void> {
+/** Read, and again after a rest, for as long as this session lasts. */
+function Poll(First = false): Promise<void> {
+  polling = ReadAndRest(First);
+  return polling;
+}
+
+/** Without waiting for the next turn: after the read under way, which may be of before. */
+function ReadNow(): Promise<void> {
+  const Session = session;
+  polling = polling.then(() => {
+    if (Session !== session || !activeSocket) return;
+    if (timer) clearTimeout(timer);
+    return ReadAndRest();
+  });
+  return polling;
+}
+
+async function ReadAndRest(First = false): Promise<void> {
   const Session = session;
   const Began = Date.now();
   try {
@@ -221,6 +251,21 @@ function BeginSession(Socket: ShowTrakSocket | null): void {
   // What was read as administrator may be hours old by the next connection.
   COLLECTORS[process.platform]?.ForgetAdministrator();
   administratorAt = -Infinity;
+  administratorStale = false;
+}
+
+/** Something was done to a service: report it whatever it is doing now, and at once. */
+function ReportAgain(Service: ClientService): Promise<void> {
+  const Key = ServiceKey(Service);
+  if (reported) {
+    // Restarted, it looks as it did before, and is another process.
+    reported.Items = reported.Items.map((Item) =>
+      ServiceKey(Item) === Key ? { ...Item, State: 'unknown' } : Item
+    );
+  }
+  administratorStale = true;
+  administratorAt = -Infinity;
+  return ReadNow();
 }
 
 export const Manager = {
@@ -236,6 +281,19 @@ export const Manager = {
     }
     BeginSession(Socket);
     return Poll(true);
+  },
+
+  /**
+   * Start, stop or restart a service because the server asked for it. Answers in
+   * every case, within a minute, usually after the new state has been reported.
+   */
+  Control(Request: unknown, Encrypted: boolean): Promise<ServiceControlResult> {
+    return ControlService(Request, {
+      Collector: COLLECTORS[process.platform],
+      Services: reported?.Items ?? null,
+      Encrypted,
+      ReportAgain,
+    });
   },
 
   /** Stop reporting (the connection dropped, or the client is shutting down). */

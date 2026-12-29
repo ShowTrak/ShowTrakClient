@@ -11,6 +11,7 @@ import {
   type ServiceCollector,
   type ServiceReading,
 } from './shared';
+import { ControlWindowsService } from './windows-control';
 import { WINDOWS_SERVICES_SHIM } from './windows-shim';
 
 // It takes milliseconds. A deadline that passes ends a PowerShell the other
@@ -93,8 +94,14 @@ function WithoutSignIn(Text: string): string {
   return Text.replace(/_[0-9a-f]+$/i, '');
 }
 
-/** Parse the query's rows; throws unless all of them arrived. */
-export function ParseWindowsServices(Output: string): ClientService[] {
+/**
+ * Parse the query's rows; throws unless all of them arrived. `Instances` is given
+ * the full name of each per-user service, by the name it is reported under.
+ */
+export function ParseWindowsServices(
+  Output: string,
+  Instances = new Map<string, string>()
+): ClientService[] {
   const Lines = Output.split(/\r?\n/);
   const First = Lines.findIndex((Line) => /^services \d+$/.test(Line));
   const Last = Lines.indexOf('end', First + 1);
@@ -131,6 +138,7 @@ export function ParseWindowsServices(Output: string): ClientService[] {
     const Other = Found.get(Key);
     if (!Other || (Other.State !== 'running' && Service.State === 'running')) {
       Found.set(Key, Service);
+      if (PerUser) Instances.set(Name, Fields[0]);
     }
   }
   return [...Found.values()];
@@ -164,6 +172,9 @@ const QUIET_INTERVAL_MS = 5 * 60 * 1000;
 
 /** The hidden services as last read with administrator rights; null while they have not been. */
 let AsAdministrator: Map<string, Status> | null = null;
+
+/** The full names of the per-user services in the last read (see WithoutSignIn). */
+let UserInstances = new Map<string, string>();
 
 function Merge(Services: ClientService[]): ServiceReading {
   const Hidden = Services.some((Service) => Service.NeedsAdministrator);
@@ -201,8 +212,12 @@ export const Collector: ServiceCollector = {
       FallbackTimeoutMs: FALLBACK_TIMEOUT_MS,
     });
     if (Outcome[0]) return [new Error('Windows did not list its services'), null];
-    const [Failed, Services] = ParseOutput(Outcome, ParseWindowsServices);
+    const Instances = new Map<string, string>();
+    const [Failed, Services] = ParseOutput(Outcome, (Output) =>
+      ParseWindowsServices(Output, Instances)
+    );
     if (Failed || !Services) return [Failed, null];
+    UserInstances = Instances;
     return [null, Merge(Services)];
   },
 
@@ -225,5 +240,11 @@ export const Collector: ServiceCollector = {
 
   ForgetAdministrator(): void {
     AsAdministrator = null;
+  },
+
+  Control(Service, Action, Run): Promise<string | null> {
+    const Name = Service.Scope === 'user' ? UserInstances.get(Service.Name) : Service.Name;
+    if (!Name) return Promise.resolve('Nobody who has this service is signed in');
+    return ControlWindowsService(Name, Service.Startup, Action, Run);
   },
 };

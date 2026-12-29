@@ -12,6 +12,7 @@ import path from 'node:path';
 
 import type { ClientService, ServiceScope, ServiceStartup } from '@showtrak/protocol';
 import type { Result } from '../../types/client';
+import { ControlJob, EndedInError } from './macos-control';
 import { ParseBinaryPlist, ParsePlist, type PlistValue } from './plist';
 import {
   ADMINISTRATOR_INTERVAL_MS,
@@ -203,26 +204,29 @@ async function ReadFiles(): Promise<KnownFile[]> {
   return Found;
 }
 
-// SIGTERM is how launchd stops a job, and SIGKILL how it ends an idle one.
-const ENDED_BY_LAUNCHD = new Set([-15, -9]);
+/** The property list of each job in a domain, by label. */
+function FilesByLabel(Scope: ServiceScope, Known: KnownFile[]): Map<string, KnownFile> {
+  const Found = new Map<string, KnownFile>();
+  for (const File of Known) {
+    if (File.Folder.Scope !== Scope || File.Content === 'unusable') continue;
+    const Label = typeof File.Content === 'object' ? File.Content.Label : NameOf(File.Path);
+    if (!Found.has(Label)) Found.set(Label, File);
+  }
+  return Found;
+}
 
 /** One domain's services: what is loaded, and what could be. */
 function Combine(Scope: ServiceScope, { Jobs, Disabled }: Domain, Known: KnownFile[]) {
   const Found = new Map<string, ClientService>();
   const Loaded = new Map(Jobs.map((Job) => [Job.Label, Job]));
-  const Own = Known.filter((File) => File.Folder.Scope === Scope && File.Content !== 'unusable');
-  const ByLabel = new Map<string, KnownFile>();
-  for (const File of Own) {
-    const Label = typeof File.Content === 'object' ? File.Content.Label : NameOf(File.Path);
-    if (!ByLabel.has(Label)) ByLabel.set(Label, File);
-  }
+  const ByLabel = FilesByLabel(Scope, Known);
   for (const Label of new Set([...Loaded.keys(), ...ByLabel.keys()])) {
     const Job = Loaded.get(Label);
     const File = ByLabel.get(Label);
     const Content = typeof File?.Content === 'object' ? File.Content : null;
     if (!Job && Content && Scope === 'user' && !Content.ForDesktop) continue;
     const Off = Disabled.get(Label) ?? Content?.SwitchedOff ?? false;
-    const Failed = !!Job && !Job.Pid && !!Job.ExitCode && !ENDED_BY_LAUNCHD.has(Job.ExitCode);
+    const Failed = !!Job && EndedInError(Job);
     const Unread = !Job && File?.Content === 'hidden';
     const Service: ClientService = {
       Name: Label,
@@ -321,6 +325,23 @@ export const Collector: ServiceCollector = {
 
   // Not forgotten: what a file said when it was read stays true until it changes.
   ForgetAdministrator(): void {},
+
+  async Control(Service, Action, Run): Promise<string | null> {
+    const Domain = Service.Scope === 'system' ? 'system' : `gui/${process.getuid?.() ?? 0}`;
+    const File = FilesByLabel(Service.Scope, await ReadFiles()).get(Service.Name);
+    return ControlJob({
+      Label: Service.Name,
+      Domain,
+      File: File?.Path ?? null,
+      Action,
+      Run: (Args) => Run(LAUNCHCTL, Args),
+      Look: async () => {
+        const [Failed, Read] = await ReadDomain(Domain);
+        if (!Read) throw Failed;
+        return Read.Jobs.find((Job) => Job.Label === Service.Name) ?? null;
+      },
+    });
+  },
 };
 
 export const _internal = {

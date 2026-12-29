@@ -121,9 +121,9 @@ export function FindSudo(Facts: Pick<SystemFacts, 'Exists'>): string | null {
 // --- macOS and Linux -----------------------------------------------------------
 
 const INSTALLED_DETAIL =
-  'Installed. The server can run scripts and Live Terminal sessions as administrator here, and services hidden from this account can be monitored.';
+  'Installed. The server can run scripts and Live Terminal sessions as administrator here, start and stop services, and monitor hidden ones.';
 const NOT_INSTALLED_DETAIL =
-  'Not installed. Scripts and Live Terminal sessions run as this account, without administrator rights, and services hidden from it cannot be monitored.';
+  'Not installed. Scripts and Live Terminal sessions run as this account, and services that need an administrator cannot be started, stopped or monitored.';
 
 function PosixFiles(Facts: SystemFacts): { Rule: string; Install: string } {
   return {

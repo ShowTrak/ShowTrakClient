@@ -1,11 +1,18 @@
-// Reading, with administrator rights, what the system hides from the account the
-// client runs as. Through the administrator helper, when that is installed: the
-// commands are the collectors' own, nothing in them comes from the server, and
-// nobody at this machine is asked or shown anything.
+// Running the collectors' commands: reading, with administrator rights, what the
+// system hides from the account the client runs as, and starting and stopping
+// services, with those rights or without. They come from the administrator helper,
+// when that is installed: the commands are the collectors' own, the most that is
+// ever put in one is the name of a service this client found itself, and nobody
+// at this machine is asked or shown anything.
+import { spawn } from 'node:child_process';
+import type { EventEmitter } from 'node:events';
+
 import type { ServiceAdministratorAccess } from '@showtrak/protocol';
 import type { Result } from '../../types/client';
 import { Manager as Elevation } from '../Elevation';
-import type { ServiceReading } from './shared';
+import { CLocaleEnv } from '../StorageMonitor/df';
+import { LowerChildPriority } from '../Utils/process-priority';
+import type { ActionOutput, ServiceReading } from './shared';
 
 /** The helper gets 30 seconds to start; what it is then asked takes well under one. */
 const TIMEOUT_MS = 45 * 1000;
@@ -51,6 +58,49 @@ export function RunThroughHelper(File: string, Args: string[]): Promise<Result<s
       )
     );
   });
+}
+
+/** An action's output is a line or two; the rest of an endless one is not kept. */
+const MAX_ACTION_OUTPUT = 64 * 1024;
+
+/** Wait for a program to end, however long it takes. It is never stopped half way. */
+function Finished(
+  Child: EventEmitter & { stdout: EventEmitter; stderr: EventEmitter }
+): Promise<ActionOutput> {
+  return new Promise((resolve, reject) => {
+    const Keep = (Stream: EventEmitter): (() => string) => {
+      const Chunks: Buffer[] = [];
+      let Size = 0;
+      Stream.on('data', (Chunk: Buffer) => {
+        Size += Chunk.length;
+        if (Size <= MAX_ACTION_OUTPUT) Chunks.push(Chunk);
+      });
+      return () => Buffer.concat(Chunks).toString('utf8');
+    };
+    const Output = Keep(Child.stdout);
+    const Errors = Keep(Child.stderr);
+    Child.on('error', reject);
+    Child.on('close', (Code: number | null) =>
+      resolve({ Code, Output: Output(), Errors: Errors() })
+    );
+  });
+}
+
+/** Run a program that does something, as administrator, through the helper. */
+export function RunOnceThroughHelper(File: string, Args: string[]): Promise<ActionOutput> {
+  return Finished(Elevation.SpawnPipe({ File, Args, Cwd: null, Env: { LC_ALL: 'C' } }));
+}
+
+/** The same with the rights the client itself has. */
+export function RunHere(File: string, Args: string[]): Promise<ActionOutput> {
+  const Child = spawn(File, Args, {
+    env: CLocaleEnv(),
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+  // The service itself is started by the system, at its own priority.
+  LowerChildPriority(Child);
+  return Finished(Child);
 }
 
 /**

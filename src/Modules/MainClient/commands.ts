@@ -1,12 +1,13 @@
 // What the server can ask of this machine over the connection: update itself,
 // delete, deploy and run scripts, forget its adoption, take new variables, show
-// who it is and change an audio level. Each answers on the socket the request
+// who it is, change an audio level and start or stop a service. Each answers on the socket the request
 // arrived on.
 import { CreateLogger } from '../Logger';
 import { Manager as BroadcastManager } from '../Broadcast';
 import { Manager as ScriptManager } from '../ScriptManager';
 import { Manager as VariableStore } from '../Variables';
 import { Manager as AudioMonitor } from '../AudioMonitor';
+import { Manager as ServiceMonitor } from '../ServiceMonitor';
 import { HandleIdentifyRequests } from '../IdentifyOverlay/requests';
 import { CreateOutputStreamer } from '../ScriptManager/output-stream';
 import { Manager as ServerCapabilities } from '../ServerCapabilities';
@@ -28,6 +29,7 @@ export function RegisterServerCommands(Ctx: Connection): void {
   HandleIdentifyRequests(Ctx.Socket);
 
   RegisterAudioControl(Ctx);
+  RegisterServiceControl(Ctx);
 }
 
 function RegisterSoftwareUpdates({ Socket: ActiveSocket, IP, Port }: Connection): void {
@@ -201,6 +203,22 @@ function RegisterAudioControl({ Socket: ActiveSocket }: Connection): void {
       Result = await AudioMonitor.SetLevel(Request);
     } catch (Err) {
       Result = { Success: false, Error: ErrorMessage(Err, 'Audio level change failed') };
+    }
+    if (typeof Callback === 'function') Callback(Result);
+  });
+}
+
+function RegisterServiceControl({ Socket: ActiveSocket, Secure }: Connection): void {
+  // Answered on every path, like an audio level.
+  ActiveSocket.on('ControlService', async (Request, Callback) => {
+    const Release = HoldBusy();
+    let Result: { Success: boolean; Error: string | null };
+    try {
+      Result = await ServiceMonitor.Control(Request, Secure);
+    } catch (Err) {
+      Result = { Success: false, Error: ErrorMessage(Err, 'The service could not be changed') };
+    } finally {
+      Release();
     }
     if (typeof Callback === 'function') Callback(Result);
   });

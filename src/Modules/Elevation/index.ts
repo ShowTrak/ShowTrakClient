@@ -1,6 +1,6 @@
 // Administrator rights: lets ShowTrak Server have a script, or a Live Terminal,
-// run as root (macOS, Linux) or elevated (Windows) on this machine, without
-// anybody here being asked each time.
+// run as root (macOS, Linux) or elevated (Windows) on this machine, and start and
+// stop its services, without anybody here being asked each time.
 //
 // Two ways this machine can do that:
 //   native  this app itself already runs as root or elevated. Everything it

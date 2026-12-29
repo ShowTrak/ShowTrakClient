@@ -70,8 +70,9 @@ ExecMainStatus=9
 function load(answer) {
   const Calls = [];
   const Home = fs.mkdtempSync(path.join(os.tmpdir(), 'st-units-'));
-  const Before = process.env.XDG_CONFIG_HOME;
+  const Before = { ...process.env };
   process.env.XDG_CONFIG_HOME = Home;
+  process.env.XDG_RUNTIME_DIR = path.join(Home, 'run');
   const Linux = loadWithMocks(path.join(DIST, 'linux.js'), {
     './shared': {
       ...require(path.join(DIST, 'shared.js')),
@@ -86,12 +87,15 @@ function load(answer) {
       },
     },
   });
-  if (Before === undefined) delete process.env.XDG_CONFIG_HOME;
-  else process.env.XDG_CONFIG_HOME = Before;
+  for (const Name of ['XDG_CONFIG_HOME', 'XDG_RUNTIME_DIR']) {
+    if (Before[Name] === undefined) delete process.env[Name];
+    else process.env[Name] = Before[Name];
+  }
   const Units = path.join(Home, 'systemd', 'user');
-  fs.mkdirSync(Units, { recursive: true });
+  const RuntimeUnits = path.join(Home, 'run', 'systemd', 'user');
+  for (const Folder of [Units, RuntimeUnits]) fs.mkdirSync(Folder, { recursive: true });
   const Done = () => fs.rmSync(Home, { recursive: true, force: true });
-  return { ...Linux, Calls, Units, Done };
+  return { ...Linux, Calls, Units, RuntimeUnits, Done };
 }
 
 const system = (Texts) => (Scope, Verb) => (Scope === 'user' ? null : Texts[Verb]);
@@ -175,9 +179,21 @@ test('a poll with nothing new is one command; a change asks after that unit only
   assert.deepEqual([Cron.State, Cron.ExitCode, Cron.Pid], ['failed', 2, null]);
 });
 
+test('a unit that was restarted is looked at again, though it runs as before', async (t) => {
+  const { Collector, Calls, Done } = load(system(TEXTS));
+  t.after(Done);
+  await Collector.Collect();
+  Calls.length = 0;
+  const Said = { Code: 1, Output: '', Errors: 'no' };
+  await Collector.Control({ Name: 'cron.service', Scope: 'system' }, 'restart', async () => Said);
+  Calls.length = 0;
+  await Collector.Collect();
+  assert.deepEqual(Calls.at(-1), ['system', 'show', 'cron.service']);
+});
+
 test("the account's own units, when it has a systemd, and when that stops answering", async (t) => {
   let Up = true;
-  const { Collector, Calls, Units, Done } = load((Scope, Verb) => {
+  const { Collector, Calls, Units, RuntimeUnits, Done } = load((Scope, Verb) => {
     if (Scope === 'system') return TEXTS[Verb];
     if (!Up) return null;
     return {
@@ -194,11 +210,13 @@ test("the account's own units, when it has a systemd, and when that stops answer
   assert.deepEqual(await own(), [['agent.service', 'running', 50]]);
 
   // A unit that is installed or enabled is noticed by its folder.
-  Calls.length = 0;
-  fs.writeFileSync(path.join(Units, 'new.service'), '');
-  await own();
-  assert.ok(Calls.some(([Scope, Verb]) => Scope === 'user' && Verb === 'list-unit-files'));
-  assert.ok(!Calls.some(([Scope, Verb]) => Scope === 'system' && Verb === 'list-unit-files'));
+  for (const Folder of [Units, RuntimeUnits]) {
+    Calls.length = 0;
+    fs.writeFileSync(path.join(Folder, 'new.service'), '');
+    await own();
+    assert.ok(Calls.some(([Scope, Verb]) => Scope === 'user' && Verb === 'list-unit-files'));
+    assert.ok(!Calls.some(([Scope, Verb]) => Scope === 'system' && Verb === 'list-unit-files'));
+  }
 
   Up = false;
   assert.deepEqual(await own(), [['agent.service', 'unknown', null]], 'not gone, not known');

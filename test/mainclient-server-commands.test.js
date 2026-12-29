@@ -119,6 +119,7 @@ async function boot({
   temperature = MONITOR_STUB(),
   display = {},
   usb = {},
+  services = {},
   executionOutput = false,
   scriptManager = {},
 } = {}) {
@@ -182,6 +183,7 @@ async function boot({
       },
       '../ProcessMonitor': { Manager: { Start: async () => {}, Stop: async () => {} } },
       '../AudioMonitor': { Manager: audio || AUDIO_STUB() },
+      '../ServiceMonitor': { Manager: { Start: async () => {}, Stop: () => {}, ...services } },
       '../PowerMonitor': { Manager: power },
       '../TemperatureMonitor': { Manager: temperature },
       '../StorageMonitor': {
@@ -605,6 +607,28 @@ test('SetAudioLevel still acknowledges when the monitor throws', async () => {
   assert.deepEqual(Acks, [{ Success: false, Error: 'backend exploded' }]);
   // A request without an ack callback is applied and dropped quietly.
   await socket.trigger('SetAudioLevel', { EndpointID: 'x', Muted: true });
+});
+
+test('ControlService is answered whatever happens, and says how the server is connected', async () => {
+  const Asked = [];
+  const services = {
+    Control: async (...Args) => {
+      Asked.push(Args);
+      if (!Args[0]) throw new Error('no request');
+      return { Success: true, Error: null };
+    },
+  };
+  const { socket } = await boot({ services });
+  const Acks = [];
+  const Request = { Name: 'Spooler', Scope: 'system', Action: 'stop' };
+  await socket.trigger('ControlService', Request, (Result) => Acks.push(Result));
+  assert.deepEqual(Asked, [[Request, false]], 'this connection is not encrypted');
+  await socket.trigger('ControlService', undefined, (Result) => Acks.push(Result));
+  assert.deepEqual(Acks, [
+    { Success: true, Error: null },
+    { Success: false, Error: 'no request' },
+  ]);
+  await socket.trigger('ControlService', Request);
 });
 
 test('a USB hotplug asks the audio monitor to re-sample, connected or not', async () => {

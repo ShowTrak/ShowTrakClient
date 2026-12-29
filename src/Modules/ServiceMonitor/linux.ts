@@ -13,6 +13,7 @@ import path from 'node:path';
 
 import type { ClientService, ServiceScope, ServiceStartup, ServiceState } from '@showtrak/protocol';
 import type { Result } from '../../types/client';
+import { ControlUnit } from './linux-control';
 import { AsUnknown, RunCommand, type ServiceCollector, type ServiceReading } from './shared';
 
 /** How often everything is read again, whether or not it seems to have changed. */
@@ -280,7 +281,13 @@ function Folders(Kind: 'system' | 'user'): string[] {
   if (Kind === 'system') return Shared;
   const Config = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
   const Data = process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
-  return [...Shared, `${Config}/systemd/user`, `${Data}/systemd/user`];
+  // Without it, a unit that is only there until the machine restarts would be
+  // known while it runs, and gone from the list once it is stopped.
+  const Runtime = process.env.XDG_RUNTIME_DIR;
+  return [
+    ...Shared,
+    ...[Config, Data, ...(Runtime ? [Runtime] : [])].map((Root) => `${Root}/systemd/user`),
+  ];
 }
 
 let System = Remember('system', [], Folders('system'));
@@ -318,6 +325,13 @@ export const Collector: ServiceCollector = {
   // Nothing is hidden from an ordinary account here.
   ReadAsAdministrator: () => Promise.resolve(null),
   ForgetAdministrator(): void {},
+
+  Control(Service, Action, Run): Promise<string | null> {
+    return ControlUnit(Service, Action, Run).finally(() => {
+      // Running before and after a restart, but as another process.
+      (Service.Scope === 'user' ? User : System).Seen.delete(Service.Name);
+    });
+  },
 };
 
 export const _internal = {
