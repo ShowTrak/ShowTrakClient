@@ -8,7 +8,12 @@ import { ErrorText } from '../AudioMonitor/shared';
 import { Manager as BroadcastManager } from '../Broadcast';
 import { CreateLogger } from '../Logger';
 import { DiffByKey, IsEmptyDiff } from '../Utils';
-import { AdministratorAccess, HelperIsReady, RunThroughHelper } from './administrator';
+import {
+  AdministratorAccess,
+  HelperIsReady,
+  LookForHelper,
+  RunThroughHelper,
+} from './administrator';
 import { Collector as Launchd } from './macos';
 import { Collector as Systemd } from './linux';
 import { ServiceKey, type ServiceCollector, type ServiceReading } from './shared';
@@ -183,6 +188,7 @@ async function Sample(Collector: ServiceCollector | undefined): Promise<void> {
     return;
   }
   Report(Socket, Collector.Backend, Reading);
+  if (AdministratorAccess(Reading) === 'not-installed') LookForHelper();
   if (Reading.AdministratorEveryMs !== null && Ready) {
     ReadAsAdministrator(Collector, Reading.AdministratorEveryMs);
   }

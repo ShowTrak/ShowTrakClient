@@ -12,6 +12,10 @@ const TIMEOUT_MS = 45 * 1000;
 /** Ten times what a thousand Windows services take. */
 const MAX_OUTPUT = 4 * 1024 * 1024;
 
+/** While something is hidden and there is no helper, it is looked for this often. */
+const LOOK_INTERVAL_MS = 60 * 1000;
+let lookedAt = -Infinity;
+
 /** Whether the helper can be asked now. One that would not start is tried again by itself. */
 export function HelperIsReady(): boolean {
   return Elevation.Mode() === 'helper' && !Elevation.StartFailing();
@@ -47,6 +51,18 @@ export function RunThroughHelper(File: string, Args: string[]): Promise<Result<s
       )
     );
   });
+}
+
+/**
+ * The server is being told to have the helper installed: notice when somebody does
+ * so without this app (from a terminal, or by deployment). Only on Windows, where
+ * it is a look at Task Scheduler: sudo writes every such question in its log.
+ */
+export function LookForHelper(): void {
+  if (process.platform !== 'win32' || Elevation.Status().Busy) return;
+  if (Date.now() - lookedAt < LOOK_INTERVAL_MS) return;
+  lookedAt = Date.now();
+  void Elevation.Refresh().catch(() => {});
 }
 
 /** What the server is told about how the hidden services were read. */

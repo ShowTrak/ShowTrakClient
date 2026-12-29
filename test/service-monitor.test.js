@@ -333,6 +333,39 @@ test('the helper reads what is hidden, at its own pace and in the background', a
   assert.equal(sent()[0][1].Administrator, 'not-installed');
 });
 
+for (const Platform of ['win32', 'linux']) {
+  test(`a helper installed without this app is noticed on ${Platform}`, async (t) => {
+    const Own = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { ...Own, value: Platform });
+    t.after(() => Object.defineProperty(process, 'platform', Own));
+    let Installed = false;
+    const { Manager, State, Socket, sent, pass, Elevation } = load(t, {
+      Mode: () => (Installed ? 'helper' : null),
+      Availability: () => ({
+        Available: Installed,
+        Reason: Installed ? null : 'not-installed',
+        Mode: Installed ? 'helper' : null,
+      }),
+    });
+    const looks = () => Elevation.Calls.filter(([Name]) => Name === 'Refresh').length;
+    await Manager.Start(Socket);
+    await pass(POLL);
+    assert.equal(looks(), 0, 'nothing is hidden, so nobody is waiting for a helper');
+
+    Object.assign(State, { Services: [HIDDEN], Hidden: true, AdministratorEveryMs: 30_000 });
+    await pass(50_000);
+    // Asking sudo leaves a line in its log every time.
+    assert.equal(looks(), Platform === 'win32' ? 1 : 0);
+    sent();
+    Installed = true;
+    await pass(POLL);
+    assert.equal(sent().at(-1)[1].Administrator, 'used');
+    const Before = looks();
+    await pass(120_000);
+    assert.equal(looks(), Before);
+  });
+}
+
 test('the helper is not listened to without end', async (t) => {
   const { Children, elevation } = helper();
   const { Manager, State, Socket } = load(t, elevation);
