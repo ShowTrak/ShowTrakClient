@@ -9,9 +9,11 @@
 import { Manager as ServerTrust } from '../Modules/ServerTrust';
 import { Manager as UpdateChannel } from '../Modules/UpdateChannel';
 import { Manager as Terminal } from '../Modules/Terminal';
+import { Manager as RemoteDesktop } from '../Modules/RemoteDesktop';
 import { Manager as Elevation } from '../Modules/Elevation';
 import { app } from 'electron';
 
+import type { RemoteDesktopSetup } from '@showtrak/protocol/client';
 import { CreateLogger } from '../Modules/Logger';
 import { Config } from '../Modules/Config';
 import { Manager as NetworkUsage } from '../Modules/NetworkUsage';
@@ -21,6 +23,7 @@ import { Manager as ScriptManager } from '../Modules/ScriptManager';
 import { Manager as VariableStore } from '../Modules/Variables';
 import { Manager as IdentifyOverlay } from '../Modules/IdentifyOverlay';
 import { Manager as LaunchCountdownOverlay } from '../Modules/LaunchCountdownOverlay';
+import { ReadSetup } from '../Modules/RemoteDesktop/setup-note';
 import { Handle, assertNoArgs } from './rpc';
 import { dismissMainWindow, getMainWindow, hasMainWindow } from './app-window';
 import { getRecoveryStatus } from './recovery-status';
@@ -50,6 +53,7 @@ function registerWindowHandlers(): void {
         AppUpdateStatus: getAppUpdateStatus(),
         UpdateChannel: UpdateChannel.Get(),
         TerminalAllowed: Terminal.IsAllowed(),
+        RemoteDesktop: RemoteDesktop.Status(),
         Elevation: Elevation.Status(),
       },
     ];
@@ -110,6 +114,8 @@ function registerProfileHandlers(): void {
       // Back to the default (allowed), and nothing left running from before.
       Terminal.CloseAll('disabled');
       Terminal.ResetPreference();
+      RemoteDesktop.CloseAll('disabled');
+      RemoteDesktop.ResetPreference();
       // The pinned server and this client's key go with the profile.
       ServerTrust.Clear();
       await ScriptManager.DeleteScripts();
@@ -181,6 +187,95 @@ function registerPreferenceHandlers(): void {
   );
 }
 
+/** The setup the config window says it is in the middle of. */
+function requireSetup(Value: unknown): RemoteDesktopSetup {
+  const Setup = ReadSetup(Value);
+  if (!Setup) throw new Error('There is no such setup.');
+  return Setup;
+}
+
+// Turning Remote Desktop on, step by step (src/UI/js/app/remote-desktop-setup.ts).
+function registerRemoteDesktopSetupHandlers(): void {
+  Handle(
+    'RemoteDesktop:OpenPermission',
+    async (args) => {
+      const [Permission, Setup] = args;
+      if (Permission !== 'screen-recording' && Permission !== 'accessibility') {
+        throw new Error('There is no such permission.');
+      }
+      await RemoteDesktop.OpenPermission(Permission, requireSetup(Setup));
+      return [null, true];
+    },
+    { errorLog: 'Could not open System Settings' }
+  );
+
+  // Asked once a second while the setup waits for a permission, and never otherwise.
+  Handle('RemoteDesktop:Check', (args) => {
+    assertNoArgs('RemoteDesktop:Check', args);
+    RemoteDesktop.Refresh();
+    return [null, RemoteDesktop.Status()];
+  });
+
+  Handle(
+    'RemoteDesktop:TestPicture',
+    async (args) => {
+      assertNoArgs('RemoteDesktop:TestPicture', args);
+      await RemoteDesktop.TestPicture();
+      return [null, true];
+    },
+    { errorLog: 'The screen gave no picture' }
+  );
+
+  Handle(
+    'RemoteDesktop:RestartForSetup',
+    (args) => {
+      RemoteDesktop.RestartForSetup(requireSetup(args[0]));
+      return [null, true];
+    },
+    { errorLog: 'Could not restart' }
+  );
+
+  Handle('RemoteDesktop:EndSetup', (args) => {
+    assertNoArgs('RemoteDesktop:EndSetup', args);
+    RemoteDesktop.EndSetup();
+    return [null, true];
+  });
+}
+
+function registerRemoteDesktopHandlers(): void {
+  Handle(
+    'RemoteDesktop:SetMode',
+    (args) => {
+      const [Mode] = args;
+      if (Mode !== 'control' && Mode !== 'view' && Mode !== 'off') {
+        throw new Error('Remote Desktop must be control, view or off.');
+      }
+      return [null, RemoteDesktop.SetMode(Mode)];
+    },
+    { errorLog: 'Failed to change the Remote Desktop preference' }
+  );
+
+  // Whoever is at the machine may be asked to approve, as with the
+  // administrator helper; the answer is how things stand afterwards.
+  Handle(
+    'RemoteDesktop:InstallService',
+    async (args) => {
+      assertNoArgs('RemoteDesktop:InstallService', args);
+      return [null, await RemoteDesktop.InstallService()];
+    },
+    { errorLog: 'Could not install the desktop service' }
+  );
+
+  Handle(
+    'RemoteDesktop:RemoveService',
+    async (args) => {
+      assertNoArgs('RemoteDesktop:RemoveService', args);
+      return [null, await RemoteDesktop.RemoveService()];
+    },
+    { errorLog: 'Could not remove the desktop service' }
+  );
+}
+
 function registerElevationHandlers(): void {
   // Whoever is at the machine is asked to approve (an administrator's
   // password, or a Windows prompt); the answer is how things stand afterwards.
@@ -226,6 +321,8 @@ function registerIpcHandlers(): void {
   registerWindowHandlers();
   registerProfileHandlers();
   registerPreferenceHandlers();
+  registerRemoteDesktopHandlers();
+  registerRemoteDesktopSetupHandlers();
   registerElevationHandlers();
   registerUpdateHandlers();
 

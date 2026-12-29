@@ -7,6 +7,7 @@ The technical reference for building and working on ShowTrak Client. For what it
 - Node.js 24+ (CI uses Node 24)
 - npm
 - macOS, Windows, or Linux
+- Rust, only to package the app (see [Remote Desktop](#remote-desktop))
 
 ## Local Development
 
@@ -27,6 +28,9 @@ npm run start
 
 # Build distributables for the current platform
 npm run make
+
+# Build Remote Desktop's native program for this machine (needs Rust)
+npm run build:native
 
 # Run the test suite (builds first). On macOS and Linux, a throwaway HOME keeps
 # anything a test writes out of your real profile. A test that never finishes
@@ -55,8 +59,8 @@ npm run publish
 Everything under `src/` is TypeScript; the tests and build scripts are JavaScript.
 `npm run typecheck` checks each surface against its own environment:
 
-- `tsconfig.json` - the main process and the three preloads (compiled to `dist/` by `tsc`)
-- `tsconfig.renderer.json` - the config window and the two overlay pages, with the DOM
+- `tsconfig.json` - the main process and the preloads (compiled to `dist/` by `tsc`)
+- `tsconfig.renderer.json` - the config window, the two overlay pages and the capture page, with the DOM
   (bundled by esbuild, `scripts/build-renderer.js`)
 - `tsconfig.tooling.json` - `forge.config.ts` and `eslint.config.ts`, which Forge and
   ESLint load through jiti
@@ -117,6 +121,33 @@ The icons are made from the square artwork with
 `python3 shared/scripts/make-app-icons.py <artwork folder> <folder with the app repositories>`,
 which rounds them and leaves the corners transparent.
 
+## Remote Desktop
+
+Lets ShowTrak Server see a monitor of this machine and, if its owner allows it, control it.
+The contract with the server is `docs/remote-desktop.md` in ShowTrak-Protocol.
+
+- `src/Modules/RemoteDesktop/` decides what is allowed and runs the one session there can be.
+  It is loaded at start, so it stays light: anything a session needs is loaded when one opens.
+  `test/remote-desktop-idle.test.js` fails when that slips.
+- The pictures come from a process of their own, which connects to the server by itself and
+  ends with the session. On macOS and Linux (X11) that is this same app started with
+  `--remote-desktop-host` (`src/remote-desktop-host-main.ts`, `src/Modules/RemoteDesktop/host/`).
+  On Windows it is the native program.
+- `native/remote-desktop/` is that program, `showtrak-desktop`, written in Rust. It replays
+  mouse and keyboard on every system. On Windows it captures the screen as well, and can be
+  installed as a service to reach the lock screen and administrator prompts.
+- It starts switched off on macOS and Windows (`DEFAULT_MODES` in `availability.ts`), where
+  somebody has to approve something at the machine first. The config window leads them through
+  that, one step at a time (`src/UI/js/app/remote-desktop-setup.ts`). macOS can have the app
+  restart in the middle of it, so `setup-note.ts` keeps where it was for ten minutes.
+
+`npm ci`, `npm run build` and `npm test` do not need Rust. Packaging does:
+`scripts/build-native.js` builds the program with cargo and puts it in the app's resources
+folder. Without cargo it takes the binary from `native/remote-desktop/prebuilt/<platform>-<arch>/`,
+or from the folder named by `SHOWTRAK_NATIVE_PREBUILT`, and it stops the build when there is
+none. Run from source, the app looks in that `prebuilt` folder too (`npm run build:native`
+fills it); without it a session is view only on macOS and Linux, and not available on Windows.
+
 ## Repository Layout
 
 - `src/main.ts`, `src/main/` - Electron main process: lifecycle, IPC handlers, tray,
@@ -124,7 +155,8 @@ which rounds them and leaves the corners transparent.
 - `src/Modules/` - the managers: server connection, adoption, monitors, scripts, profile
 - `src/preload.ts`, `src/identify-preload.ts`, `src/launch-countdown-preload.ts` -
   preload bridges and their channel allowlists
-- `src/UI/` - the config window and the overlay pages
+- `src/UI/` - the config window, the overlay pages and the Remote Desktop capture page
+- `native/remote-desktop/` - Remote Desktop's native program (Rust)
 - `shared/` - `@showtrak/protocol` (git submodule)
 - `test/` - Node test runner suite
 - `scripts/` - build, packaging and release helpers

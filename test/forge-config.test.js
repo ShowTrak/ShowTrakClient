@@ -220,6 +220,8 @@ test('the ignore list keeps the runtime and drops sources, tooling and tests', a
     '/scripts/build-renderer.js',
     '/build/entitlements.mac.plist',
     '/test/forge-config.test.js',
+    '/native/remote-desktop/Cargo.toml',
+    '/native/remote-desktop/target/release/showtrak-desktop',
     '/dist-test/UI/js/app/main.js',
     '/coverage/lcov.info',
     '/out',
@@ -367,6 +369,20 @@ function stageNodePty(Build, Platform, Arch) {
   return Pty;
 }
 
+// Remote Desktop's program, taken from a folder of ready-made ones rather than
+// built (test/build-native.test.js has the detail). Only the first bytes are real.
+const { fakeProgram } = require('./helpers/fake-program');
+const PREBUILT = tempDir('showtrak-forge-native-');
+process.env.SHOWTRAK_NATIVE_PREBUILT = PREBUILT;
+touch(path.join(PREBUILT, 'win32-x64', 'showtrak-desktop.exe'), fakeProgram('win32-x64'));
+
+/** A staged app: the folder that becomes the archive, in the resources folder. */
+function stagedApp(Prefix) {
+  const Build = path.join(tempDir(Prefix), 'resources', 'app');
+  fs.mkdirSync(Build, { recursive: true });
+  return Build;
+}
+
 test('packageAfterCopy aborts when node-pty has no binary for the platform', async () => {
   const { hooks } = await forgeConfig();
   const Build = tempDir('showtrak-forge-copy-nopty-');
@@ -380,7 +396,7 @@ test('packageAfterCopy aborts when node-pty has no binary for the platform', asy
 
 test('packageAfterCopy accepts a staged app with the protocol package as real files', async () => {
   const { hooks } = await forgeConfig();
-  const Build = tempDir('showtrak-forge-copy-ok-');
+  const Build = stagedApp('showtrak-forge-copy-ok-');
   stageProtocol(Build);
   stageNodePty(Build, 'win32', 'x64');
 
@@ -390,6 +406,20 @@ test('packageAfterCopy accepts a staged app with the protocol package as real fi
   assert.ok(fs.existsSync(path.join(Pty, 'prebuilds', 'win32-x64', 'conpty.node')));
   assert.equal(fs.existsSync(path.join(Pty, 'prebuilds', 'darwin-arm64')), false);
   assert.equal(fs.existsSync(path.join(Pty, 'src')), false);
+  // Beside the app, where it can be started; in the app it would be in the archive.
+  assert.ok(fs.existsSync(path.join(Build, '..', 'showtrak-desktop.exe')));
+  assert.equal(fs.existsSync(path.join(Build, 'showtrak-desktop.exe')), false);
+});
+
+test('packageAfterCopy aborts when there is no Remote Desktop program for the platform', async () => {
+  const { hooks } = await forgeConfig();
+  const Build = stagedApp('showtrak-forge-copy-nonative-');
+  stageProtocol(Build);
+  stageNodePty(Build, 'linux', 'x64');
+  await assert.rejects(
+    hooks.packageAfterCopy(null, Build, '45.0.0', 'linux', 'x64'),
+    /Packaging aborted: there is no showtrak-desktop for linux-x64/
+  );
 });
 
 test('packageAfterCopy aborts when the protocol package is missing', async () => {
@@ -498,3 +528,24 @@ test(
     }
   }
 );
+
+test('macOS shows the app under its own name, not that of its executable', async (t) => {
+  const { packagerConfig } = await forgeConfig();
+  assert.ok(Array.isArray(packagerConfig.extraResource), 'without a list the hook never runs');
+  const [Hook] = packagerConfig.afterCopyExtraResources;
+  const Dir = fs.mkdtempSync(path.join(os.tmpdir(), 'showtrak-forge-'));
+  t.after(() => fs.rmSync(Dir, { recursive: true, force: true }));
+  const Plist = path.join(Dir, 'ShowTrak Client.app', 'Contents', 'Info.plist');
+  fs.mkdirSync(path.dirname(Plist), { recursive: true });
+  const names = (Display) =>
+    `<dict>\n<key>CFBundleDisplayName</key>\n<string>${Display}</string>\n` +
+    '<key>CFBundleExecutable</key>\n<string>showtrak-client</string>\n' +
+    '<key>CFBundleName</key>\n<string>ShowTrak Client</string>\n</dict>';
+  fs.writeFileSync(Plist, names('showtrak-client'));
+  await Hook({ buildPath: Dir, platform: 'linux' });
+  assert.equal(fs.readFileSync(Plist, 'utf8'), names('showtrak-client'));
+  await Hook({ buildPath: Dir, platform: 'darwin' });
+  assert.equal(fs.readFileSync(Plist, 'utf8'), names('ShowTrak Client'));
+  fs.writeFileSync(Plist, '<dict></dict>');
+  await assert.rejects(Hook({ buildPath: Dir, platform: 'darwin' }), /does not name the app/);
+});

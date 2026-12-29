@@ -13,12 +13,14 @@ import { Manager as StorageMonitor } from '../StorageMonitor';
 import { Manager as ProfileManager } from '../ProfileManager';
 import { Manager as ServerTrust } from '../ServerTrust';
 import { Manager as Terminal } from '../Terminal';
+import { Manager as RemoteDesktop } from '../RemoteDesktop';
 import { InitialTransport, type Transport } from './transport';
 import { ReadIdentityToken } from '../Utils';
 // The connection is split by concern: what it keeps between events (./state),
 // what it reports (./telemetry), switching transport (./transport-switch), the
-// Live Terminal (./live-terminal), its own events (./lifecycle), the scripts
-// (./scripts) and the server's commands (./commands).
+// Live Terminal (./live-terminal), Remote Desktop (./remote-desktop), its own
+// events (./lifecycle), the scripts (./scripts) and the server's commands
+// (./commands).
 import { Quietly, State, type Connection } from './state';
 import {
   clearIntervals,
@@ -32,6 +34,7 @@ import {
 } from './telemetry';
 import { clearUpgradeRetry, HandleSecureOffer } from './transport-switch';
 import { RegisterLiveTerminal } from './live-terminal';
+import { RegisterRemoteDesktop } from './remote-desktop';
 import { RegisterConnectionEvents } from './lifecycle';
 import { RegisterServerCommands } from './commands';
 import { ReportLaunchFailure } from './scripts';
@@ -55,6 +58,11 @@ if (BroadcastManager && typeof BroadcastManager.on === 'function') {
   BroadcastManager.on('ElevationChanged', () => {
     if (State.reportElevationAvailability) State.reportElevationAvailability();
     if (State.reportTerminalAvailability) State.reportTerminalAvailability();
+  });
+  // The same for this machine's screen: the preference, a permission, the
+  // desktop service.
+  BroadcastManager.on('RemoteDesktopChanged', () => {
+    if (State.reportRemoteDesktopAvailability) State.reportRemoteDesktopAvailability();
   });
 }
 
@@ -111,9 +119,14 @@ export const Manager = {
     clearUpgradeRetry();
     State.reportTerminalAvailability = null;
     State.reportElevationAvailability = null;
+    State.reportRemoteDesktopAvailability = null;
     Quietly(
       () => Terminal.CloseAll('client-disconnected'),
       'Failed to end the Live Terminal session during termination'
+    );
+    Quietly(
+      () => RemoteDesktop.CloseAll('client-disconnected'),
+      'Failed to end the Remote Desktop session during termination'
     );
     if (State.Socket) {
       State.Socket.disconnect();
@@ -198,7 +211,7 @@ export const Manager = {
 
     // The handlers, registered in the order they always were.
     ActiveSocket.on('SecurePolicy', (Offer) => HandleSecureOffer(Ctx, Offer));
-    const Reports = RegisterLiveTerminal(Ctx);
+    const Reports = { ...RegisterLiveTerminal(Ctx), ...RegisterRemoteDesktop(Ctx) };
     RegisterConnectionEvents(Ctx, Reports, Telemetry);
     RegisterServerCommands(Ctx);
 

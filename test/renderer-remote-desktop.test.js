@@ -1,0 +1,249 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+// Covers the two plain parts of Remote Desktop's pages: what the Access tab shows
+// (lib/remote-desktop-model.ts), and when the capture page compresses a picture
+// (lib/remote-desktop-pacer.ts).
+
+const LIB = path.join(__dirname, '..', 'dist-test', 'UI', 'js', 'app', 'lib');
+const { GetRemoteDesktopModel } = require(path.join(LIB, 'remote-desktop-model.js'));
+const { Pacer, SamePixels, SETTLE_AT_MS } = require(path.join(LIB, 'remote-desktop-pacer.js'));
+
+// ---- The Access tab ---------------------------------------------------------------
+
+const status = (Overrides) => ({
+  Mode: 'control',
+  Detail: 'As it is',
+  Supported: true,
+  Missing: { control: [], view: [] },
+  MacVersion: null,
+  Resume: null,
+  Service: null,
+  ...Overrides,
+});
+
+test('the choice and its line are what the main process says', () => {
+  const Model = GetRemoteDesktopModel(status({ Mode: 'view' }));
+  assert.deepEqual(Model, {
+    mode: 'view',
+    hint: 'As it is',
+    supported: true,
+    needsAttention: false,
+    service: null,
+  });
+  assert.equal(GetRemoteDesktopModel(null).hint, 'Checking...');
+});
+
+test('macOS: a permission taken away needs attention, for the choice that takes it', () => {
+  const attention = (Overrides) => GetRemoteDesktopModel(status(Overrides)).needsAttention;
+  const Missing = { control: ['accessibility'], view: [] };
+  assert.equal(attention({ Missing }), true);
+  assert.equal(attention({ Mode: 'view', Missing }), false);
+  assert.equal(attention({ Mode: 'off', Missing }), false);
+  const Service = { control: ['service'], view: ['service'] };
+  assert.equal(attention({ Missing: Service }), false, 'the service has a row of its own');
+});
+
+test('where it cannot work it shows as off, whatever was chosen before', () => {
+  const Model = GetRemoteDesktopModel(status({ Supported: false }));
+  assert.deepEqual([Model.mode, Model.supported], ['off', false]);
+});
+
+test('Windows: the service can be installed, updated and removed', () => {
+  const model = (State, Busy = false) => {
+    const { service } = GetRemoteDesktopModel(status({ Service: { State, Busy } }));
+    return [service.badge.label, service.install, service.showRemove, service.busy];
+  };
+  assert.deepEqual(model('not-installed'), ['Not installed', 'Install Service', false, false]);
+  assert.deepEqual(model('installed'), ['Installed', null, true, false]);
+  assert.deepEqual(model('update-needed', true), ['Update needed', 'Update Service', true, true]);
+});
+
+// ---- The pacer ----------------------------------------------------------------------
+
+/** A pacer with a clock and a compressor whose frames are `Bytes` large. */
+function run({ Max = 3, Fps = 20, Bitrate = 3_000_000, Bytes = 1000 } = {}) {
+  const Pace = new Pacer();
+  Pace.Configure(Max, Fps, Bitrate);
+  const H = { Pace, now: 0, sent: [], Bytes, acknowledge: true };
+  H.pump = () => {
+    const Next = Pace.Next(H.now);
+    if (!Next) return false;
+    Pace.NoteSubmitted(H.now);
+    const Seq = Pace.NoteOutput(H.now, H.Bytes, H.now);
+    H.sent.push({ At: H.now, Key: Next.Key, Seq });
+    Pace.NoteProgress(H.acknowledge ? Seq : 0, Seq, H.now);
+    return true;
+  };
+  /** Let time pass, with a change every `Every` milliseconds. */
+  H.pass = (Ms, Every = Infinity) => {
+    for (const End = H.now + Ms; H.now < End; H.now += 1) {
+      if (H.now % Every === 0) Pace.NoteChange(H.now);
+      H.pump();
+    }
+  };
+  return H;
+}
+
+test('the first picture can be decoded on its own, and the ones after it build on it', () => {
+  const H = run();
+  H.pass(200, 50);
+  assert.deepEqual(
+    H.sent.map((Frame) => Frame.Key),
+    [true, false, false, false]
+  );
+  H.Pace.WantKey();
+  H.pump();
+  assert.equal(H.sent.at(-1).Key, true);
+});
+
+test('a picture that stops changing is sent a few times more, and then nothing is', () => {
+  const H = run();
+  H.pass(1);
+  H.sent.length = 0;
+  H.now = 1000;
+  H.Pace.NoteChange(1000);
+  H.pass(5000);
+  assert.deepEqual(
+    H.sent.map((Frame) => Frame.At - 1000),
+    [0, ...SETTLE_AT_MS.map((After) => After + 50)]
+  );
+  assert.equal(H.Pace.WaitMs(H.now), null, 'no timer is left running');
+});
+
+test('between regular changes at a low rate nothing is sent twice', () => {
+  const H = run({ Fps: 4 });
+  H.pass(4000, 250);
+  assert.equal(H.sent.length, 16);
+});
+
+test('a window that does not keep up gets fewer pictures, never late ones', () => {
+  const H = run({ Max: 3 });
+  H.acknowledge = false;
+  H.pass(1000, 50);
+  assert.equal(H.sent.length, 3);
+  assert.equal(H.Pace.WaitMs(H.now), null, 'waits for word from the server');
+  assert.equal(H.Pace.NoteChange(H.now), true, 'the change before this one was never sent');
+  H.Pace.NoteProgress(3, 3, H.now);
+  H.pump();
+  assert.deepEqual([H.sent.length, H.sent[3].Key], [4, false], 'nothing has to be repaired');
+});
+
+test('nothing is compressed while more than one frame has not left this machine', () => {
+  const Pace = new Pacer();
+  Pace.Configure(8, 20, 3_000_000);
+  const send = (Now) => {
+    Pace.NoteChange(Now);
+    if (!Pace.Next(Now)) return false;
+    Pace.NoteSubmitted(Now);
+    Pace.NoteOutput(Now, 1000, Now);
+    return true;
+  };
+  assert.deepEqual([send(0), send(50), send(100)], [true, true, false]);
+  Pace.NoteProgress(0, 1, 100);
+  assert.equal(send(150), true);
+});
+
+test('the bandwidth is a ceiling, whatever the compressor makes of the picture', () => {
+  const H = run({ Bytes: 300_000 });
+  H.pass(20_000, 50);
+  const Megabits = (H.sent.length * 300_000 * 8) / 20 / 1e6;
+  assert.ok(Megabits > 2.5 && Megabits < 3.4, `${Megabits} Mbit/s`);
+  const Small = run({ Bytes: 15_000 });
+  Small.pass(20_000, 50);
+  assert.equal(Small.sent.length, 400, 'one that keeps to it is not held back');
+});
+
+test('frames the encoder leaves out are not waited for, and the picture is still sent', () => {
+  const Pace = new Pacer();
+  Pace.Configure(8, 20, 3_000_000);
+  const submit = (Now, Change = true) => {
+    if (Change) Pace.NoteChange(Now);
+    const Next = Pace.Next(Now);
+    if (Next) Pace.NoteSubmitted(Now, Next.Key);
+    return Next;
+  };
+  assert.deepEqual(submit(1), { Key: true });
+  assert.ok(submit(51));
+  assert.equal(submit(101), null, 'two are in the encoder');
+  assert.equal(Pace.WaitMs(101), null, 'and nothing else will bring this up again');
+  assert.equal(Pace.NoteLeftOut(51), 2);
+  assert.deepEqual(submit(151, false), { Key: true }, 'decoding still has to start somewhere');
+  Pace.NoteOutput(151, 1000, 160);
+  Pace.NoteProgress(1, 1, 160);
+  // The last change of all is left out: it is sent although nothing changes after it.
+  assert.deepEqual(submit(201), { Key: false });
+  assert.equal(Pace.NoteLeftOut(201), 1);
+  assert.deepEqual(submit(251, false), { Key: false });
+  // One that comes out says that those before it do not, and is the newer picture.
+  assert.ok(submit(301));
+  Pace.NoteOutput(301, 1000, 310);
+  Pace.NoteProgress(2, 2, 310);
+  assert.equal(Pace.NoteLeftOut(301), 0);
+  assert.equal(submit(311, false), null);
+});
+
+test('one new picture of the whole screen does not hold up the ones after it', () => {
+  const H = run();
+  H.pass(2000, 50);
+  H.sent.length = 0;
+  H.Bytes = 250_000;
+  H.pass(50, 50);
+  H.Bytes = 1000;
+  H.pass(500, 50);
+  assert.equal(H.sent.length, 11);
+});
+
+/** A link of so many kbit/s, and so many milliseconds there and back. */
+function overLink({ Kbps, RoundTripMs, Bytes, Fps = 30, Seconds = 20 }) {
+  const Pace = new Pacer();
+  Pace.Configure(Math.max(3, Math.ceil(Fps * 0.4)), Fps, 8_000_000);
+  const Coming = [];
+  const Late = [];
+  let Free = 0;
+  let Sent = 0;
+  for (let Now = 0; Now < Seconds * 1000; Now += 1) {
+    while (Coming.length && Coming[0].At <= Now) {
+      const { Seq, Taken } = Coming.shift();
+      Late.push(Now - Taken);
+      Pace.NoteProgress(Seq, Seq, Now);
+    }
+    if (Now % Math.round(1000 / Fps) === 0) Pace.NoteChange(Now);
+    if (!Pace.Next(Now)) continue;
+    Pace.NoteSubmitted(Now);
+    const Seq = Pace.NoteOutput(Now, Bytes, Now);
+    Pace.NoteProgress(0, Seq, Now);
+    Sent += 1;
+    Free = Math.max(Free, Now) + (Bytes * 8) / Kbps;
+    Coming.push({ At: Free + RoundTripMs, Seq, Taken: Now });
+  }
+  return { PerSecond: Sent / Seconds, WorstMs: Math.max(...Late) };
+}
+
+test('on a slow link a picture is never far behind, however large they are', () => {
+  // A frame of 100 KB takes 0.8 s over this one. A dozen of them would be ten.
+  const Video = overLink({ Kbps: 1000, RoundTripMs: 160, Bytes: 100_000 });
+  assert.ok(Video.WorstMs < 1100, `${Video.WorstMs} ms`);
+  const Smaller = overLink({ Kbps: 1000, RoundTripMs: 160, Bytes: 12_000 });
+  assert.ok(Smaller.WorstMs < 1000, `${Smaller.WorstMs} ms`);
+  assert.ok(Smaller.PerSecond > 9, `the link is used: ${Smaller.PerSecond} a second`);
+});
+
+test('a link with room is not held back, near or far', () => {
+  const Near = overLink({ Kbps: 1_000_000, RoundTripMs: 2, Bytes: 30_000 });
+  assert.ok(Near.PerSecond > 29, `${Near.PerSecond} a second`);
+  const Far = overLink({ Kbps: 50_000, RoundTripMs: 200, Bytes: 30_000 });
+  assert.ok(Far.PerSecond > 28, `${Far.PerSecond} a second`);
+});
+
+test('pictures are the same only when every byte is', () => {
+  const Picture = Uint8Array.from({ length: 1027 }, (_, Index) => Index);
+  assert.equal(SamePixels(Picture, Picture.slice()), true);
+  for (const At of [0, 512, 1023, 1024, 1026]) {
+    const Other = Picture.slice();
+    Other[At] ^= 1;
+    assert.equal(SamePixels(Picture, Other), false, `byte ${At}`);
+  }
+  assert.equal(SamePixels(Picture, Picture.slice(1)), false);
+});

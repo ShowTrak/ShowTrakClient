@@ -62,6 +62,13 @@ export interface ClientBroadcastEvents {
   /** A Live Terminal session opened or ended; the tray shows when one is open. */
   TerminalSessionsChanged: (count: number) => void;
   /**
+   * What Remote Desktop may or can do on this machine changed: the preference, a
+   * permission of the system's, or the desktop service.
+   */
+  RemoteDesktopChanged: () => void;
+  /** A Remote Desktop session opened or ended; the tray shows when one is open. */
+  RemoteDesktopSessionsChanged: (count: number) => void;
+  /**
    * Whether this machine can run things as administrator turned out to be
    * different: the helper was installed or removed, or the system answered.
    */

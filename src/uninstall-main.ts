@@ -3,7 +3,8 @@
 // Before it deletes the app, the uninstaller starts it once more to clear up
 // after itself: the shortcuts, as every version did, and the administrator
 // helper's scheduled task, which only the helper itself can delete without
-// somebody being asked to approve it.
+// somebody being asked to approve it. The Remote Desktop service, where there is
+// one, goes first: it removes itself, and the helper can still do it if that fails.
 //
 // The uninstaller gives this ten seconds, starting included, and then deletes the
 // app whether or not it has finished. So the task has less than that, and an
@@ -16,8 +17,11 @@ import { app } from 'electron';
 import { HandleSquirrelStartup } from '@showtrak/protocol/electron-main';
 import { CreateLogger } from './Modules/Logger';
 import { Manager as Elevation } from './Modules/Elevation';
+import { Manager as RemoteDesktop } from './Modules/RemoteDesktop';
 
 const HELPER_LIMIT_MS = 7000;
+// Of those, so that the helper still has time to remove itself.
+const SERVICE_LIMIT_MS = 4000;
 
 const Logger = CreateLogger('Uninstall');
 
@@ -31,10 +35,21 @@ const ShortcutsRemoved = new Promise<void>((Resolve) => {
   HandleSquirrelStartup({ Quit: Resolve });
 });
 
-const HelperRemoved = Promise.race([
-  Elevation.RemoveForUninstall().catch((Err: unknown) => {
+async function RemoveWhatNeedsRights(): Promise<void> {
+  try {
+    await RemoteDesktop.RemoveServiceForUninstall(SERVICE_LIMIT_MS);
+  } catch (Err) {
+    Logger.warn('The desktop service was left behind', String(Err));
+  }
+  try {
+    await Elevation.RemoveForUninstall();
+  } catch (Err) {
     Logger.warn('The administrator helper was left behind', String(Err));
-  }),
+  }
+}
+
+const HelperRemoved = Promise.race([
+  RemoveWhatNeedsRights(),
   new Promise<void>((Resolve) => setTimeout(Resolve, HELPER_LIMIT_MS)),
 ]);
 

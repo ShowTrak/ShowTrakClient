@@ -493,6 +493,35 @@ async function ProbeWindows(Facts: SystemFacts): Promise<HelperProbe> {
   };
 }
 
+/**
+ * Run a program elevated: Windows asks whoever is at the machine to approve.
+ * Exit code 1223 is the answer no (or nobody there to give one).
+ */
+export async function RunElevatedWindows(
+  Env: NodeJS.ProcessEnv,
+  File: string,
+  Args: string[],
+  RunWith: Runner = Run
+): Promise<RunResult> {
+  const Quote = (Text: string): string => `'${Text.replace(/'/g, "''")}'`;
+  const Script =
+    `try { $P = Start-Process -FilePath ${Quote(File)} ` +
+    `-ArgumentList ${Quote(Args.map(QuoteWindowsArgument).join(' '))} ` +
+    '-Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $P.ExitCode } catch { exit 1223 }';
+  const PowerShell = path.win32.join(
+    Env.SystemRoot || Env.windir || 'C:\\Windows',
+    'System32',
+    'WindowsPowerShell',
+    'v1.0',
+    'powershell.exe'
+  );
+  return RunWith(
+    PowerShell,
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', Script],
+    5 * 60 * 1000
+  );
+}
+
 /** Run schtasks elevated: Windows asks whoever is at the machine to approve. */
 async function RunTaskSchedulerElevated(
   Facts: SystemFacts,
@@ -506,23 +535,7 @@ async function RunTaskSchedulerElevated(
       ? { Ok: true, Error: null }
       : { Ok: false, Error: Direct.Stderr.trim() || 'Task Scheduler refused.' };
   }
-  const Quote = (Text: string): string => `'${Text.replace(/'/g, "''")}'`;
-  const Script =
-    `try { $P = Start-Process -FilePath ${Quote(Schtasks)} ` +
-    `-ArgumentList ${Quote(Args.map(QuoteWindowsArgument).join(' '))} ` +
-    '-Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $P.ExitCode } catch { exit 1223 }';
-  const PowerShell = path.win32.join(
-    Facts.Env.SystemRoot || Facts.Env.windir || 'C:\\Windows',
-    'System32',
-    'WindowsPowerShell',
-    'v1.0',
-    'powershell.exe'
-  );
-  const Result = await Facts.Run(
-    PowerShell,
-    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', Script],
-    5 * 60 * 1000
-  );
+  const Result = await RunElevatedWindows(Facts.Env, Schtasks, Args, Facts.Run);
   if (Result.Code === 0) return { Ok: true, Error: null };
   if (Result.Code === 1223) return { Ok: false, Error: 'Approval was not given.' };
   return { Ok: false, Error: 'Task Scheduler refused.' };

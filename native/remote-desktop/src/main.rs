@@ -1,0 +1,105 @@
+//! `showtrak-desktop`: the part of Remote Desktop that Electron cannot be.
+//!
+//! See README.md for the commands and ShowTrak-Protocol's docs/remote-desktop.md
+//! for the contract. It is only ever started for a session and ends with it.
+
+// A console program started without one gets a console window from Windows, and
+// nothing may ever show on the screen. Pipes work the same either way.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+mod input;
+mod keys;
+mod lines;
+#[cfg(any(windows, test))]
+mod stream;
+#[cfg(windows)]
+mod win;
+
+#[cfg(not(windows))]
+const USAGE: &str = "usage: showtrak-desktop input | version";
+#[cfg(windows)]
+const USAGE: &str = "usage: showtrak-desktop session [--service] | release | probe | version
+       showtrak-desktop service status | uninstall
+       showtrak-desktop service install --certificate-file <pem> --user <sid>";
+
+/// Exit code for `service install` and `uninstall` without the rights for it. Their
+/// caller gets nothing but that code when Windows asked for approval in between.
+#[cfg(windows)]
+const NO_RIGHTS: i32 = 5;
+
+#[cfg(windows)]
+fn administer(work: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    if !win::service::install::is_administrator() {
+        eprintln!("this needs an administrator");
+        std::process::exit(NO_RIGHTS);
+    }
+    work()?;
+    lines::say(&win::service::status());
+    Ok(())
+}
+
+fn main() {
+    #[cfg(windows)]
+    win::system::prepare();
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let outcome = match words[..] {
+        ["version" | "--version"] => {
+            println!("{}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        #[cfg(target_os = "linux")]
+        ["input"] => input::run::run(input::x11::X11::open),
+        #[cfg(target_os = "macos")]
+        ["input"] => input::run::run(input::mac::Mac::open),
+        #[cfg(windows)]
+        ["session"] => win::session::main(false),
+        #[cfg(windows)]
+        ["session", "--service"] => win::service::client::main(),
+        #[cfg(windows)]
+        ["service", "worker"] => win::session::main(true),
+        #[cfg(windows)]
+        ["service", "run"] => win::service::host::main(),
+        #[cfg(windows)]
+        ["service", "status"] => {
+            lines::say(&win::service::status());
+            Ok(())
+        }
+        #[cfg(windows)]
+        [
+            "service",
+            "install",
+            "--certificate-file",
+            file,
+            "--user",
+            user,
+        ] => administer(|| win::service::install::install(file, user)),
+        #[cfg(windows)]
+        ["service", "uninstall"] if !win::service::install::is_administrator() => {
+            // The service can do it itself, when the user it was installed for asks.
+            if let Err(error) = win::service::client::remove() {
+                eprintln!("{error}, and without it this needs an administrator");
+                std::process::exit(NO_RIGHTS);
+            }
+            lines::say(&win::service::status());
+            Ok(())
+        }
+        #[cfg(windows)]
+        ["service", "uninstall"] => administer(win::service::install::uninstall),
+        #[cfg(windows)]
+        ["release"] => {
+            input::windows::release_everything();
+            Ok(())
+        }
+        #[cfg(windows)]
+        ["probe"] => win::probe::main(),
+        _ => {
+            eprintln!("{USAGE}");
+            std::process::exit(2);
+        }
+    };
+    if let Err(error) = outcome {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
+}

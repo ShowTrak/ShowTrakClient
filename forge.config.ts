@@ -76,8 +76,39 @@ const osxNotarize: OsxNotarizeOptions | undefined =
 // Clears up the administrator helper's sudo rules when the package is removed.
 const afterRemoveScript = path.resolve(__dirname, 'build/linux/after-remove.sh');
 
+/**
+ * The name macOS shows for the app: in System Settings, where somebody looks for it
+ * to allow Remote Desktop, and in its questions. Packager puts the executable's name
+ * there ("showtrak-client"), over anything extendInfo says, and nothing it can be
+ * told changes that. Done before the app is signed.
+ */
+function nameMacApp(contentsPath: string): void {
+  const file = path.join(contentsPath, 'Info.plist');
+  const before = fs.readFileSync(file, 'utf8');
+  const name = /<key>CFBundleName<\/key>\s*<string>([^<]+)<\/string>/.exec(before)?.[1];
+  const shown = /(<key>CFBundleDisplayName<\/key>\s*<string>)[^<]*/;
+  if (!name || !shown.test(before)) {
+    throw new Error(`Packaging aborted: ${file} does not name the app as expected.`);
+  }
+  fs.writeFileSync(
+    file,
+    before.replace(shown, (_all, start: string) => start + name)
+  );
+}
+
 const config: ForgeConfig = {
   packagerConfig: {
+    // Nothing extra to copy, but only with a list here does packager run the hook
+    // after it, which is the one between naming the app and signing it.
+    extraResource: [],
+    afterCopyExtraResources: [
+      async ({ buildPath, platform }) => {
+        if (platform !== 'darwin') return;
+        const app = fs.readdirSync(buildPath).find((name) => name.endsWith('.app'));
+        if (!app) throw new Error(`Packaging aborted: there is no app in ${buildPath}.`);
+        nameMacApp(path.join(buildPath, app, 'Contents'));
+      },
+    ],
     // node-pty (the Live Terminal) is unpacked whole, next to the archive: it
     // starts programs of its own from its folder (a spawn helper on macOS and
     // Linux; a console host and a worker thread on Windows), and those need
@@ -119,6 +150,9 @@ const config: ForgeConfig = {
       /^\/node_modules\/@showtrak\/protocol\/(?!dist(\/|$)|package\.json$)/,
       /^\/scripts($|\/)/,
       /^\/build($|\/)/,
+      // Remote Desktop's native program: the sources, and what cargo makes of them.
+      // The finished program goes beside the archive (packageAfterCopy).
+      /^\/native($|\/)/,
       // Tests. dist-test/ is the test-only per-file compile of the renderer
       // (tsconfig.renderer.test.json); the app runs the esbuild bundles in
       // dist/, so this must never ship.
@@ -163,6 +197,9 @@ const config: ForgeConfig = {
       // Network access. This string is what the permission prompt shows.
       NSLocalNetworkUsageDescription:
         'ShowTrak Client needs local network access to find and connect to your ShowTrak Server.',
+      // Remote Desktop: what the screen is recorded for, should macOS say.
+      NSScreenCaptureUsageDescription:
+        'ShowTrak Client records the screen only while your ShowTrak Server is looking at it.',
     },
     ...(osxSign ? { osxSign } : {}),
     ...(osxNotarize ? { osxNotarize } : {}),
@@ -281,6 +318,13 @@ const config: ForgeConfig = {
       };
       const ptyBinaries = stageNodePty(buildPath, platform, arch);
       console.log(`[forge] node-pty staged for ${platform}-${arch} (${ptyBinaries})`);
+      // Remote Desktop's program goes next to the app folder, not into it: what
+      // is in the archive cannot be started (scripts/build-native.js).
+      const { stageNative } = require('./scripts/build-native') as {
+        stageNative: (resourcesPath: string, platform: string, arch: string) => string;
+      };
+      const desktopProgram = stageNative(path.dirname(buildPath), platform, arch);
+      console.log(`[forge] showtrak-desktop staged for ${platform}-${arch} (${desktopProgram})`);
     },
   },
 };

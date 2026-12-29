@@ -35,8 +35,14 @@ import {
   ReadManualServerEntry,
 } from './lib/status-models';
 import { byId, onOnly, setNotice, setText, setTone, setValue, valueOf } from './lib/dom';
+import { BindChoice, RenderChoice } from './lib/choice';
 import { BindTabs } from './lib/tabs';
 import { BindNetworkUsage } from './network-tab';
+import {
+  BindRemoteDesktop,
+  RenderRemoteDesktop,
+  ResumeRemoteDesktopSetup,
+} from './remote-desktop-access';
 
 const UNKNOWN_MONITOR_STATUS: ProcessMonitorStatus = {
   State: 'unknown',
@@ -53,27 +59,6 @@ let ServerLinkStatusState: ServerLinkStatus = NO_LINK;
 /** What went wrong, as text to show, from an error or whatever else was thrown. */
 function Reason(Err: unknown): string {
   return String(Err && (Err as Error).message ? (Err as Error).message : Err);
-}
-
-// ---- Choices of two -----------------------------------------------------------
-// Each is a pair of buttons carrying the choice they stand for in an attribute.
-
-function ChoiceButtons(Attribute: string): NodeListOf<HTMLButtonElement> {
-  return document.querySelectorAll<HTMLButtonElement>(`[${Attribute}]`);
-}
-
-function RenderChoice(Attribute: string, Chosen: string): void {
-  for (const Button of ChoiceButtons(Attribute)) {
-    Button.setAttribute('aria-checked', String(Button.getAttribute(Attribute) === Chosen));
-  }
-}
-
-function BindChoice(Attribute: string, Choose: (Value: string) => Promise<void> | void): void {
-  for (const Button of ChoiceButtons(Attribute)) {
-    onOnly(Button, 'click', () => {
-      void Choose(Button.getAttribute(Attribute) || '');
-    });
-  }
 }
 
 // ---- Connection ---------------------------------------------------------------
@@ -375,7 +360,7 @@ function BindFactoryReset(): void {
     }
     Dialog.close();
     // The address and the preferences went with the profile. Only the profile
-    // itself is pushed, so the rest is put back here.
+    // itself and Remote Desktop are pushed, so the rest is put back here.
     ManualChosen = false;
     AddressEdited = false;
     RenderManualServer();
@@ -434,9 +419,11 @@ async function LoadFirstFrame(): Promise<void> {
   }
   RenderConnection();
   RenderTerminalAllowed();
+  RenderRemoteDesktop(Err ? null : Snapshot?.RemoteDesktop);
   RenderElevation();
   RenderUpdateChannel();
   RenderVersion(await window.API.GetVersion());
+  ResumeRemoteDesktopSetup();
 }
 
 async function Main(): Promise<void> {
@@ -447,6 +434,7 @@ async function Main(): Promise<void> {
   BindManualServer();
   BindNetworkUsage();
   BindAccess();
+  BindRemoteDesktop();
   BindUpdates();
   BindFactoryReset();
   BindStopService();

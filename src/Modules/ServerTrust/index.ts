@@ -29,38 +29,16 @@ import type { SecureTransportOffer } from '@showtrak/protocol';
 import { ReadTextFileSync, ReplaceFileSync } from '../Utils/held-files';
 import { Manager as AppDataManager } from '../AppData';
 import { CreateLogger } from '../Logger';
+import { CertificateBytes, PinnedTls, type PinnedTlsOptions } from './pinned-tls';
+
+export type { PinnedTlsOptions } from './pinned-tls';
 
 const Logger = CreateLogger('ServerTrust');
 
-// A P-256 certificate is under 1 KB as PEM. Anything much larger is not one of ours.
-const MAX_CERTIFICATE_CHARS = 16 * 1024;
 const CLIENT_KEY_PATTERN = /^[0-9a-f]{64}$/;
-
-/** The TLS options that hold a connection to the pinned certificate. */
-export interface PinnedTlsOptions {
-  ca: string[];
-  rejectUnauthorized: true;
-  checkServerIdentity: (Host: string, Certificate: tls.PeerCertificate) => Error | undefined;
-}
 
 function TrustPath(): string {
   return path.join(AppDataManager.GetProfileDirectory(), 'ServerTrust.json');
-}
-
-/** The certificate's DER bytes, or null when the text is not a certificate. */
-function CertificateBytes(Certificate: unknown): Buffer | null {
-  if (
-    typeof Certificate !== 'string' ||
-    !Certificate ||
-    Certificate.length > MAX_CERTIFICATE_CHARS
-  ) {
-    return null;
-  }
-  try {
-    return new crypto.X509Certificate(Certificate).raw;
-  } catch {
-    return null;
-  }
 }
 
 function Normalize(Raw: unknown): ServerTrustState | null {
@@ -226,23 +204,11 @@ export const Manager = {
   },
 
   /**
-   * TLS options that accept the pinned certificate and nothing else.
-   *
-   * `ca` makes the pinned certificate the only trust anchor, so the chain check
-   * passes for it alone; `checkServerIdentity` then replaces the host-name check
-   * (the server has no stable name, and its address changes) with a byte-for-byte
-   * comparison against the pin.
+   * TLS options that accept the pinned certificate and nothing else (see
+   * ./pinned-tls).
    */
   TlsOptions(Trust: ServerTrustState): PinnedTlsOptions {
-    const Pinned = CertificateBytes(Trust.Certificate);
-    return {
-      ca: [Trust.Certificate],
-      rejectUnauthorized: true,
-      checkServerIdentity: (_Host, Certificate) =>
-        Pinned && Certificate && Buffer.isBuffer(Certificate.raw) && Pinned.equals(Certificate.raw)
-          ? undefined
-          : new Error('The server did not present the pinned certificate'),
-    };
+    return PinnedTls(Trust.Certificate);
   },
 
   /**

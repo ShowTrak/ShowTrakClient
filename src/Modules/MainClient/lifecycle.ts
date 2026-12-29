@@ -14,6 +14,7 @@ import { Manager as TemperatureMonitor } from '../TemperatureMonitor';
 import { Manager as StorageMonitor } from '../StorageMonitor';
 import { Manager as ServerCapabilities } from '../ServerCapabilities';
 import { Manager as Terminal } from '../Terminal';
+import { Manager as RemoteDesktop } from '../RemoteDesktop';
 import { ErrorMessage } from '../Utils';
 import type { AvailabilityReports } from './live-terminal';
 import {
@@ -79,7 +80,7 @@ export function RegisterConnectionEvents(
 
 function RegisterConnect(
   Ctx: Connection,
-  { ReportTerminal, ReportElevation }: AvailabilityReports,
+  { ReportTerminal, ReportElevation, ReportRemoteDesktop }: AvailabilityReports,
   Telemetry: ConnectionTelemetry
 ): void {
   const { Socket: ActiveSocket, IP, Port, Trust, Secure, IsCurrent } = Ctx;
@@ -118,6 +119,11 @@ function RegisterConnect(
         State.reportElevationAvailability = ReportElevation;
         ReportElevation();
       }
+      // And one that can show this machine's screen is told whether it may.
+      if (Capabilities.RemoteDesktop && IsCurrent()) {
+        State.reportRemoteDesktopAvailability = ReportRemoteDesktop;
+        ReportRemoteDesktop();
+      }
     });
     State.resyncScripts = CreateScriptResync(Ctx);
     ActiveSocket.emit('GetScripts', async (Scripts) => {
@@ -153,7 +159,7 @@ function RegisterConnect(
 
 function RegisterDisconnect(
   { Socket: ActiveSocket, IP, Port }: Connection,
-  { ReportTerminal, ReportElevation }: AvailabilityReports
+  { ReportTerminal, ReportElevation, ReportRemoteDesktop }: AvailabilityReports
 ): void {
   ActiveSocket.on('disconnect', () => {
     Logger.warn('Disconnected from server');
@@ -172,9 +178,16 @@ function RegisterDisconnect(
     if (State.reportElevationAvailability === ReportElevation) {
       State.reportElevationAvailability = null;
     }
+    if (State.reportRemoteDesktopAvailability === ReportRemoteDesktop) {
+      State.reportRemoteDesktopAvailability = null;
+    }
     Quietly(
       () => Terminal.CloseAll('client-disconnected'),
       'Failed to end the Live Terminal session on disconnect'
+    );
+    Quietly(
+      () => RemoteDesktop.CloseAll('client-disconnected'),
+      'Failed to end the Remote Desktop session on disconnect'
     );
     BroadcastManager.emit('MainClientConnectionStatus', {
       State: 'disconnected',

@@ -41,6 +41,7 @@ import { Manager as BroadcastManager } from '../Broadcast';
 import { CreateLogger } from '../Logger';
 import { GetMachineFacts } from '../Terminal/machine';
 import { ErrorMessage } from '../Utils';
+import { SourceFolder } from '../Utils/source-folder';
 import {
   CreateBroker,
   type Broker,
@@ -164,21 +165,6 @@ function OnStartFailed(Why: string): void {
     }, retryEveryMs);
     if (typeof retryTimer.unref === 'function') retryTimer.unref();
   });
-}
-
-/** The app's folder when run from source (`electron <folder>`), else null. */
-function SourceFolder(): string | null {
-  try {
-    const Electron = require('electron') as unknown;
-    const App =
-      Electron && typeof Electron === 'object'
-        ? (Electron as { app?: { isPackaged?: boolean; getAppPath?: () => string } }).app
-        : null;
-    if (!App || App.isPackaged !== false || typeof App.getAppPath !== 'function') return null;
-    return App.getAppPath();
-  } catch {
-    return null;
-  }
 }
 
 function Facts(): SystemFacts {

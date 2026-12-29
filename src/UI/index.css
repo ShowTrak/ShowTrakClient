@@ -344,7 +344,7 @@ a {
   filter: none;
 }
 
-/* A choice of two. */
+/* A choice between two or three. */
 .segmented {
   display: inline-flex;
   gap: 2px;
@@ -365,16 +365,21 @@ a {
   color: var(--text-strong);
   background: rgb(255 255 255 / 0.07);
 }
+.segmented button:disabled {
+  background: transparent;
+  color: rgb(255 255 255 / 0.4);
+}
 .segmented button[aria-checked='true'] {
   color: #ffffff;
   background: rgb(255 255 255 / 0.2);
   font-weight: 600;
 }
-/* The two choices worth noticing: pre-releases, and a terminal switched off. */
+/* The choices worth noticing: pre-releases, and what is switched off. */
 .segmented button[data-update-channel='beta'][aria-checked='true'] {
   background: rgb(255 181 77 / 0.38);
 }
-.segmented button[data-terminal-allowed='false'][aria-checked='true'] {
+.segmented button[data-terminal-allowed='false'][aria-checked='true'],
+.segmented button[data-remote-desktop='off'][aria-checked='true'] {
   background: rgb(240 70 70 / 0.45);
 }
 

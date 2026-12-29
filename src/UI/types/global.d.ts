@@ -9,6 +9,7 @@ import type {
   IdentifyPreloadAPI,
   LaunchCountdownPreloadAPI,
 } from '@showtrak/protocol/client';
+import type { RemoteDesktopCaptureAPI } from './remote-desktop-capture';
 
 declare global {
   interface Window {
@@ -18,6 +19,14 @@ declare global {
     IdentifyAPI?: IdentifyPreloadAPI;
     /** Launch countdown bridge (src/launch-countdown-preload.ts); absent elsewhere. */
     LaunchCountdownAPI?: LaunchCountdownPreloadAPI;
+    /** Remote Desktop capture page bridge (src/remote-desktop-preload.ts); absent elsewhere. */
+    RemoteDesktopCaptureAPI?: RemoteDesktopCaptureAPI;
+  }
+
+  /** The frames of a track, one by one. In Chromium, and not in TypeScript's DOM types. */
+  class MediaStreamTrackProcessor {
+    constructor(Options: { track: MediaStreamTrack; maxBufferSize?: number });
+    readonly readable: ReadableStream<VideoFrame>;
   }
 }
 

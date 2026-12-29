@@ -29,9 +29,12 @@ const ASSET_FILES = [
   // The config window.
   'UI/index.html',
   'UI/index.css',
+  'UI/remote-desktop-setup.css',
   // The overlays carry their styles inline.
   'UI/identify-overlay.html',
   'UI/launch-countdown-overlay.html',
+  // The page that captures the screen, which is never shown.
+  'UI/remote-desktop-capture.html',
   // Window and tray icons (src/main/app-window.ts, src/main/tray.ts) and the
   // logo the windows show. icon.icns is read from src/ by the packager.
   'images/footer-logo.png',

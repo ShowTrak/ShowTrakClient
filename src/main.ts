@@ -104,6 +104,7 @@ import { Main, settleIdentity, stopService } from './main/service-lifecycle';
 import { Manager as ScriptManager } from './Modules/ScriptManager';
 import { Manager as Elevation } from './Modules/Elevation';
 import { Manager as Terminal } from './Modules/Terminal';
+import { Manager as RemoteDesktop } from './Modules/RemoteDesktop';
 import { DisposeAll as DisposePowerShellHosts } from './Modules/PowerShell';
 import { Configure as ConfigureTray, createTray } from './main/tray';
 
@@ -168,6 +169,13 @@ app.whenReady().then(async () => {
 
   registerIpcHandlers();
 
+  // The one time a window opens by itself: somebody at this machine was turning on
+  // Remote Desktop a moment ago, and macOS had this app restart for it.
+  if (RemoteDesktop.ResumeSetup()) {
+    openConfigureWindow('access');
+    app.focus({ steal: true });
+  }
+
   // Whether anything can be run as administrator here is asked of the system
   // in the background; the server is told when the answer is in.
   try {
@@ -215,6 +223,12 @@ app.on('before-quit', () => {
     if (Terminal.EndForQuit()) hadShellsAtQuit = true;
   } catch (Err) {
     Logger.warn('Failed to end the Live Terminal session during quit', String(Err));
+  }
+  // Nor does anybody go on seeing this screen.
+  try {
+    RemoteDesktop.EndForQuit();
+  } catch (Err) {
+    Logger.warn('Failed to end the Remote Desktop session during quit', String(Err));
   }
   // The administrator helper is let go: it ends once it has passed that on.
   try {

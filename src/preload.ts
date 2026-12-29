@@ -36,6 +36,14 @@ const INVOKE_CHANNEL_LIST = [
   'AppUpdate:Install',
   'AppUpdate:SetChannel',
   'Terminal:SetAllowed',
+  'RemoteDesktop:SetMode',
+  'RemoteDesktop:OpenPermission',
+  'RemoteDesktop:Check',
+  'RemoteDesktop:TestPicture',
+  'RemoteDesktop:RestartForSetup',
+  'RemoteDesktop:EndSetup',
+  'RemoteDesktop:InstallService',
+  'RemoteDesktop:RemoveService',
   'Elevation:Install',
   'Elevation:Remove',
   'Network:Usage',
@@ -48,6 +56,7 @@ const SUBSCRIBE_CHANNEL_LIST = [
   'ServerRecoveryStatus',
   'ServerLinkStatus',
   'ElevationStatus',
+  'RemoteDesktopStatus',
 ] as const;
 
 type _InvokeChannelsMatch = AssertTrue<ChannelListCheck<InvokeChannel, typeof INVOKE_CHANNEL_LIST>>;
@@ -105,6 +114,15 @@ const API: ClientPreloadAPI = {
   SetUpdateChannel: async (Channel) => invoke('AppUpdate:SetChannel', Channel),
   InstallAppUpdate: async () => invoke('AppUpdate:Install'),
   SetTerminalAllowed: async (Allowed) => invoke('Terminal:SetAllowed', Allowed),
+  SetRemoteDesktopMode: async (Mode) => invoke('RemoteDesktop:SetMode', Mode),
+  OpenRemoteDesktopPermission: async (Permission, Setup) =>
+    invoke('RemoteDesktop:OpenPermission', Permission, Setup),
+  CheckRemoteDesktop: async () => invoke('RemoteDesktop:Check'),
+  TestRemoteDesktopPicture: async () => invoke('RemoteDesktop:TestPicture'),
+  RestartForRemoteDesktopSetup: async (Setup) => invoke('RemoteDesktop:RestartForSetup', Setup),
+  EndRemoteDesktopSetup: async () => invoke('RemoteDesktop:EndSetup'),
+  InstallRemoteDesktopService: async () => invoke('RemoteDesktop:InstallService'),
+  RemoveRemoteDesktopService: async () => invoke('RemoteDesktop:RemoveService'),
   InstallAdministratorHelper: async () => invoke('Elevation:Install'),
   RemoveAdministratorHelper: async () => invoke('Elevation:Remove'),
   GetNetworkUsage: async () => invoke('Network:Usage'),
@@ -113,6 +131,7 @@ const API: ClientPreloadAPI = {
   OnServerRecoveryStatus: (cb) => subscribe('ServerRecoveryStatus', cb),
   OnServerLinkStatus: (cb) => subscribe('ServerLinkStatus', cb),
   OnElevationStatus: (cb) => subscribe('ElevationStatus', cb),
+  OnRemoteDesktopStatus: (cb) => subscribe('RemoteDesktopStatus', cb),
   SetProfile: (Callback) => subscribe('SetProfile', Callback),
 };
 

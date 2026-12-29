@@ -6,6 +6,7 @@
 //   src/UI/js/app/main.ts               -> dist/UI/js/app/main.js
 //   src/UI/js/app/identify-overlay.ts   -> dist/UI/js/app/identify-overlay.js
 //   src/UI/js/app/launch-countdown.ts   -> dist/UI/js/app/launch-countdown.js
+//   src/UI/js/app/remote-desktop-capture.ts -> dist/UI/js/app/remote-desktop-capture.js
 //
 // Type-checking is performed separately by `tsc --noEmit` against
 // tsconfig.renderer.json; esbuild only transpiles+bundles.
@@ -40,6 +41,12 @@ const BUNDLES = [
     name: 'Launch countdown overlay',
     entry: path.join(ROOT, 'src', 'UI', 'js', 'app', 'launch-countdown.ts'),
     outfile: path.join(ROOT, 'dist', 'UI', 'js', 'app', 'launch-countdown.js'),
+    keepNames: false,
+  },
+  {
+    name: 'Remote Desktop capture',
+    entry: path.join(ROOT, 'src', 'UI', 'js', 'app', 'remote-desktop-capture.ts'),
+    outfile: path.join(ROOT, 'dist', 'UI', 'js', 'app', 'remote-desktop-capture.js'),
     keepNames: false,
   },
 ];

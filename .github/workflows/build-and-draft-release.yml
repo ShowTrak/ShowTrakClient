@@ -77,6 +77,9 @@ jobs:
       # Live Terminal), which has no prebuilt Linux binary: packaging stops
       # without it.
       linux_packages: libudev-dev build-essential python3
+      # Remote Desktop's own program is written in Rust and built while
+      # packaging (native/remote-desktop, scripts/build-native.js).
+      rust_toolchain: 1.101.0
       # Released only when the cross-repo end-to-end checks pass, with this
       # commit as the Client and the Server it will be used with.
       e2e: client

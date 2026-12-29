@@ -3,19 +3,22 @@ const assert = require('node:assert/strict');
 const Module = require('node:module');
 const path = require('node:path');
 
-const { loadWithMocks, createSilentLogger } = require('./test-helpers');
+const { loadWithMocks, createNoRemoteDesktop, createSilentLogger } = require('./test-helpers');
 
 // Covers src/uninstall-main.ts, what the app does when the Windows uninstaller
 // starts it to clear up, and that src/entry.ts starts it for that and nothing else.
 
 const DIST = path.join(__dirname, '..', 'dist');
-const JOBS = ['./main', './helper-main', './uninstall-main'];
-const settle = () => new Promise((Resolve) => setImmediate(Resolve));
+const JOBS = ['./main', './helper-main', './uninstall-main', './remote-desktop-host-main'];
+const settle = async () => {
+  for (let Turn = 0; Turn < 3; Turn += 1) await new Promise(setImmediate);
+};
 
-function load({ removal }) {
+function load({ removal, service = async () => {} }) {
   const Calls = [];
   const Warned = [];
   const Switches = [];
+  const Limits = [];
   let shortcutsRemoved;
   loadWithMocks(path.join(DIST, 'uninstall-main.js'), {
     electron: {
@@ -35,6 +38,12 @@ function load({ removal }) {
     './Modules/Logger': {
       CreateLogger: () => createSilentLogger({ warn: (...Args) => Warned.push(Args) }),
     },
+    './Modules/RemoteDesktop': createNoRemoteDesktop({
+      RemoveServiceForUninstall: (Limit) => {
+        Limits.push(Limit);
+        return service();
+      },
+    }),
     './Modules/Elevation': {
       Manager: {
         RemoveForUninstall: () => {
@@ -45,12 +54,13 @@ function load({ removal }) {
       },
     },
   });
-  return { Calls, Warned, Switches, finishShortcuts: () => shortcutsRemoved() };
+  return { Calls, Warned, Switches, Limits, finishShortcuts: () => shortcutsRemoved() };
 }
 
 test('the shortcuts and the helper go side by side, and the app quits once both are done', async () => {
   let finishHelper;
   const H = load({ removal: new Promise((Resolve) => (finishHelper = Resolve)) });
+  await settle();
   assert.deepEqual(H.Calls, ['shortcuts', 'helper']);
   H.finishShortcuts();
   await settle();
@@ -71,6 +81,34 @@ test('a helper that cannot be removed does not stop the uninstall', async () => 
   await settle();
   assert.deepEqual(H.Calls.slice(2), ['shutdown', 'quit']);
   assert.match(String(H.Warned[0]), /left behind.*Task Scheduler refused/);
+});
+
+test('the desktop service goes before the helper it may need, and leaves the helper time', async () => {
+  let finishService;
+  const H = load({
+    removal: Promise.resolve(),
+    service: () => new Promise((Resolve) => (finishService = Resolve)),
+  });
+  H.finishShortcuts();
+  await settle();
+  assert.deepEqual(H.Calls, ['shortcuts'], 'the helper is still needed');
+  assert.ok(H.Limits[0] <= 5000);
+  finishService();
+  await settle();
+  assert.deepEqual(H.Calls, ['shortcuts', 'helper', 'shutdown', 'quit']);
+});
+
+test('a desktop service that cannot be removed does not keep the helper', async () => {
+  const H = load({
+    removal: Promise.resolve(),
+    service: async () => {
+      throw new Error('no administrator rights');
+    },
+  });
+  H.finishShortcuts();
+  await settle();
+  assert.deepEqual(H.Calls, ['shortcuts', 'helper', 'shutdown', 'quit']);
+  assert.match(String(H.Warned[0]), /desktop service was left behind.*no administrator rights/);
 });
 
 test('nor does one that never answers: the uninstaller only waits ten seconds', async (t) => {
@@ -118,4 +156,7 @@ test('the command line decides which of its jobs the program does', (t) => {
   }
   assert.deepEqual(started('win32', '--administrator-helper'), ['helper-main']);
   assert.deepEqual(started('linux', '--squirrel-uninstall'), ['main']);
+  for (const System of ['darwin', 'linux']) {
+    assert.deepEqual(started(System, '--remote-desktop-host'), ['remote-desktop-host-main']);
+  }
 });

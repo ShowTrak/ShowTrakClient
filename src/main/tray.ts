@@ -27,6 +27,7 @@ import { CreateLogger } from '../Modules/Logger';
 import { Manager as AppDataManager } from '../Modules/AppData';
 import { Manager as ScriptManager } from '../Modules/ScriptManager';
 import { Manager as Terminal } from '../Modules/Terminal';
+import { Manager as RemoteDesktop } from '../Modules/RemoteDesktop';
 import { Manager as Elevation, NO_PROMPT_ERROR } from '../Modules/Elevation';
 import { ErrorMessage } from '../Modules/Utils';
 import {
@@ -156,6 +157,21 @@ function buildTrayTerminalMenuItems(): MenuItemConstructorOptions[] {
       label: 'End Terminal Session',
       click: () => {
         Terminal.CloseAll('ended-on-client');
+      },
+    },
+    { type: 'separator' },
+  ];
+}
+
+// The same while the server is looking at this machine's screen.
+function buildTrayRemoteDesktopMenuItems(): MenuItemConstructorOptions[] {
+  if (RemoteDesktop.ActiveCount() === 0) return [];
+  return [
+    { label: 'Remote Desktop session open', enabled: false },
+    {
+      label: 'End Remote Desktop Session',
+      click: () => {
+        RemoteDesktop.CloseAll('ended-on-client');
       },
     },
     { type: 'separator' },
@@ -307,6 +323,7 @@ function buildTrayElevationMenuItems(): MenuItemConstructorOptions[] {
 function buildTrayContextMenuTemplate(): MenuItemConstructorOptions[] {
   return [
     ...buildTrayTerminalMenuItems(),
+    ...buildTrayRemoteDesktopMenuItems(),
     {
       label: 'Configure',
       click: async () => {
@@ -386,11 +403,27 @@ function createTray(): boolean {
 
 const TRAY_TOOLTIP = 'ShowTrak Client Service';
 
+// The sessions the server has open here, as the tooltip names them.
+const openSessions = new Set<'Live Terminal' | 'Remote Desktop'>();
+
 // The tooltip says so while the server has a terminal open here.
 function setTrayTerminalActive(Active: boolean): void {
+  noteTraySession('Live Terminal', Active);
+}
+
+// ...or is looking at the screen.
+function setTrayRemoteDesktopActive(Active: boolean): void {
+  noteTraySession('Remote Desktop', Active);
+}
+
+function noteTraySession(Name: 'Live Terminal' | 'Remote Desktop', Active: boolean): void {
+  if (Active) openSessions.add(Name);
+  else openSessions.delete(Name);
   if (!tray) return;
   try {
-    tray.setToolTip(Active ? `${TRAY_TOOLTIP} - Live Terminal session open` : TRAY_TOOLTIP);
+    tray.setToolTip(
+      [TRAY_TOOLTIP, ...[...openSessions].map((Open) => `${Open} session open`)].join(' - ')
+    );
   } catch (Err) {
     Logger.warn('Failed to update the tray tooltip', String(Err));
   }
@@ -418,5 +451,6 @@ export {
   getTrayImage,
   hasTray,
   refreshTrayContextMenu,
+  setTrayRemoteDesktopActive,
   setTrayTerminalActive,
 };

@@ -1,0 +1,180 @@
+# showtrak-desktop
+
+The part of Remote Desktop that Electron cannot be, as one small program:
+
+- **Windows:** the whole picture source. It captures the screen, compresses it, sends
+  it to ShowTrak Server and replays the mouse and keyboard that come back. An optional
+  service does the same on UAC prompts and the lock screen.
+- **macOS and Linux (X11):** only the mouse and keyboard. Electron does the picture.
+
+It is started for a session and ends with it. Nothing of it runs in between, and it
+never shows anything on the screen.
+
+The messages are described in `docs/remote-desktop.md` of ShowTrak-Protocol. This file
+is about the program itself.
+
+## Commands
+
+| Command                                                 | System       | What it does                                       |
+| ------------------------------------------------------- | ------------ | -------------------------------------------------- |
+| `input`                                                 | macOS, Linux | Replays input from standard input                  |
+| `session`                                               | Windows      | One session, as the signed-in user                 |
+| `session --service`                                     | Windows      | The same, run by the desktop service               |
+| `service status`                                        | Windows      | One JSON line. Needs no rights                     |
+| `service install --certificate-file <pem> --user <sid>` | Windows      | Needs an administrator. Also updates an old one    |
+| `service uninstall`                                     | Windows      | Needs an administrator, or the user it is for      |
+| `release`                                               | Windows      | Lets go of every key and button that is down       |
+| `probe`                                                 | Windows      | Lists monitors, cards and encoders, and times them |
+| `version`                                               | all          | Prints the version                                 |
+
+`service run` and `service worker` are for the service itself.
+
+Exit codes: 0 it did what it was asked (a session that failed says so in its `exit`
+line), 1 it failed, 2 wrong arguments, 5 it needs an administrator. Standard error is
+for the log. It never holds the token, keys, text or anything from the picture.
+
+`service uninstall` without an administrator asks the service to remove itself, which it
+does for the user it was installed for. `release` is what the Client runs when `session`
+ended without its `exit` line: it was killed, so nothing let go of the keys.
+
+A `stop` line may carry the `reason` that the session then ends with, such as
+`{"t":"stop","reason":"disabled"}`. Without one it is `closed`.
+
+`service status` prints
+
+```json
+{
+  "t": "service",
+  "state": "installed",
+  "version": "1.0.0",
+  "programVersion": "1.0.0",
+  "certificateSha256": "8ae4...",
+  "user": "S-1-5-21-...",
+  "running": false
+}
+```
+
+or `"state": "not-installed"` with only `programVersion`. `version` is that of the
+installed service, `programVersion` that of the program that was asked: when they
+differ, install again. The same goes for another `certificateSha256` (of the DER bytes)
+than that of the server's certificate. `running` is `null` when Windows does not say.
+
+`session --service` goes on as an ordinary session when the service is missing, does
+not answer or belongs to another server. It says so on standard error.
+
+## Building
+
+```sh
+cargo build --release --target <target>
+cargo test
+cargo clippy --all-targets -- -D warnings
+```
+
+Released targets are `x86_64-pc-windows-msvc`, `aarch64-apple-darwin`,
+`x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`. On Linux
+`x86_64-pc-windows-gnu` builds a Windows program too (needs `gcc-mingw-w64-x86-64`),
+and clippy for that target checks the Windows code. `cargo xwin build --release --target
+x86_64-pc-windows-msvc` ([cargo-xwin](https://github.com/rust-cross/cargo-xwin), needs
+`llvm`) builds the released kind on Linux.
+
+`build.rs` gives the Windows program its version resource, without which a UAC prompt
+only shows a file name.
+
+`../../scripts/build-native.js` builds the right one while packaging, or takes it from
+`prebuilt/<platform>-<arch>/`.
+
+The colour conversion shaders are compiled ahead, so that Windows' shader compiler is
+not needed on the client. After changing `src/win/shaders/convert.hlsl`, run
+`compile.ps1` beside it on any Windows machine and keep the three `.cso` files.
+
+## How a Windows session works
+
+Three threads: one reads standard input, one owns the connection and replays input, one
+captures and compresses. Input never waits for the picture.
+
+- **Capture** is Desktop Duplication, which waits quietly while nothing changes. Where
+  Windows refuses that, it is GDI, which has to look 5 times a second at rest and 33
+  times a second while something moves.
+- **Conversion** to the preset's size and to BT.709 runs on the graphics card, or in
+  memory where there is none. Only the parts that changed are converted there.
+- **Compression** is H.264 through Media Foundation: the card's encoder first, then
+  Microsoft's own on the processor. Media Foundation is only loaded for a session, so
+  the program also starts on an N edition of Windows, which may lack it.
+- **Pace:** a frame is only sent while the operator keeps up, and a last sharp one is
+  sent when the picture comes to rest.
+- **Priority** is below normal, for the graphics card too. The show goes first.
+
+A plain session cannot see UAC prompts or the lock screen (`state` with
+`visible: false`). While a program that runs as administrator is in front, Windows drops
+all of its input, the mouse too, without saying so: `state` then has `elevated: true`.
+
+Windows ignores a replayed Win+L, so the program locks the machine itself.
+
+## The desktop service
+
+`ShowTrakDesktop`, started by the Client for a session. It stops by itself about three
+seconds after the last one.
+
+It runs as the system account, so what matters most is that no other program on the
+machine can use it to gain rights:
+
+- The program is a copy in `C:\Program Files\ShowTrak Remote Desktop`. Only
+  administrators can write there, and that is also where the certificate and the record
+  of the installation are. The path is quoted in the service's command line.
+- Libraries are only looked for in System32, and the C runtime is built in.
+- Only the user it was installed for can start it or open its pipe, and only from the
+  machine itself. Anybody signed in may ask for its status. Only administrators can
+  change, stop or remove it.
+- Everything said on the pipe is checked value by value. It can name an address to
+  call, a monitor and a preset, withdraw control, and ask the service to remove itself.
+  There is no message for input, a program or a file.
+- The service only talks to a server that proves over TLS to hold the certificate
+  recorded at the installation, byte for byte. Mouse, keyboard and Ctrl+Alt+Del are
+  taken from that connection alone.
+- The pipe's user side checks that the other end is the service's own process before it
+  sends the token.
+- The service only holds the privileges it takes to start its worker. The worker is
+  tied to it and ends when it does.
+
+Installing sets the Windows policy that lets services press Ctrl+Alt+Del
+(`SoftwareSASGeneration`). Uninstalling puts it back as it was, and removes everything
+else, also while a session is open.
+
+The user it was installed for can have it removed without a UAC prompt, so uninstalling
+the Client leaves nothing behind. The service then deletes itself; its running program
+is moved to `C:\Windows\Temp` first, where that user may delete that one file.
+
+Whoever approves the installation trusts the program and the certificate file they were
+given. Both come from folders the user can write to.
+
+## Known limits
+
+- macOS and Linux: if the program itself is killed, keys that were held down stay down
+  until they are pressed again. Every other ending releases them.
+- The service shows the session at the machine's own screen. After switching to another
+  user, a running session says that the screen is not visible.
+- X11 only: under Wayland the input reaches XWayland programs at most.
+- `Power`, `Sleep` and `WakeUp` are not replayed.
+
+## Testing without ShowTrak Server
+
+```sh
+node test-server/server.js --host <this machine's address> --port 23450
+```
+
+It prints the `start` line and writes it to `test-server/out/start.json`. Give that line
+to `showtrak-desktop session` and keep its standard input open. The server checks every
+message against the contract and prints `PROBLEM` for what is wrong, saves the picture as
+`out/stream.h264` for ffmpeg, and takes words on its standard input: `control on`,
+`move 0.5 0.5`, `click 0.1 0.1`, `type hello`, `keys Control+Shift+Escape`, `sas`,
+`preset low`, `delay 250`, `acks off`, `measure`, `latency 10`, `stop`.
+
+`input` can be tried by hand:
+
+```sh
+printf '%s\n' '{"t":"init","bounds":{"x":0,"y":0,"width":1920,"height":1080}}' \
+  '{"t":"input","events":[{"t":"m","x":0.5,"y":0.5}]}' | showtrak-desktop input
+```
+
+On a machine with a graphics card, `showtrak-desktop probe` shows which encoder a session
+would use and how long a frame takes each way.

@@ -17,9 +17,10 @@ import { Manager as BroadcastManager } from '../Modules/Broadcast';
 import { Manager as IdentifyOverlay } from '../Modules/IdentifyOverlay';
 import { Manager as ProfileManager } from '../Modules/ProfileManager';
 import { Manager as Elevation } from '../Modules/Elevation';
+import { Manager as RemoteDesktop } from '../Modules/RemoteDesktop';
 import { ReadIdentityToken } from '../Modules/Utils';
 import { PushToRenderer } from './renderer-bus';
-import { refreshTrayContextMenu, setTrayTerminalActive } from './tray';
+import { refreshTrayContextMenu, setTrayRemoteDesktopActive, setTrayTerminalActive } from './tray';
 import { RunLaunchActions } from './launch-actions';
 import { sendRecoveryStatus } from './recovery-status';
 import { noteServerLink } from './server-link-status';
@@ -154,6 +155,18 @@ function registerBroadcastBridge(): void {
   BroadcastManager.on('TerminalSessionsChanged', (Count) => {
     refreshTrayContextMenu();
     setTrayTerminalActive(Count > 0);
+  });
+
+  BroadcastManager.on('RemoteDesktopSessionsChanged', (Count) => {
+    refreshTrayContextMenu();
+    setTrayRemoteDesktopActive(Count > 0);
+  });
+
+  // The preference, a permission or the desktop service changed: the config
+  // window shows it. (The socket layer tells the server, on its own
+  // subscription.)
+  BroadcastManager.on('RemoteDesktopChanged', () => {
+    PushToRenderer('RemoteDesktopStatus', RemoteDesktop.Status());
   });
 
   // Whether things here can run as administrator changed: the config window

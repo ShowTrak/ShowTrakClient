@@ -10,6 +10,7 @@ import {
   _internal as IdentityInternal,
   type DisplayIdentity,
 } from './identity';
+import { ScreenNumberAt, SessionIDOf } from './screen-number';
 import type { MonitorPosition } from './windows-layout';
 
 const Logger = CreateLogger('DisplayMonitor');
@@ -93,11 +94,11 @@ const Internal = {
     return {
       // Runtime handle from Electron. NOT stable across reboots - kept only for
       // matching against the OS identity list and as a last-resort fallback id.
-      SessionID: String(Display.id),
+      SessionID: SessionIDOf(Display),
       // 1-based position in Electron's display enumeration. This is the same
       // number the Identify overlay paints on each screen, so operators can
       // correlate a physical monitor with the list shown on the server.
-      ScreenNumber: Number(Index) + 1,
+      ScreenNumber: ScreenNumberAt(Index),
       // Populated later by ApplyStableIdentities(); defaults to the session id so
       // the feature still works when hardware identity is unavailable.
       DisplayID: `session:${Display.id}`,

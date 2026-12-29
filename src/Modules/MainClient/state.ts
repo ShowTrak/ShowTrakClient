@@ -60,6 +60,8 @@ class MainClientState {
   reportTerminalAvailability: (() => void) | null = null;
   // The same for running things as administrator (see ../Elevation).
   reportElevationAvailability: (() => void) | null = null;
+  // The same for this machine's screen (see ../RemoteDesktop).
+  reportRemoteDesktopAvailability: (() => void) | null = null;
   // Fetches the scripts again over the connection in use (see ConnectVia). Null
   // while there is none.
   resyncScripts: (() => Promise<void>) | null = null;

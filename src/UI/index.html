@@ -8,6 +8,7 @@
     />
     <title>ShowTrak Client</title>
     <link rel="stylesheet" href="./index.css" />
+    <link rel="stylesheet" href="./remote-desktop-setup.css" />
   </head>
   <!--
     The Configure window: one row of tabs over one panel of labelled settings,
@@ -255,6 +256,70 @@
               <div id="TERMINAL_HINT" class="hint"></div>
             </div>
 
+            <div class="label label-control" id="REMOTE_DESKTOP_LABEL">Remote Desktop:</div>
+            <div class="value">
+              <div class="segmented" role="radiogroup" aria-labelledby="REMOTE_DESKTOP_LABEL">
+                <button
+                  id="BTN_REMOTE_DESKTOP_CONTROL"
+                  type="button"
+                  role="radio"
+                  data-remote-desktop="control"
+                >
+                  Remote Control
+                </button>
+                <button
+                  id="BTN_REMOTE_DESKTOP_VIEW"
+                  type="button"
+                  role="radio"
+                  data-remote-desktop="view"
+                >
+                  View Only
+                </button>
+                <button type="button" role="radio" data-remote-desktop="off">Disabled</button>
+              </div>
+              <div id="REMOTE_DESKTOP_HINT" class="hint"></div>
+              <div id="REMOTE_DESKTOP_ERROR" class="hint hint-error" role="alert" hidden></div>
+            </div>
+
+            <!-- On, but macOS took a permission away -->
+            <div id="REMOTE_DESKTOP_ATTENTION_LABEL" class="label label-control" hidden>
+              Permissions:
+            </div>
+            <div id="REMOTE_DESKTOP_ATTENTION" class="value" hidden>
+              <div class="control-row">
+                <span class="status" data-tone="danger">
+                  <span class="dot" aria-hidden="true"></span>
+                  <span class="status-label">Needs attention</span>
+                </span>
+                <button id="BTN_REMOTE_DESKTOP_ATTENTION" type="button" class="btn btn-primary">
+                  Fix This...
+                </button>
+              </div>
+            </div>
+
+            <!-- Windows -->
+            <div id="REMOTE_DESKTOP_SERVICE_LABEL" class="label label-control" hidden>
+              Desktop Service:
+            </div>
+            <div id="REMOTE_DESKTOP_SERVICE" class="value" hidden>
+              <div class="control-row">
+                <span id="REMOTE_DESKTOP_SERVICE_STATUS" class="status">
+                  <span class="dot" aria-hidden="true"></span>
+                  <span id="REMOTE_DESKTOP_SERVICE_BADGE" class="status-label">Checking</span>
+                </span>
+                <button
+                  id="BTN_REMOTE_DESKTOP_SERVICE_INSTALL"
+                  type="button"
+                  class="btn btn-primary"
+                  hidden
+                ></button>
+                <button id="BTN_REMOTE_DESKTOP_SERVICE_REMOVE" type="button" class="btn" hidden>
+                  Remove Service
+                </button>
+              </div>
+              <div id="REMOTE_DESKTOP_SERVICE_HINT" class="hint"></div>
+            </div>
+
             <div class="label label-control">Run as Administrator:</div>
             <div class="value">
               <div class="control-row">
@@ -408,6 +473,73 @@
         <button id="BTN_STOP_SERVICE_CONFIRM" type="button" class="btn btn-danger">
           Stop Service
         </button>
+      </div>
+    </dialog>
+
+    <!-- Turning on Remote Desktop where it takes an approval at this machine, one
+         step at a time (js/app/remote-desktop-setup.ts) -->
+    <dialog
+      id="REMOTE_DESKTOP_SETUP"
+      class="dialog setup"
+      aria-labelledby="SETUP_TITLE"
+      aria-describedby="SETUP_TEXT"
+    >
+      <div id="SETUP_BODY" class="setup-body">
+        <div id="SETUP_PROGRESS" class="setup-progress"></div>
+        <h2 id="SETUP_TITLE" tabindex="-1"></h2>
+        <p id="SETUP_TEXT"></p>
+        <div class="setup-step">
+          <!-- Drawn, not a picture of the system's own window: it differs between versions -->
+          <div id="SETUP_DRAWING" class="drawing" aria-hidden="true">
+            <div class="drawing-bar">
+              <span id="SETUP_DRAWING_TITLE"></span>
+            </div>
+            <div class="drawing-list">
+              <div class="drawing-row">
+                <i class="drawing-icon"></i><i class="drawing-name"></i>
+              </div>
+              <div class="drawing-row is-ours">
+                <img class="drawing-icon" src="../images/ui-icon.png" alt="" />
+                <b>ShowTrak Client</b>
+                <i class="drawing-switch"></i>
+              </div>
+              <div class="drawing-row">
+                <i class="drawing-icon"></i><i class="drawing-name"></i>
+              </div>
+              <div class="drawing-tools"><b>+</b><span>-</span></div>
+            </div>
+            <div class="drawing-choice">
+              <span>Choose Apps</span>
+              <b>Bypass System Protections</b>
+            </div>
+            <div class="drawing-prompt">
+              <div>Do you want to allow this app to make changes to your device?</div>
+              <div class="drawing-answers"><b>Yes</b><span>No</span></div>
+            </div>
+          </div>
+        </div>
+        <p id="SETUP_HELP" class="setup-help"></p>
+        <p id="SETUP_ERROR" class="hint-error" role="alert" hidden></p>
+        <div class="setup-waiting" role="status">
+          <span id="SETUP_WAITING_TEXT" class="setup-waiting-text" hidden></span>
+        </div>
+        <div id="SETUP_RESTART" class="setup-restart" hidden>
+          <span id="SETUP_RESTART_TEXT"></span>
+          <button
+            id="BTN_SETUP_RESTART"
+            type="button"
+            class="btn"
+            title="Goes offline for a moment, and runs any launch script again"
+          >
+            Restart ShowTrak Client
+          </button>
+        </div>
+      </div>
+      <div class="dialog-actions">
+        <button id="BTN_SETUP_VIEW" type="button" class="btn setup-aside" hidden></button>
+        <button id="BTN_SETUP_CANCEL" type="button" class="btn">Cancel</button>
+        <button id="BTN_SETUP_SKIP" type="button" class="btn" hidden></button>
+        <button id="BTN_SETUP_NEXT" type="button" class="btn btn-primary"></button>
       </div>
     </dialog>
 

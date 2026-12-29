@@ -8,6 +8,7 @@ import os from 'os';
 
 import type { IdentifyOverlayDetails, IdentifyOverlayQuery } from '@showtrak/protocol/client';
 import type { IdentifyOverlayPayload } from '../../types/client';
+import { ScreenNumberAt } from '../DisplayMonitor/screen-number';
 import { CreateLogger } from '../Logger';
 import { CreateOverlayWindow, DEFAULT_OVERLAY_WEB_PREFERENCES } from '../OverlayWindow';
 import { ToQueryString } from '../Utils';
@@ -102,7 +103,7 @@ export const Manager = {
         const NativeWidth = Math.max(1, Math.round(Number(Bounds.width) * ScaleFactor) || 800);
         const NativeHeight = Math.max(1, Math.round(Number(Bounds.height) * ScaleFactor) || 600);
         const WindowBounds = WorkAreaBounds;
-        const ScreenIndex = displayIndex + 1;
+        const ScreenIndex = ScreenNumberAt(displayIndex);
         const ResolutionLabel = `Screen ${ScreenIndex} (${NativeWidth}x${NativeHeight})`;
         const win = CreateOverlayWindow({
           Bounds: WindowBounds,

@@ -4,5 +4,6 @@ dist/
 dist-test/
 shared/
 build/
+native/
 logs/
 **/*.lock

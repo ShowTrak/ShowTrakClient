@@ -11,9 +11,12 @@ import type { Connection } from './state';
 export interface AvailabilityReports {
   ReportTerminal: () => void;
   ReportElevation: () => void;
+  ReportRemoteDesktop: () => void;
 }
 
-export function RegisterLiveTerminal(Ctx: Connection): AvailabilityReports {
+export function RegisterLiveTerminal(
+  Ctx: Connection
+): Pick<AvailabilityReports, 'ReportTerminal' | 'ReportElevation'> {
   const { Socket: ActiveSocket, Secure, IsCurrent } = Ctx;
 
   // --- Live Terminal (see ../Terminal) -------------------------------------

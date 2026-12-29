@@ -1,0 +1,326 @@
+/**
+ * @fileoverview
+ * The hidden page of the Remote Desktop capture host (macOS, Linux on X11):
+ * captures one monitor and compresses it, and hands each frame to the main
+ * process, which holds the connection to the server.
+ *
+ * Which monitor is not decided here: the page asks for a screen, and the main
+ * process answers with the one the session is for
+ * (src/Modules/RemoteDesktop/host/picture.ts). When a frame may be compressed is
+ * decided by ./lib/remote-desktop-pacer.
+ *
+ * On Linux the capture delivers every frame whether or not anything changed, so
+ * each is compared with the one before it: a still screen costs that comparison,
+ * and sends nothing.
+ */
+import type { CaptureSettings, ToCapturePage } from '../../types/remote-desktop-capture';
+import { Pacer, SamePixels } from './lib/remote-desktop-pacer';
+
+const API = window.RemoteDesktopCaptureAPI!;
+const Pace = new Pacer();
+
+let Settings: CaptureSettings | null = null;
+let Track: MediaStreamTrack | null = null;
+let Encoder: VideoEncoder | null = null;
+let Hardware = false;
+/** Set once hardware compression has failed here: not tried again in this session. */
+let SoftwareOnly = false;
+/** The newest picture, kept for when there is room for it and to send again. */
+let Latest: VideoFrame | null = null;
+/** While the encoder is being replaced or set differently. */
+let Changing = false;
+/**
+ * Until when a picture of the size before the last change is left alone: one of
+ * the new size is on its way, and each of the two would be sent in full.
+ */
+let NewSizeUntil = 0;
+const NEW_SIZE_MS = 500;
+/** A hardware encoder has had a frame this long: time to ask whether it is coming. */
+const LEFT_OUT_MS = 100;
+let Stopped = false;
+let LastTimestamp = 0;
+let Timer: number | undefined;
+
+/** When each frame in the encoder was handed to it. */
+const SubmittedAt = new Map<number, number>();
+let LeftOutTimer: number | undefined;
+let Counted = { Sent: 0, Skipped: 0, EncodeMs: 0 };
+let StatsTimer: number | undefined;
+
+function Fail(What: string, Err: unknown): void {
+  if (Stopped) return;
+  const Reason = Err instanceof Error ? Err.message : String(Err);
+  API.Send({ t: 'failed', Error: `${What}: ${Reason}` });
+  Stop();
+}
+
+function Stop(): void {
+  Stopped = true;
+  clearTimeout(Timer);
+  clearTimeout(StatsTimer);
+  clearTimeout(LeftOutTimer);
+  Track?.stop();
+  if (Encoder && Encoder.state !== 'closed') Encoder.close();
+  Latest?.close();
+  Latest = null;
+}
+
+// ---- Figures --------------------------------------------------------------------
+
+/** Once a second while there is something to count, and no timer otherwise. */
+function Count(What: Partial<typeof Counted>): void {
+  Counted.Sent += What.Sent ?? 0;
+  Counted.Skipped += What.Skipped ?? 0;
+  Counted.EncodeMs += What.EncodeMs ?? 0;
+  StatsTimer ??= window.setTimeout(() => {
+    StatsTimer = undefined;
+    const { Sent, Skipped, EncodeMs } = Counted;
+    Counted = { Sent: 0, Skipped: 0, EncodeMs: 0 };
+    API.Send({
+      t: 'stats',
+      Stats: { Sent, Skipped, EncodeMs: Sent ? Math.round((EncodeMs / Sent) * 10) / 10 : 0 },
+    });
+  }, 1000);
+}
+
+// ---- Compression ----------------------------------------------------------------
+
+function ConfigFor(For: CaptureSettings, Acceleration: HardwareAcceleration): VideoEncoderConfig {
+  return {
+    codec: For.Codec,
+    width: For.Width,
+    height: For.Height,
+    framerate: For.Fps,
+    bitrate: For.Bitrate,
+    // A ceiling that is kept: the variable mode puts quality before it.
+    bitrateMode: 'constant',
+    latencyMode: 'realtime',
+    // Text and flat colour, not film.
+    contentHint: 'text',
+    hardwareAcceleration: Acceleration,
+    // Annex B: every key frame then carries what decoding needs to start.
+    avc: { format: 'annexb' },
+  };
+}
+
+async function PickConfig(For: CaptureSettings): Promise<VideoEncoderConfig> {
+  for (const Acceleration of ['prefer-hardware', 'no-preference'] as const) {
+    if (Acceleration === 'prefer-hardware' && SoftwareOnly) continue;
+    const Config = ConfigFor(For, Acceleration);
+    const { supported } = await VideoEncoder.isConfigSupported(Config);
+    if (!supported) continue;
+    Hardware = Acceleration === 'prefer-hardware';
+    return Config;
+  }
+  throw new Error('this machine cannot compress H.264');
+}
+
+function OnChunk(Chunk: EncodedVideoChunk): void {
+  const At = SubmittedAt.get(Chunk.timestamp) ?? performance.now();
+  for (const Earlier of SubmittedAt.keys()) {
+    if (Earlier <= Chunk.timestamp) SubmittedAt.delete(Earlier);
+  }
+  const Data = new Uint8Array(Chunk.byteLength);
+  Chunk.copyTo(Data);
+  const Seq = Pace.NoteOutput(Chunk.timestamp, Data.byteLength, performance.now());
+  API.Send({
+    t: 'frame',
+    Frame: { Seq, Key: Chunk.type === 'key', Timestamp: Chunk.timestamp, Data },
+  });
+  Count({ Sent: 1, EncodeMs: performance.now() - At });
+  Pump();
+}
+
+/**
+ * VideoToolbox leaves frames out when they would go over the bandwidth, and says
+ * nothing: waiting for them would be the end of the picture. Once everything has
+ * been asked for, what did not come out is not coming.
+ */
+function WatchLeftOut(): void {
+  if (!Hardware || LeftOutTimer !== undefined) return;
+  LeftOutTimer = window.setTimeout(() => {
+    LeftOutTimer = undefined;
+    const [Oldest] = SubmittedAt.values();
+    if (Oldest === undefined || Stopped || Changing || Encoder?.state !== 'configured') return;
+    if (performance.now() - Oldest < LEFT_OUT_MS) {
+      WatchLeftOut();
+      return;
+    }
+    const Asked = Encoder;
+    const Newest = LastTimestamp;
+    const Settle = (): void => {
+      // A new one starts with a clean slate (Apply).
+      if (Stopped || Changing || Encoder !== Asked) return;
+      for (const Timestamp of SubmittedAt.keys()) {
+        if (Timestamp <= Newest) SubmittedAt.delete(Timestamp);
+      }
+      const Skipped = Pace.NoteLeftOut(Newest);
+      if (Skipped) Count({ Skipped });
+      if (SubmittedAt.size) WatchLeftOut();
+      Pump();
+    };
+    // One that cannot any more says so to OnEncoderError.
+    Asked.flush().then(Settle, () => {});
+  }, LEFT_OUT_MS);
+}
+
+function OnEncoderError(Err: DOMException): void {
+  Encoder = null;
+  if (!Hardware || Stopped) {
+    Fail('The picture could not be compressed', Err);
+    return;
+  }
+  // The graphics card gave up (reset, or out of sessions): carry on without it.
+  SoftwareOnly = true;
+  if (Settings) void Apply(Settings);
+}
+
+/** Set the encoder for these settings, and say so before its first frame. */
+async function Apply(Next: CaptureSettings): Promise<void> {
+  Settings = Next;
+  // One at a time. The one under way sees that the settings are not its own any more.
+  if (Changing) return;
+  Changing = true;
+  try {
+    let Done: CaptureSettings | null = null;
+    while (!Stopped && (Done !== Settings || !Encoder)) {
+      const Wanted: CaptureSettings = Settings;
+      Track ??= await StartCapture(Wanted);
+      await Track.applyConstraints(ConstraintsFor(Wanted));
+      const Config = await PickConfig(Wanted);
+      if (Encoder?.state === 'configured') await Encoder.flush().catch(() => {});
+      Encoder ??= new VideoEncoder({ output: OnChunk, error: OnEncoderError });
+      Encoder.configure(Config);
+      SubmittedAt.clear();
+      Pace.Configure(Wanted.MaxUnacknowledged, Wanted.Fps, Wanted.Bitrate);
+      NewSizeUntil = performance.now() + NEW_SIZE_MS;
+      API.Send({
+        t: 'configured',
+        Configured: {
+          Codec: Wanted.Codec,
+          Width: Wanted.Width,
+          Height: Wanted.Height,
+          Encoder: EncoderName(),
+          Hardware,
+        },
+      });
+      Done = Wanted;
+    }
+  } catch (Err) {
+    Fail('The screen could not be captured', Err);
+  }
+  Changing = false;
+  Pump();
+}
+
+function EncoderName(): string {
+  if (!Hardware) return 'OpenH264';
+  return navigator.userAgent.includes('Macintosh') ? 'VideoToolbox' : 'VA-API';
+}
+
+function HasSize(Picture: VideoFrame, For: CaptureSettings): boolean {
+  // The capture rounds its own way.
+  return (
+    Math.abs(Picture.displayWidth - For.Width) <= 2 &&
+    Math.abs(Picture.displayHeight - For.Height) <= 2
+  );
+}
+
+/** Compress the newest picture if there is reason and room to, or wait until there is. */
+function Pump(): void {
+  clearTimeout(Timer);
+  if (Stopped || Changing || !Latest || Encoder?.state !== 'configured') return;
+  const Now = performance.now();
+  if (Now < NewSizeUntil && Settings && !HasSize(Latest, Settings)) {
+    Timer = window.setTimeout(Pump, NewSizeUntil - Now);
+    return;
+  }
+  const Next = Pace.Next(Now);
+  if (Next) {
+    // On the clock, and always later than the one before it, also for a picture
+    // that is sent again.
+    const Timestamp = Math.max(
+      LastTimestamp + 1,
+      Math.round((performance.timeOrigin + Now) * 1000)
+    );
+    LastTimestamp = Timestamp;
+    const Picture = new VideoFrame(Latest, { timestamp: Timestamp });
+    SubmittedAt.set(Timestamp, Now);
+    Pace.NoteSubmitted(Timestamp, Next.Key);
+    Encoder.encode(Picture, { keyFrame: Next.Key });
+    Picture.close();
+    WatchLeftOut();
+  }
+  const Wait = Pace.WaitMs(Now);
+  if (Wait !== null) Timer = window.setTimeout(Pump, Wait);
+}
+
+// ---- Capture --------------------------------------------------------------------
+
+function ConstraintsFor(For: CaptureSettings): MediaTrackConstraints {
+  return {
+    width: { max: For.Width },
+    height: { max: For.Height },
+    frameRate: { max: For.Fps },
+  };
+}
+
+async function StartCapture(For: CaptureSettings): Promise<MediaStreamTrack> {
+  const Stream = await navigator.mediaDevices.getDisplayMedia({
+    video: ConstraintsFor(For),
+    audio: false,
+  });
+  const Captured = Stream.getVideoTracks()[0]!;
+  Captured.addEventListener('ended', () => Fail('The capture ended', 'the system stopped it'));
+  void ReadPictures(Captured);
+  return Captured;
+}
+
+async function ReadPictures(Captured: MediaStreamTrack): Promise<void> {
+  // One, so that what is read is always the newest.
+  const Reader = new MediaStreamTrackProcessor({
+    track: Captured,
+    maxBufferSize: 1,
+  }).readable.getReader();
+  let Seen = new Uint8Array(0);
+  let Spare = new Uint8Array(0);
+  try {
+    for (;;) {
+      const { value: Picture, done } = await Reader.read();
+      if (done || Stopped) {
+        Picture?.close();
+        return;
+      }
+      const Size = Picture.allocationSize();
+      if (Spare.byteLength !== Size) Spare = new Uint8Array(Size);
+      await Picture.copyTo(Spare);
+      const Same = SamePixels(Spare, Seen);
+      if (Stopped || (Same && Latest)) {
+        Picture.close();
+        continue;
+      }
+      [Seen, Spare] = [Spare, Seen];
+      Latest?.close();
+      Latest = Picture;
+      if (Pace.NoteChange(performance.now())) Count({ Skipped: 1 });
+      Pump();
+    }
+  } catch (Err) {
+    Fail('The screen could not be captured', Err);
+  }
+}
+
+// ---- The main process -----------------------------------------------------------
+
+function OnMessage(Message: ToCapturePage): void {
+  if (Message.t === 'settings') void Apply(Message.Settings);
+  else if (Message.t === 'stop') Stop();
+  else {
+    if (Message.t === 'keyframe') Pace.WantKey();
+    else Pace.NoteProgress(Message.Acknowledged, Message.Written, performance.now());
+    Pump();
+  }
+}
+
+API.OnMessage(OnMessage);
+API.Send({ t: 'ready' });

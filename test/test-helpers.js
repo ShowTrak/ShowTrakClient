@@ -42,9 +42,19 @@ function withMocks(given = {}, run) {
   // answer differs between a developer's laptop and CI, where sudo needs no
   // password. A test that is about it passes its own; the module's own tests
   // load it directly and are not affected.
-  const mocks = Object.keys(given).some((key) => /(^|\/)Elevation$/.test(normalizeRequest(key)))
-    ? given
-    : { ...given, 'Modules/Elevation': createNoElevation() };
+  //
+  // The same for this machine's screen, whose preference is a file in the
+  // developer's own profile.
+  const mocks = { ...given };
+  for (const [name, create] of [
+    ['Elevation', createNoElevation],
+    ['RemoteDesktop', createNoRemoteDesktop],
+  ]) {
+    const isIt = new RegExp(`(^|/)${name}$`);
+    if (!Object.keys(given).some((key) => isIt.test(normalizeRequest(key)))) {
+      mocks[`Modules/${name}`] = create();
+    }
+  }
   // Precompute the normalised lookup once per withMocks call. Exact matches take
   // precedence so a test can still target one specific spelling if it needs to.
   const normalized = new Map();
@@ -206,6 +216,60 @@ function createSilentLogger(overrides = {}) {
   });
 }
 
+// Remote Desktop with no session open and nothing to offer. `Calls` is what was
+// asked of it.
+function createNoRemoteDesktop(overrides = {}) {
+  const Calls = [];
+  const Record =
+    (Name, Result) =>
+    (...Args) => {
+      Calls.push([Name, ...Args]);
+      return typeof Result === 'function' ? Result(...Args) : Result;
+    };
+  const Status = {
+    Mode: 'control',
+    Detail: '',
+    Supported: true,
+    Missing: { control: [], view: [] },
+    MacVersion: null,
+    Resume: null,
+    Service: null,
+  };
+  const Refusal = { Ok: false, Error: 'Remote Desktop is not available on this client' };
+  return {
+    Calls,
+    Manager: {
+      GetMode: () => 'control',
+      SetMode: Record('SetMode', (Mode) => ({ ...Status, Mode })),
+      ResetPreference: Record('ResetPreference'),
+      Status: () => Status,
+      Refresh: Record('Refresh'),
+      Availability: () => ({
+        Available: false,
+        Reason: 'unsupported',
+        Control: false,
+        ControlReason: null,
+        SecureDesktop: null,
+      }),
+      Open: Record('Open', Refusal),
+      Close: Record('Close'),
+      CloseAll: Record('CloseAll'),
+      EndForQuit: Record('EndForQuit'),
+      ActiveCount: () => 0,
+      Still: Record('Still', async () => Refusal),
+      OpenPermission: Record('OpenPermission', async () => {}),
+      TestPicture: Record('TestPicture', async () => {}),
+      RestartForSetup: Record('RestartForSetup'),
+      ResumeSetup: Record('ResumeSetup', false),
+      EndSetup: Record('EndSetup'),
+      InstallService: Record('InstallService', async () => Status),
+      RemoveService: Record('RemoveService', async () => Status),
+      RemoveServiceForUninstall: Record('RemoveServiceForUninstall', async () => {}),
+      ...overrides,
+    },
+  };
+}
+
 // A ServerTrust with nothing pinned, for tests of modules that consult it but
 // are not about encryption. Without it the real module loads and reads - and on
 // an Adopt, DELETES - ServerTrust.json in the developer's own profile folder.
@@ -313,6 +377,7 @@ function createNoElevation(overrides = {}) {
 
 module.exports = {
   createNoElevation,
+  createNoRemoteDesktop,
   withMocks,
   loadWithMocks,
   trackLoadTimeListeners,

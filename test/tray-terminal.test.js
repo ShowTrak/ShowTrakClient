@@ -2,14 +2,23 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
-const { loadWithMocks, createSilentLogger, createNoTerminal } = require('./test-helpers');
+const {
+  loadWithMocks,
+  createNoRemoteDesktop,
+  createNoTerminal,
+  createSilentLogger,
+} = require('./test-helpers');
 
-// Covers the Live Terminal part of src/main/tray.ts: whoever is sitting at the
-// machine can see that the server has a terminal open on it, and end it.
+// Covers the Live Terminal and Remote Desktop parts of src/main/tray.ts: whoever
+// is sitting at the machine can see that the server has a terminal open on it, or
+// is looking at its screen, and end that.
 
-function loadTray({ active }) {
+function loadTray({ active, watched = { value: false } }) {
   const Tooltips = [];
   const Terminal = createNoTerminal({ ActiveCount: () => (active.value ? 1 : 0) });
+  const RemoteDesktop = createNoRemoteDesktop({
+    ActiveCount: () => (watched.value ? 1 : 0),
+  });
   const Tray = loadWithMocks(path.join(__dirname, '..', 'dist', 'main', 'tray.js'), {
     electron: {
       app: { quit: () => {} },
@@ -35,9 +44,10 @@ function loadTray({ active }) {
     '../Modules/AppData': { Manager: { GetLogsDirectory: () => '/tmp', OpenFolder: () => true } },
     '../Modules/ScriptManager': { Manager: { GetTrayScriptEntries: () => [] } },
     '../Modules/Terminal': Terminal,
+    '../Modules/RemoteDesktop': RemoteDesktop,
     './app-window': { openConfigureWindow: () => {} },
   });
-  return { Tray, Terminal, Tooltips };
+  return { Tray, Terminal, RemoteDesktop, Tooltips };
 }
 
 const labels = (Template) => Template.map((Item) => Item.label || Item.type);
@@ -46,7 +56,7 @@ test('with no session open the tray menu says nothing about a terminal', () => {
   const { Tray } = loadTray({ active: { value: false } });
   const Labels = labels(Tray.buildTrayContextMenuTemplate());
   assert.equal(Labels[0], 'Configure');
-  assert.ok(!Labels.some((Label) => /Terminal/.test(Label)));
+  assert.ok(!Labels.some((Label) => /Terminal|Remote Desktop/.test(Label)));
 });
 
 test('while a session is open the menu says so first, and offers to end it', () => {
@@ -74,6 +84,34 @@ test('the tooltip follows the session', () => {
   Tray.setTrayTerminalActive(false);
   assert.deepEqual(Tooltips, [
     'ShowTrak Client Service',
+    'ShowTrak Client Service - Live Terminal session open',
+    'ShowTrak Client Service',
+  ]);
+});
+
+test('while the screen is being looked at the menu says so, and offers to end it', () => {
+  const { Tray, RemoteDesktop } = loadTray({ active: { value: false }, watched: { value: true } });
+  const Template = Tray.buildTrayContextMenuTemplate();
+  assert.deepEqual(labels(Template).slice(0, 4), [
+    'Remote Desktop session open',
+    'End Remote Desktop Session',
+    'separator',
+    'Configure',
+  ]);
+  Template[1].click();
+  assert.deepEqual(RemoteDesktop.Calls, [['CloseAll', 'ended-on-client']]);
+});
+
+test('the tooltip names both, and forgets each as it ends', () => {
+  const { Tray, Tooltips } = loadTray({ active: { value: false } });
+  Tray.createTray();
+  Tray.setTrayRemoteDesktopActive(true);
+  Tray.setTrayTerminalActive(true);
+  Tray.setTrayRemoteDesktopActive(false);
+  Tray.setTrayTerminalActive(false);
+  assert.deepEqual(Tooltips.slice(1), [
+    'ShowTrak Client Service - Remote Desktop session open',
+    'ShowTrak Client Service - Remote Desktop session open - Live Terminal session open',
     'ShowTrak Client Service - Live Terminal session open',
     'ShowTrak Client Service',
   ]);

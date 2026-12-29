@@ -15,6 +15,7 @@ import path from 'path';
 import { applyWindowSecurityGuards } from '@showtrak/protocol/electron-main';
 
 import { CreateLogger } from '../Modules/Logger';
+import { Manager as RemoteDesktop } from '../Modules/RemoteDesktop';
 
 const Logger = CreateLogger('AppWindow');
 
@@ -57,6 +58,9 @@ function setDestroyOnDismiss(value: boolean): void {
 function dismissMainWindow(): void {
   const Window = mainWindow;
   if (!Window || Window.isDestroyed()) return;
+  // Closed in the middle of setting up Remote Desktop: the window is not to open
+  // by itself for that after the next start.
+  RemoteDesktop.EndSetup();
   try {
     Window.hide();
   } catch {
@@ -162,6 +166,10 @@ function createMainWindow(tab?: ConfigTab): BrowserWindow {
     // transitions cannot collapse the UI unexpectedly.
     if (isUserInitiatedClose) dismissMainWindow();
   });
+
+  // Somebody coming back from System Settings may have allowed something there,
+  // and nothing else would say so.
+  Window.on('focus', () => RemoteDesktop.Refresh());
 
   Window.on('closed', () => {
     mainWindow = null;
