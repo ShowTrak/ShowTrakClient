@@ -215,7 +215,8 @@ export async function collectWindowsApplications(): Promise<Result<ApplicationSa
 // Names in that listing have spaces replaced with underscores, so the embedded
 // name is only a fallback; the real one is resolved per ASN and cached.
 const ASN_PATTERN = /(ASN:0x[0-9a-f]+-0x[0-9a-f]+)-"([^"]*)"/gi;
-const DISPLAY_NAME_PATTERN = /"LSDisplayName"\s*=\s*"([^"]*)"/i;
+// To the end of the line: lsappinfo prints a quote inside a value as it is.
+const DISPLAY_NAME_PATTERN = /"LSDisplayName"\s*=\s*"(.*)"/i;
 
 /**
  * ASN -> display name. An ASN is unique to one launch of one application, so a
@@ -225,7 +226,7 @@ const DISPLAY_NAME_PATTERN = /"LSDisplayName"\s*=\s*"([^"]*)"/i;
 const displayNameCache = new Map<string, string>();
 /** ASN -> its bundle, looked up along with the name; null when lsappinfo has none. */
 const bundleCache = new Map<string, string | null>();
-const BUNDLE_PATTERN = /"LSBundlePath"\s*=\s*"([^"]+)"/i;
+const BUNDLE_PATTERN = /"LSBundlePath"\s*=\s*"(.+)"/i;
 
 /**
  * One `lsappinfo` kept running for the session (see ../CommandHost): it reads

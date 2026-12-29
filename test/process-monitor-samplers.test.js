@@ -193,6 +193,26 @@ test('macOS sampler resolves real display names, not the underscored listing', a
   );
 });
 
+test('macOS sampler keeps the quotes in a name and in its bundle', async () => {
+  const samplers = loadSamplers({
+    execFile: (file, args) => {
+      if (args[0] === 'visibleProcessList') {
+        return [null, `ASN:0x0-0x707e077-"My_"Quoted"_App":\n`];
+      }
+      if (args[0] === 'front') return [null, 'ASN:0x0-0x707e077:'];
+      return args.includes('bundlepath')
+        ? [null, `"LSBundlePath"="/Applications/My "Quoted" App.app"\n`]
+        : [null, `"LSDisplayName"="My "Quoted" App"\n`];
+    },
+  });
+  const [error, sample] = await samplers.collectMacApplications();
+  assert.equal(error, null);
+  assert.deepEqual(sample.Processes, [
+    { Name: 'My "Quoted" App', Source: { Path: '/Applications/My "Quoted" App.app' } },
+  ]);
+  assert.equal(sample.Foreground, 'My "Quoted" App');
+});
+
 test('macOS sampler resolves each name once, not once per sample', async () => {
   const { collectMacApplications, calls } = loadSamplers({
     execFile: (command, args) =>
