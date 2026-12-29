@@ -42,13 +42,15 @@ function createFakeWindow() {
 }
 
 // electron, handing out the window above; its tray, menus and updater do nothing.
-function createElectronStub(fakeWindow) {
+// What main.ts listens for on `app` is kept in `appEvents`.
+function createElectronStub(fakeWindow, appEvents = new EventEmitter()) {
   return {
     app: {
+      isReady: () => true,
       requestSingleInstanceLock: () => true,
       quit: () => {},
       whenReady: () => Promise.resolve(),
-      on: () => {},
+      on: (event, listener) => appEvents.on(event, listener),
       isPackaged: false,
       dock: { hide: () => {}, show: () => {} },
     },
@@ -175,16 +177,12 @@ function createMainClientStub(broadcast, initCalls) {
   };
 }
 
-test('main process recovery re-discovers server and updates saved endpoint', async () => {
-  const broadcast = new EventEmitter();
-  const initCalls = [];
-  const profileReads = [];
-  const profileUpdates = [];
-
+// dist/main.js itself, over the stubs above.
+function loadMain({ electron, broadcast, initCalls = [], profileReads = [], profileUpdates = [] }) {
   const modulePath = path.join(__dirname, '..', 'dist', 'main.js');
 
   loadWithMocks(modulePath, {
-    electron: createElectronStub(createFakeWindow()),
+    electron: electron,
     './Modules/Logger': {
       CreateLogger: () => createSilentLogger(),
     },
@@ -233,6 +231,21 @@ test('main process recovery re-discovers server and updates saved endpoint', asy
       },
     },
   });
+}
+
+test('main process recovery re-discovers server and updates saved endpoint', async () => {
+  const broadcast = new EventEmitter();
+  const initCalls = [];
+  const profileReads = [];
+  const profileUpdates = [];
+
+  loadMain({
+    electron: createElectronStub(createFakeWindow()),
+    broadcast,
+    initCalls,
+    profileReads,
+    profileUpdates,
+  });
 
   await waitForTick(50);
 
@@ -241,4 +254,23 @@ test('main process recovery re-discovers server and updates saved endpoint', asy
   assert.deepEqual(initCalls[1], ['client-uuid', '10.0.0.99', 3000]);
   assert.deepEqual(profileUpdates, [['10.0.0.99', 3000]]);
   assert.equal(profileReads.length >= 2, true);
+});
+
+// The way to the settings when macOS hides the menu bar item (notch, full bar).
+test('opening the app again on macOS shows the settings, but not before it is ready', async () => {
+  const appEvents = new EventEmitter();
+  const fakeWindow = createFakeWindow();
+  const electron = createElectronStub(fakeWindow, appEvents);
+  let ready = false;
+  electron.app.isReady = () => ready;
+  loadMain({ electron, broadcast: new EventEmitter() });
+
+  appEvents.emit('activate');
+  assert.equal(fakeWindow.visible, false);
+
+  ready = true;
+  await waitForTick(50);
+  assert.equal(fakeWindow.visible, false, 'a normal start opens nothing');
+  appEvents.emit('activate');
+  assert.equal(fakeWindow.visible, true);
 });
