@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
+const { EventEmitter } = require('node:events');
 const path = require('node:path');
 
 // Covers src/Modules/RemoteDesktop/source.ts with real processes: a small Node
@@ -144,6 +145,31 @@ test('one that is cut off has what it held down let go of, one that ends by itse
   Started.length = 0;
   await run(Options(['-e', '0']));
   assert.equal(Started.length, 1);
+});
+
+test('ended by Windows because somebody signed out, it says that and starts nothing', async () => {
+  let Starts = 0;
+  const Child = Object.assign(new EventEmitter(), {
+    pid: 0,
+    stdin: null,
+    stdout: null,
+    stderr: null,
+  });
+  const Ended = new Promise((Resolve) =>
+    StartSource({
+      Command: { File: '/showtrak-desktop', Args: ['session'], AfterCrash: ['release'] },
+      Start: START,
+      Log: () => {},
+      Spawn: () => {
+        Starts += 1;
+        return Child;
+      },
+      OnEnded: Resolve,
+    })
+  );
+  Child.emit('close', 0x40010004, null);
+  assert.match((await Ended).Error, /signed the user out/);
+  assert.equal(Starts, 1);
 });
 
 test("Chromium's own chatter stays out of the log, the capture host's words do not", async (t) => {

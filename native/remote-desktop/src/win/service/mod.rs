@@ -64,6 +64,8 @@ pub struct Record {
     pub version: String,
     /// The one user who may use the service.
     pub user: String,
+    /// The same, by name: a program can tell its own name without asking anybody.
+    pub account: String,
     /// What the Ctrl+Alt+Del policy was before, for the uninstall.
     pub policy_before: Option<u32>,
     /// The server's certificate, PEM.
@@ -75,6 +77,7 @@ impl Record {
         json!({
             "version": self.version,
             "user": self.user,
+            "account": self.account,
             "policyBefore": self.policy_before,
         })
     }
@@ -92,6 +95,7 @@ impl Record {
         Some(Record {
             version: value["version"].as_str()?.to_owned(),
             user: value["user"].as_str()?.to_owned(),
+            account: value["account"].as_str().unwrap_or_default().to_owned(),
             policy_before: value["policyBefore"].as_u64().map(|value| value as u32),
             certificate,
         })
@@ -178,6 +182,7 @@ mod tests {
             let record = Record {
                 version: "1.2.3".into(),
                 user: "S-1-5-21-1-2-3-1001".into(),
+                account: r"SHOW-PC\operator".into(),
                 policy_before,
                 certificate: "x".into(),
             };

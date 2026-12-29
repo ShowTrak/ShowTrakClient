@@ -26,13 +26,22 @@ export function RecordFolder(Env: NodeJS.ProcessEnv = process.env): string {
   );
 }
 
-/** What is installed, or null when nothing is. */
-export function ReadRecord(Folder = RecordFolder()): ServiceRecord | null {
+/** Whether an account, as `DOMAIN\\name`, is somebody else's than the one this runs as. */
+function IsAnother(Account: unknown, Env: NodeJS.ProcessEnv): boolean {
+  if (typeof Account !== 'string' || !Account || !Env.USERDOMAIN || !Env.USERNAME) return false;
+  return Account.toLowerCase() !== `${Env.USERDOMAIN}\\${Env.USERNAME}`.toLowerCase();
+}
+
+/**
+ * What is installed, or null when nothing is. One that was installed for another
+ * account of this machine is nothing too: it does not listen to anybody else.
+ */
+export function ReadRecord(Folder = RecordFolder(), Env = process.env): ServiceRecord | null {
   try {
-    const { version } = JSON.parse(fs.readFileSync(path.join(Folder, 'install.json'), 'utf8')) as {
-      version?: unknown;
-    };
-    if (typeof version !== 'string') return null;
+    const { version, account } = JSON.parse(
+      fs.readFileSync(path.join(Folder, 'install.json'), 'utf8')
+    ) as { version?: unknown; account?: unknown };
+    if (typeof version !== 'string' || IsAnother(account, Env)) return null;
     const certificate = fs.readFileSync(path.join(Folder, 'certificate.pem'), 'utf8');
     return { version, certificate };
   } catch {

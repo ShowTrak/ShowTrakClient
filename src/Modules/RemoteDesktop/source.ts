@@ -82,6 +82,8 @@ export interface SourceOptions {
 
 const REASON = /^[a-z][a-z-]{0,40}$/;
 const MAX_ERROR_CHARS = 300;
+/** What Windows ends every program with when somebody signs out or it shuts down. */
+const SIGNED_OUT = 0x40010004;
 
 function ReadEnd(Message: { reason?: unknown; error?: unknown }): SourceEnd {
   const { reason, error } = Message;
@@ -134,6 +136,11 @@ export function StartSource(Options: SourceOptions): Source {
     Finish({ Reason: 'failed', Error: `It did not start: ${Err.message}` })
   );
   Child.on('close', (Code, Signal) => {
+    if (!Said && Code === SIGNED_OUT) {
+      // Nothing is held down any more, and nothing new can be started.
+      Finish({ Reason: 'failed', Error: 'Windows signed the user out, or is shutting down.' });
+      return;
+    }
     if (!Said && Command.AfterCrash) {
       const Cleanup = (Options.Spawn ?? spawn)(Command.File, Command.AfterCrash, {
         stdio: 'ignore',

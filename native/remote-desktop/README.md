@@ -101,7 +101,8 @@ captures and compresses. Input never waits for the picture.
   Microsoft's own on the processor. Media Foundation is only loaded for a session, so
   the program also starts on an N edition of Windows, which may lack it.
 - **Pace:** a frame is only sent while the operator keeps up, and a last sharp one is
-  sent when the picture comes to rest.
+  sent when the picture comes to rest. What is under way is counted in bytes too: no
+  more than the connection has carried in 400 ms, so that a slow one does not fill up.
 - **Priority** is below normal, for the graphics card too. The show goes first.
 
 A plain session cannot see UAC prompts or the lock screen (`state` with
@@ -109,6 +110,9 @@ A plain session cannot see UAC prompts or the lock screen (`state` with
 all of its input, the mouse too, without saying so: `state` then has `elevated: true`.
 
 Windows ignores a replayed Win+L, so the program locks the machine itself.
+
+Notepad on Windows 11 loses keys that come faster than it draws, so text for it is put
+in as a whole, over what is selected. Everywhere else text is typed.
 
 ## The desktop service
 
@@ -123,7 +127,8 @@ machine can use it to gain rights:
   of the installation are. The path is quoted in the service's command line.
 - Libraries are only looked for in System32, and the C runtime is built in.
 - Only the user it was installed for can start it or open its pipe, and only from the
-  machine itself. Anybody signed in may ask for its status. Only administrators can
+  machine itself. `install.json` has that user's name as well: to anybody else's
+  ShowTrak Client the service counts as not installed. Anybody signed in may ask for its status. Only administrators can
   change, stop or remove it.
 - Everything said on the pipe is checked value by value. It can name an address to
   call, a monitor and a preset, withdraw control, and ask the service to remove itself.

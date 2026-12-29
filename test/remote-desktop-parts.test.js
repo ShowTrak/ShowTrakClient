@@ -277,3 +277,19 @@ test('a note of the service that cannot be read is as good as none', (t) => {
   fs.rmSync(path.join(Dir, 'certificate.pem'));
   assert.equal(ReadRecord(Dir), null);
 });
+
+test('a service that was installed for another account of this machine is as good as none', (t) => {
+  const Dir = fs.mkdtempSync(path.join(os.tmpdir(), 'showtrak-service-'));
+  t.after(() => fs.rmSync(Dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(Dir, 'certificate.pem'), 'pem');
+  fs.writeFileSync(
+    path.join(Dir, 'install.json'),
+    JSON.stringify({ version: '1.0.0', account: 'SHOW-PC\\Operator' })
+  );
+  const found = (Env) => ReadRecord(Dir, Env) !== null;
+  assert.equal(found({ USERDOMAIN: 'SHOW-PC', USERNAME: 'operator' }), true);
+  assert.equal(found({ USERDOMAIN: 'SHOW-PC', USERNAME: 'guest' }), false);
+  assert.equal(found({ USERDOMAIN: 'OTHER', USERNAME: 'operator' }), false);
+  // Without a name of its own to go by, the service has the last word.
+  assert.equal(found({}), true);
+});

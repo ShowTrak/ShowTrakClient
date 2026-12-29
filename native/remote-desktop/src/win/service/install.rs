@@ -67,7 +67,7 @@ pub fn install(certificate_file: &str, user: &str) -> Result<(), String> {
     if request::parse_certificate(&certificate).is_none() {
         return Err("that is not a certificate".into());
     }
-    check_user(user)?;
+    let account = account_of(user)?;
     // Installing over an older one keeps what the policy was before the first.
     let before = Record::read().ok();
     let policy_before = match &before {
@@ -78,6 +78,7 @@ pub fn install(certificate_file: &str, user: &str) -> Result<(), String> {
     let record = Record {
         version: env!("CARGO_PKG_VERSION").into(),
         user: user.into(),
+        account,
         policy_before,
         certificate,
     };
@@ -143,8 +144,8 @@ fn set_aside(program: &Path, user: &str) -> Result<String, String> {
     Ok(aside.to_string_lossy().into_owned())
 }
 
-/// One person's account: not a group, which could be everybody.
-fn check_user(user: &str) -> Result<(), String> {
+/// The name of one person's account: not a group, which could be everybody.
+fn account_of(user: &str) -> Result<String, String> {
     let wrong = || "that is not the SID of a user".to_owned();
     if !user.starts_with("S-1-") || !user.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
         return Err(wrong());
@@ -167,7 +168,14 @@ fn check_user(user: &str) -> Result<(), String> {
         LocalFree(Some(HLOCAL(sid.0)));
         found.map_err(failed("there is no such user on this machine"))?;
         if kind == SidTypeUser {
-            Ok(())
+            let text = |all: &[u16], length: u32| {
+                String::from_utf16_lossy(all.get(..length as usize).unwrap_or_default())
+            };
+            Ok(format!(
+                r"{}\{}",
+                text(&domain, domain_length),
+                text(&name, name_length)
+            ))
         } else {
             Err(wrong())
         }
