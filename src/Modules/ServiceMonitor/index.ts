@@ -212,6 +212,9 @@ function BeginSession(Socket: ShowTrakSocket | null): void {
   activeSocket = Socket;
   reported = null;
   failure = null;
+  // What was read as administrator may be hours old by the next connection.
+  COLLECTORS[process.platform]?.ForgetAdministrator();
+  administratorAt = -Infinity;
 }
 
 export const Manager = {

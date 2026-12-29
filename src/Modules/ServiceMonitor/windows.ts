@@ -13,7 +13,9 @@ import {
 } from './shared';
 import { WINDOWS_SERVICES_SHIM } from './windows-shim';
 
-const QUERY_TIMEOUT_MS = 10000;
+// It takes milliseconds. A deadline that passes ends a PowerShell the other
+// monitors use too, which on a machine that is only busy makes things worse.
+const QUERY_TIMEOUT_MS = 20000;
 const SHIM_COMPILE_ALLOWANCE_MS = 15000;
 const FALLBACK_TIMEOUT_MS = 20000;
 /** How long a changed start type may go unnoticed. */

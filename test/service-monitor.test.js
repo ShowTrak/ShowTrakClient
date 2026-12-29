@@ -192,7 +192,9 @@ test('a read that takes long is repeated less often, a stopped monitor not at al
   assert.equal(State.Collected, 3);
 
   sent();
+  const { Forgotten } = State;
   Manager.Stop();
+  assert.equal(State.Forgotten, Forgotten + 1, 'nor remembers what it read as administrator');
   await pass(60_000);
   assert.equal(State.Collected, 3);
   assert.deepEqual(sent(), []);
