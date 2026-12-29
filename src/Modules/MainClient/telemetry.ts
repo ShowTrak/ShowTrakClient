@@ -15,6 +15,7 @@ import { Manager as AudioMonitor } from '../AudioMonitor';
 import { Manager as PowerMonitor } from '../PowerMonitor';
 import { Manager as TemperatureMonitor } from '../TemperatureMonitor';
 import { Manager as StorageMonitor } from '../StorageMonitor';
+import { Manager as ServiceMonitor } from '../ServiceMonitor';
 import { Manager as ServerCapabilities } from '../ServerCapabilities';
 import { DiffByKey, IsEmptyDiff, Wait } from '../Utils';
 import { State } from './state';
@@ -286,11 +287,15 @@ export function CreateConnectionTelemetry(ActiveSocket: ShowTrakSocket): Connect
  * has a successor doing the same. There is one of each monitor, and it reports
  * to whichever socket it was last given: handed the old one last, it would go on
  * reporting to that for as long as the new connection stood.
+ *
+ * `ServicesAccepted` settles once the server has said that it takes the machine's
+ * services. An older one never does, and they are then not even looked at.
  */
 export async function StartTelemetry(
   ActiveSocket: ShowTrakSocket,
   { Heartbeat, SysInfo, ReportNetworkInterfaces }: ConnectionTelemetry,
-  StillWanted: () => boolean
+  StillWanted: () => boolean,
+  ServicesAccepted: Promise<void>
 ): Promise<void> {
   const Next = async (): Promise<boolean> => {
     await Wait(1000);
@@ -337,6 +342,11 @@ export async function StartTelemetry(
   // moment on the first sample.
   StorageMonitor.Start(ActiveSocket).catch(() => {
     Logger.warn('Failed to start storage monitor on connect');
+  });
+  void ServicesAccepted.then(() => {
+    if (StillWanted()) return ServiceMonitor.Start(ActiveSocket);
+  }).catch(() => {
+    Logger.warn('Failed to start service monitor on connect');
   });
 }
 

@@ -10,6 +10,7 @@ import { Manager as AudioMonitor } from '../AudioMonitor';
 import { Manager as PowerMonitor } from '../PowerMonitor';
 import { Manager as TemperatureMonitor } from '../TemperatureMonitor';
 import { Manager as StorageMonitor } from '../StorageMonitor';
+import { Manager as ServiceMonitor } from '../ServiceMonitor';
 import { Manager as ProfileManager } from '../ProfileManager';
 import { Manager as ServerTrust } from '../ServerTrust';
 import { Manager as Terminal } from '../Terminal';
@@ -106,6 +107,7 @@ export const Manager = {
       'Failed to stop temperature monitor during termination'
     );
     Quietly(() => StorageMonitor.Stop(), 'Failed to stop storage monitor during termination');
+    Quietly(() => ServiceMonitor.Stop(), 'Failed to stop service monitor during termination');
     disposeDisplayIdentity();
     stopUSBWatcher();
     clearUpgradeRetry();

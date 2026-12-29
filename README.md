@@ -21,7 +21,7 @@ from it, so you can look after the whole rig from one screen.
 
 - **Set and forget**: runs quietly in the background, starts with the computer and reconnects by itself. Built to run unattended for weeks, with a small footprint.
 - **Finds the server for you**: discovers ShowTrak Server on the local network, so there is nothing to type in.
-- **Reports what matters**: CPU, memory, temperatures, storage, displays, audio devices, USB devices, network connections, battery and power, and which applications are running or not responding.
+- **Reports what matters**: CPU, memory, temperatures, storage, displays, audio devices, USB devices, network connections, battery and power, background services, and which applications are running or not responding.
 - **Runs your scripts**: restart an app, reboot, shut down or anything else you script, with the output streamed back live.
 - **Run on startup, safely**: run a script when the computer boots, after an on-screen countdown you can cancel.
 - **Identify**: flash a full-screen message on every display so you can find the machine in the rack.
