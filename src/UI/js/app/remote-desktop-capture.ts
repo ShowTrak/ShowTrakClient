@@ -23,8 +23,14 @@ let Settings: CaptureSettings | null = null;
 let Track: MediaStreamTrack | null = null;
 let Encoder: VideoEncoder | null = null;
 let Hardware = false;
-/** Set once hardware compression has failed here: not tried again in this session. */
-let SoftwareOnly = false;
+/**
+ * Set once hardware compression has failed here: not tried again in this session.
+ * From the start on Linux, where Chromium offers none and takes as long to say so
+ * as it takes to start.
+ */
+let SoftwareOnly = !navigator.userAgent.includes('Macintosh');
+/** Whether the server is there to send to: everything before a frame may come before that. */
+let Open = false;
 /** The newest picture, kept for when there is room for it and to send again. */
 let Latest: VideoFrame | null = null;
 /** While the encoder is being replaced or set differently. */
@@ -104,8 +110,13 @@ function ConfigFor(For: CaptureSettings, Acceleration: HardwareAcceleration): Vi
 }
 
 async function PickConfig(For: CaptureSettings): Promise<VideoEncoderConfig> {
+  // Nothing to choose between, and asking builds a whole compressor to find out
+  // (75 ms at 1080p): one that cannot do it says so to OnEncoderError.
+  if (SoftwareOnly) {
+    Hardware = false;
+    return ConfigFor(For, 'no-preference');
+  }
   for (const Acceleration of ['prefer-hardware', 'no-preference'] as const) {
-    if (Acceleration === 'prefer-hardware' && SoftwareOnly) continue;
     const Config = ConfigFor(For, Acceleration);
     const { supported } = await VideoEncoder.isConfigSupported(Config);
     if (!supported) continue;
@@ -185,12 +196,16 @@ async function Apply(Next: CaptureSettings): Promise<void> {
     let Done: CaptureSettings | null = null;
     while (!Stopped && (Done !== Settings || !Encoder)) {
       const Wanted: CaptureSettings = Settings;
-      Track ??= await StartCapture(Wanted);
-      await Track.applyConstraints(ConstraintsFor(Wanted));
+      // Side by side: starting the capture and the compressor each take a while.
+      const Capturing = CaptureAs(Wanted);
+      Capturing.catch(() => {});
       const Config = await PickConfig(Wanted);
       if (Encoder?.state === 'configured') await Encoder.flush().catch(() => {});
       Encoder ??= new VideoEncoder({ output: OnChunk, error: OnEncoderError });
       Encoder.configure(Config);
+      await Capturing;
+      // It gave up in the meantime (OnEncoderError): again, with what it is now.
+      if (Encoder?.state !== 'configured') continue;
       SubmittedAt.clear();
       Pace.Configure(Wanted.MaxUnacknowledged, Wanted.Fps, Wanted.Bitrate);
       NewSizeUntil = performance.now() + NEW_SIZE_MS;
@@ -215,7 +230,7 @@ async function Apply(Next: CaptureSettings): Promise<void> {
 
 function EncoderName(): string {
   if (!Hardware) return 'OpenH264';
-  return navigator.userAgent.includes('Macintosh') ? 'VideoToolbox' : 'VA-API';
+  return 'VideoToolbox';
 }
 
 function HasSize(Picture: VideoFrame, For: CaptureSettings): boolean {
@@ -229,7 +244,7 @@ function HasSize(Picture: VideoFrame, For: CaptureSettings): boolean {
 /** Compress the newest picture if there is reason and room to, or wait until there is. */
 function Pump(): void {
   clearTimeout(Timer);
-  if (Stopped || Changing || !Latest || Encoder?.state !== 'configured') return;
+  if (Stopped || Changing || !Open || !Latest || Encoder?.state !== 'configured') return;
   const Now = performance.now();
   if (Now < NewSizeUntil && Settings && !HasSize(Latest, Settings)) {
     Timer = window.setTimeout(Pump, NewSizeUntil - Now);
@@ -263,6 +278,12 @@ function ConstraintsFor(For: CaptureSettings): MediaTrackConstraints {
     height: { max: For.Height },
     frameRate: { max: For.Fps },
   };
+}
+
+/** Have the pictures come as these settings want them. */
+async function CaptureAs(For: CaptureSettings): Promise<void> {
+  Track ??= await StartCapture(For);
+  await Track.applyConstraints(ConstraintsFor(For));
 }
 
 async function StartCapture(For: CaptureSettings): Promise<MediaStreamTrack> {
@@ -316,7 +337,8 @@ function OnMessage(Message: ToCapturePage): void {
   if (Message.t === 'settings') void Apply(Message.Settings);
   else if (Message.t === 'stop') Stop();
   else {
-    if (Message.t === 'keyframe') Pace.WantKey();
+    if (Message.t === 'open') Open = true;
+    else if (Message.t === 'keyframe') Pace.WantKey();
     else Pace.NoteProgress(Message.Acknowledged, Message.Written, performance.now());
     Pump();
   }

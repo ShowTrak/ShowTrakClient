@@ -13,6 +13,7 @@ import type {
   RemoteDesktopSourceMessage,
 } from '@showtrak/protocol';
 import type {
+  CaptureConfigured,
   CaptureFrame,
   CaptureStats,
   FromCapturePage,
@@ -92,6 +93,8 @@ export class HostSession {
   private Ended = false;
   private PageReady = false;
   private Preset: RemoteDesktopPreset;
+  /** What the page last said it makes, also from before the server was there. */
+  private Configured: CaptureConfigured | null = null;
   private LastSent = 0;
   private Acknowledged = 0;
   private Written = 0;
@@ -190,7 +193,7 @@ export class HostSession {
     if (this.Ended) return;
     this.HeardAt = Date.now();
     this.Options.Tell({ t: 'connected' });
-    if (this.PageReady) this.ShowSettings();
+    this.ShowOpen();
     this.FirstPicture = setTimeout(
       () => this.End('failed', 'The screen gave no picture'),
       this.Limits.FirstPictureMs
@@ -236,6 +239,13 @@ export class HostSession {
     });
   }
 
+  /** Once both are there: what will be sent, and that it may be. */
+  private ShowOpen(): void {
+    if (!this.PageReady || this.Socket.readyState !== WebSocket.OPEN) return;
+    if (this.Configured) this.SayConfig(this.Configured);
+    this.Picture.Send({ t: 'open' });
+  }
+
   private ShowProgress(): void {
     this.Picture.Send({
       t: 'progress',
@@ -251,20 +261,26 @@ export class HostSession {
     else if (Message.t === 'failed') this.End('failed', Message.Error);
     else if (Message.t === 'ready') {
       this.PageReady = true;
-      if (this.Socket.readyState === WebSocket.OPEN) this.ShowSettings();
+      // Not only once the server is there: starting to capture takes as long.
+      this.ShowSettings();
+      this.ShowOpen();
     } else {
-      const { Codec, Width, Height, Encoder, Hardware } = Message.Configured;
-      this.Say({
-        type: 'config',
-        codec: Codec,
-        width: Width,
-        height: Height,
-        screenWidth: this.Options.Screen.Width,
-        screenHeight: this.Options.Screen.Height,
-        encoder: Encoder,
-        hardware: Hardware,
-      });
+      this.Configured = Message.Configured;
+      this.SayConfig(Message.Configured);
     }
+  }
+
+  private SayConfig({ Codec, Width, Height, Encoder, Hardware }: CaptureConfigured): void {
+    this.Say({
+      type: 'config',
+      codec: Codec,
+      width: Width,
+      height: Height,
+      screenWidth: this.Options.Screen.Width,
+      screenHeight: this.Options.Screen.Height,
+      encoder: Encoder,
+      hardware: Hardware,
+    });
   }
 
   private SendFrame(Frame: CaptureFrame): void {

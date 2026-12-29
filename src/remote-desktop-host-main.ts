@@ -28,6 +28,9 @@ app.setPath('userData', path.join(app.getPath('userData'), 'RemoteDesktopHost'))
 app.commandLine.appendSwitch('enable-features', 'NetworkServiceInProcess2');
 app.commandLine.appendSwitch('disable-http-cache');
 app.commandLine.appendSwitch('disk-cache-size', '1');
+// Nor does it draw anything. On Linux Chromium compresses without the graphics
+// card, so opening it is time and memory for nothing; macOS does use it.
+if (process.platform === 'linux') app.disableHardwareAcceleration();
 
 import { FindProgram } from './Modules/RemoteDesktop/program';
 

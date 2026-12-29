@@ -139,6 +139,22 @@ test('it shows its token, says what it will send, sends it, and passes acknowled
   await until(() => progress().Acknowledged === 2, 'no more than was sent');
 });
 
+test('the capture starts before the server is there, and what it makes is said once it is', async (t) => {
+  const H = await start(t);
+  const Configured = { Codec: 'avc1.640028', Width: 1920, Height: 1080, Encoder: 'OpenH264' };
+  H.Page.say({ t: 'ready' });
+  H.Page.say({ t: 'configured', Configured: { ...Configured, Hardware: false } });
+  assert.deepEqual(
+    H.Page.sent.map((Message) => Message.t),
+    ['settings'],
+    'no frame may come yet'
+  );
+  await H.connected();
+  await until(() => H.S.said.length > 0, 'the configuration');
+  assert.deepEqual([H.S.said.length, H.S.said[0].type], [1, 'config']);
+  assert.equal(H.Page.sent.at(-1).t, 'open');
+});
+
 test('what the server asks for reaches the picture and the control', async (t) => {
   const H = await start(t);
   H.Page.say({ t: 'ready' });
@@ -160,7 +176,7 @@ test('what the server asks for reaches the picture and the control', async (t) =
   ]);
   assert.deepEqual(
     H.Page.sent.map((Message) => Message.Settings?.Width ?? Message.t),
-    [1920, 1280, 'keyframe']
+    [1920, 'open', 1280, 'keyframe']
   );
   H.Session.AllowControl(false);
   assert.deepEqual(H.Control.calls.at(-1), ['Allow', false]);

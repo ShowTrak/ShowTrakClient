@@ -43,6 +43,8 @@ export interface CaptureStats {
 export type ToCapturePage =
   /** Start, or carry on with other settings. */
   | { t: 'settings'; Settings: CaptureSettings }
+  /** The server is there: frames may come. Said once, before or after the settings. */
+  | { t: 'open' }
   /** The last frame drawn, and the last one that has left this machine's queue. */
   | { t: 'progress'; Acknowledged: number; Written: number }
   | { t: 'keyframe' }
