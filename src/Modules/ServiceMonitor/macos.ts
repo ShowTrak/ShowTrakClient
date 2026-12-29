@@ -12,7 +12,7 @@ import path from 'node:path';
 
 import type { ClientService, ServiceScope, ServiceStartup } from '@showtrak/protocol';
 import type { Result } from '../../types/client';
-import { ParsePlist } from './plist';
+import { ParseBinaryPlist, ParsePlist, type PlistValue } from './plist';
 import {
   ADMINISTRATOR_INTERVAL_MS,
   AsUnknown,
@@ -94,8 +94,11 @@ interface JobFile {
   ForDesktop: boolean;
 }
 
-export function ReadJobFile(Text: string): JobFile | null {
-  const Root = ParsePlist(Text);
+export function ReadJobFile(Content: string | Buffer): JobFile | null {
+  const Root: PlistValue | null =
+    typeof Content === 'string'
+      ? ParsePlist(Content)
+      : (ParseBinaryPlist(Content) ?? ParsePlist(Content.toString('utf8')));
   if (!Root || typeof Root !== 'object' || Array.isArray(Root)) return null;
   if (typeof Root.Label !== 'string' || !Root.Label) return null;
   // `KeepAlive` is true, or the conditions under which it is kept alive.
@@ -142,7 +145,7 @@ let UserFailedAt = -Infinity;
 /** The job's name when its property list does not say: nearly always the file's. */
 const NameOf = (File: string): string => path.basename(File, '.plist');
 
-async function ReadFile(File: string, BuiltIn: boolean): Promise<FileContent> {
+async function ReadFile(File: string): Promise<FileContent> {
   let Data: Buffer;
   try {
     Data = await fsp.readFile(File);
@@ -150,15 +153,7 @@ async function ReadFile(File: string, BuiltIn: boolean): Promise<FileContent> {
     const Code = (Err as NodeJS.ErrnoException).code;
     return Code === 'EACCES' || Code === 'EPERM' ? 'hidden' : 'unusable';
   }
-  let Text = Data.toString('utf8');
-  if (!Text.includes('<plist')) {
-    // A binary one. Of Apple's own the name is enough: not worth hundreds of programs.
-    if (BuiltIn) {
-      return { Label: NameOf(File), Startup: null, SwitchedOff: false, ForDesktop: true };
-    }
-    Text = (await RunCommand(PLUTIL, ['-convert', 'xml1', '-o', '-', File]))[1] ?? '';
-  }
-  return ReadJobFile(Text) ?? 'unusable';
+  return ReadJobFile(Data) ?? 'unusable';
 }
 
 async function ListFolder({ Path, BuiltIn }: Folder): Promise<string[]> {
@@ -190,7 +185,7 @@ async function ReadFiles(): Promise<KnownFile[]> {
         if (!Stat) return null;
         const Stamp = `${Stat.mtimeMs} ${Stat.ctimeMs} ${Stat.size}`;
         if (Known?.Stamp === Stamp) return Known;
-        return { Stamp, Content: await ReadFile(Path, Folder.BuiltIn) };
+        return { Stamp, Content: await ReadFile(Path) };
       })
     );
     Contents.forEach((Entry, Index) => {
@@ -314,10 +309,12 @@ export const Collector: ServiceCollector = {
       })
     );
     AsAdministrator = new Map(
-      Hidden.map(([Path, { Stamp }]) => [
-        `${Path} ${Stamp}`,
-        ReadJobFile(Texts.get(Path) ?? '') ?? 'unusable',
-      ])
+      Hidden.map(([Path, { Stamp }]) => {
+        const Text = Texts.get(Path) ?? '';
+        // No property list came back: the file was not read, so it stays listed as such.
+        const Unread = Text.includes('<plist') ? 'unusable' : 'hidden';
+        return [`${Path} ${Stamp}`, ReadJobFile(Text) ?? Unread];
+      })
     );
     return null;
   },

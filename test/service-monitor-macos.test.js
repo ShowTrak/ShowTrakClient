@@ -55,7 +55,7 @@ const plist = (Body) =>
   `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>${Body}</dict>\n</plist>\n`;
 const job = (Label, More = '') => plist(`<key>Label</key><string>${Label}</string>${More}`);
 
-/** Four folders, a scripted launchctl and plutil, and the collector on top. */
+/** Three folders, a scripted launchctl, and the collector on top. */
 function load(t) {
   const Root = fs.mkdtempSync(path.join(os.tmpdir(), 'st-plists-'));
   t.after(() => fs.rmSync(Root, { recursive: true, force: true }));
@@ -66,7 +66,6 @@ function load(t) {
       ...require(path.join(DIST, 'shared.js')),
       RunCommand: async (File, Args) => {
         Commands.push([File, ...Args]);
-        if (File === '/usr/bin/plutil') return [null, job('com.example.binary')];
         assert.equal(File, '/bin/launchctl');
         const Text = Domains[Args[1].split('/')[0]];
         return Text === null ? [new Error('launchctl failed (113)'), null] : [null, Text];
@@ -142,6 +141,32 @@ test('a property list says how its job starts', (t) => {
   assert.equal(ReadJobFile('bplist00'), null);
 });
 
+test('a binary property list, whole and damaged', (t) => {
+  const { ReadJobFile } = load(t);
+  // {Label: "com.x", KeepAlive: {SuccessfulExit: false}, LimitLoadToSessionType: ["Aqua", "é"],
+  //  Interval: 300}, as Python's plistlib writes it.
+  const Data = Buffer.from(
+    '62706c6973743030d4010203040506090c554c6162656c594b656570416c6976655f10164c696d69744c6f6164546f53657373696f6e5479706558496e74657276616c55636f6d2e78d107085e5375636365737366756c4578697408a20a0b54417175616100e911012c081117213a43494c5b5c5f64670000000000000101000000000000000d0000000000000000000000000000006a',
+    'hex'
+  );
+  assert.deepEqual(ReadJobFile(Data), {
+    Label: 'com.x',
+    Startup: 'automatic',
+    SwitchedOff: false,
+    ForDesktop: true,
+  });
+  // Cut short or changed anywhere, it is refused or read, never an error.
+  for (let At = 0; At < Data.length; At++) {
+    ReadJobFile(Data.subarray(0, At));
+    for (const Byte of [0x00, 0x7f, 0xff]) {
+      const Damaged = Buffer.from(Data);
+      Damaged[At] = Byte;
+      ReadJobFile(Damaged);
+    }
+  }
+  assert.equal(ReadJobFile(Data.subarray(0, 60)), null);
+});
+
 test('what is loaded and what could be, together', NOT_ROOT, async (t) => {
   const { write, collect, Commands } = load(t);
   write(
@@ -151,7 +176,13 @@ test('what is loaded and what could be, together', NOT_ROOT, async (t) => {
   write('daemons/com.docker.vmnetd.plist', job('com.docker.vmnetd', '<key>RunAtLoad</key><true/>'));
   write('daemons/helper.plist', job('com.audinate.dante.DanteUpdateHelper'));
   write('daemons/empty.plist', '<plist version="1.0"><dict/></plist>');
-  write('daemons/binary.plist', 'bplist00...');
+  write(
+    'daemons/binary.plist',
+    Buffer.from(
+      '62706c6973743030d10102554c6162656c5f1012636f6d2e6578616d706c652e62696e617279080b110000000000000101000000000000000300000000000000000000000000000026',
+      'hex'
+    )
+  );
   write('agents/com.example.agent.plist', job('com.example.agent', '<key>KeepAlive</key><true/>'));
   write(
     'agents/login.plist',
@@ -159,7 +190,13 @@ test('what is loaded and what could be, together', NOT_ROOT, async (t) => {
   );
   write('apple/com.apple.ftpd.plist', job('com.apple.ftpd'));
   write('apple/com.openssh.sshd.plist', job('com.openssh.sshd'));
-  write('apple/com.apple.binary.plist', 'bplist00...');
+  write(
+    'apple/com.apple.other-name.plist',
+    Buffer.from(
+      '62706c6973743030d10102554c6162656c5f1010636f6d2e6170706c652e62696e617279080b110000000000000101000000000000000300000000000000000000000000000024',
+      'hex'
+    )
+  );
 
   const { Found, Hidden, AdministratorEveryMs } = await collect();
   assert.equal(Hidden, false);
@@ -191,7 +228,7 @@ test('what is loaded and what could be, together', NOT_ROOT, async (t) => {
   assert.deepEqual(short('com.apple.evicted'), ['system', 'stopped', null, null, true]);
   assert.deepEqual(short('com.apple.ftpd'), ['system', 'stopped', 'disabled', null, true]);
   assert.deepEqual(short('com.openssh.sshd'), ['system', 'stopped', 'manual', null, true]);
-  assert.deepEqual(short('com.apple.binary'), ['system', 'stopped', null, null, true]);
+  assert.deepEqual(short('com.apple.binary'), ['system', 'stopped', 'manual', null, true]);
   assert.equal(Found['com.login'], undefined);
   assert.equal(Found['empty'], undefined);
 
@@ -218,6 +255,15 @@ test("root's own property list is asked for as administrator, once", NOT_ROOT, a
   // Loaded: launchctl says all there is to know about it.
   assert.equal(Before.Found['com.apple.runningboardd'].State, 'running');
   assert.equal(Before.Found['com.apple.runningboardd'].NeedsAdministrator, undefined);
+
+  // What the administrator could not read either is still there, and still unread.
+  await Collector.ReadAsAdministrator(async (_File, Args) => [
+    null,
+    `\nshowtrak-file:${Args[4]}\n${Args[4]}: could not be read\n`,
+  ]);
+  const Still = await collect();
+  assert.equal(Still.Found.vendor.NeedsAdministrator, true);
+  assert.equal(Still.AdministratorEveryMs, 30_000);
 
   let Asked = null;
   await Collector.ReadAsAdministrator(async (File, Args) => {

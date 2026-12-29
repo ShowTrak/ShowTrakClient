@@ -68,3 +68,56 @@ export function ParsePlist(Text: string): PlistValue | null {
   }
   return Root;
 }
+
+/**
+ * The value a binary property list ("bplist00") holds, or null when it is not a
+ * whole one. Its data and dates are left out: no job is described by them.
+ */
+export function ParseBinaryPlist(Data: Buffer): PlistValue | null {
+  if (Data.length < 40 || Data.toString('latin1', 0, 8) !== 'bplist00') return null;
+  const Trailer = Data.length - 32;
+  const OffsetSize = Data[Trailer + 6]!;
+  const RefSize = Data[Trailer + 7]!;
+  const Table = Number(Data.readBigUInt64BE(Trailer + 24));
+  const Uint = (At: number, Size: number): number =>
+    Size === 8 ? Number(Data.readBigInt64BE(At)) : Data.readUIntBE(At, Size);
+
+  const Read = (Index: number, Depth: number): PlistValue | null => {
+    if (Depth > 32) throw new Error('nested too deeply');
+    let At = Uint(Table + Index * OffsetSize, OffsetSize);
+    const Marker = Data[At++]!;
+    const Kind = Marker >> 4;
+    let Count = Marker & 0xf;
+    if (Kind === 0x0) return Count === 0x8 ? false : Count === 0x9 ? true : null;
+    if (Kind === 0x1) return Count > 3 ? null : Uint(At, 1 << Count);
+    if (Kind === 0x2) return Count === 2 ? Data.readFloatBE(At) : Data.readDoubleBE(At);
+    if (Count === 0xf) {
+      const Size = 1 << (Data[At]! & 0xf);
+      Count = Uint(At + 1, Size);
+      At += 1 + Size;
+    }
+    // Damaged: more than the file could hold.
+    if (Count > Data.length) throw new Error('not a whole property list');
+    const Ref = (Position: number) => Read(Uint(At + Position * RefSize, RefSize), Depth + 1);
+    if (Kind === 0x5) return Data.toString('latin1', At, At + Count);
+    if (Kind === 0x6)
+      return Buffer.from(Data.subarray(At, At + Count * 2))
+        .swap16()
+        .toString('utf16le');
+    if (Kind === 0xa) {
+      return Array.from({ length: Count }, (_, I) => Ref(I)).filter((Value) => Value !== null);
+    }
+    if (Kind !== 0xd) return null;
+    const Dict = Object.create(null) as { [Key: string]: PlistValue };
+    for (let I = 0; I < Count; I++) {
+      const Value = Ref(Count + I);
+      if (Value !== null) Dict[String(Ref(I))] = Value;
+    }
+    return Dict;
+  };
+  try {
+    return Read(Number(Data.readBigUInt64BE(Trailer + 16)), 0);
+  } catch {
+    return null;
+  }
+}
