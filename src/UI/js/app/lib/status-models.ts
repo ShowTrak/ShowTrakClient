@@ -263,7 +263,7 @@ export interface ElevationModel {
 }
 
 const ELEVATION_INSTALL_CONSEQUENCE =
-  'With the helper installed, ShowTrak Server can run scripts and Live Terminal sessions as administrator on this machine, and see, start and stop its services, without anybody being asked, over an encrypted connection only. Any program running as this user account can then also get administrator rights without a password.';
+  'With the helper installed, ShowTrak Server can run scripts and Live Terminal sessions as administrator on this machine, and control its services and applications, without anybody being asked, over an encrypted connection only. Any program running as this user account can then also get administrator rights without a password.';
 const ELEVATION_INSTALLED_CONSEQUENCE =
   'While the helper is installed, any program running as this user account can get administrator rights without a password.';
 

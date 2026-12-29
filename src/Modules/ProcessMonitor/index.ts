@@ -1,4 +1,5 @@
 import type {
+  ApplicationControlResult,
   RunningApplicationItem,
   RunningApplicationsCapabilities,
   RunningApplicationsSnapshot,
@@ -9,12 +10,17 @@ import { CreateLogger } from '../Logger';
 import { Manager as BroadcastManager } from '../Broadcast';
 import { Manager as ServerCapabilities } from '../ServerCapabilities';
 import { DiffByKey, IsEmptyDiff } from '../Utils';
+import { ControlApplication, type ApplicationControls } from './control';
+import { Learn, Save } from './known';
+import { Controls as Linux } from './linux-control';
+import { Controls as MacOS } from './macos-control';
 import {
   collectRunningApplications,
   disposeSamplers,
   type ApplicationProcess,
   type ApplicationSample,
 } from './samplers';
+import { Controls as Windows } from './windows-control';
 
 const Logger = CreateLogger('ProcessMonitor');
 
@@ -41,6 +47,12 @@ const KNOWN_STATES: ReadonlySet<string> = new Set<ProcessMonitorState>([
   'error',
   'permission_denied',
 ]);
+
+const CONTROLS: Partial<Record<NodeJS.Platform, ApplicationControls>> = {
+  win32: Windows,
+  darwin: MacOS,
+  linux: Linux,
+};
 
 let monitorInterval: NodeJS.Timeout | null = null;
 let activeSocket: ShowTrakSocket | null = null;
@@ -127,6 +139,7 @@ function normalizeNames(processes: unknown, withResponding = false): NormalizedN
     const current = counts.get(key);
     if (current) {
       current.Count += 1;
+      if (entry.Administrator) current.Administrator = true;
       if (withResponding && current.Responding !== false) {
         current.Responding = responding === false ? false : current.Responding && responding;
       }
@@ -136,6 +149,7 @@ function normalizeNames(processes: unknown, withResponding = false): NormalizedN
       Name: name,
       Count: 1,
       ...(withResponding ? { Responding: responding } : {}),
+      ...(entry.Administrator ? { Administrator: true } : {}),
     });
   }
 
@@ -185,16 +199,17 @@ interface ApplicationsSnapshot {
   ExtrasSignature: string;
 }
 
-/** What identifies an item for change detection: a Responding flip is a change. */
+/** What identifies an item for change detection: a flip of Responding or Administrator is a change. */
 function itemSignature(item: RunningApplicationItem): string {
   const responding = item.Responding === undefined ? '' : `:${String(item.Responding)}`;
-  return `${item.Name}:${item.Count}${responding}`;
+  return `${item.Name}:${item.Count}${responding}${item.Administrator ? ':administrator' : ''}`;
 }
 
 function buildSnapshot(sample: ApplicationSample | null | undefined): ApplicationsSnapshot {
   const capabilities: RunningApplicationsCapabilities = {
     Responding: !!sample?.Capabilities?.Responding,
     Foreground: !!sample?.Capabilities?.Foreground,
+    Control: !!CONTROLS[process.platform],
   };
   const normalized = normalizeNames(sample?.Processes, capabilities.Responding);
   const signature = normalized.Items.map(itemSignature).join('|');
@@ -288,9 +303,20 @@ function classifyCollectionError(error: unknown): { State: ProcessMonitorState; 
   };
 }
 
+/** Read the list, and remember what is in it. */
+async function readApplications(): ReturnType<typeof collectRunningApplications> {
+  const Read = await collectRunningApplications();
+  Learn(
+    (Read[1]?.Processes ?? []).filter(
+      ({ Name }) => !IGNORED_APPLICATION_NAMES.has(Name.trim().toLowerCase())
+    )
+  );
+  return Read;
+}
+
 async function emitSnapshot(force = false): Promise<void> {
   if (!activeSocket || !activeSocket.connected) return;
-  const [error, sample] = await collectRunningApplications();
+  const [error, sample] = await readApplications();
   if (error || !sample) {
     Logger.warn('Failed to collect running applications');
     const status = classifyCollectionError(error);
@@ -390,16 +416,23 @@ async function emitSnapshot(force = false): Promise<void> {
 // At the old 20-second interval an overlap was near-impossible; at 3 seconds a
 // slow Windows fallback (or a wedged host burning its timeout) would otherwise
 // stack samples until the machine gave out.
-let sampleInFlight = false;
+let sampleInFlight: Promise<void> | null = null;
 
 async function pollOnce(force = false): Promise<void> {
   if (sampleInFlight) return;
-  sampleInFlight = true;
+  const Sampling = emitSnapshot(force);
+  sampleInFlight = Sampling;
   try {
-    await emitSnapshot(force);
+    await Sampling;
   } finally {
-    sampleInFlight = false;
+    if (sampleInFlight === Sampling) sampleInFlight = null;
   }
+}
+
+/** A sample of now: after the one under way, which may be of before. */
+async function pollNow(): Promise<void> {
+  if (sampleInFlight) await sampleInFlight.catch(() => {});
+  await pollOnce();
 }
 
 /** Forget what was last reported, so the next sample goes out in full. */
@@ -431,9 +464,32 @@ export const Manager = {
     clearMonitorInterval();
     activeSocket = null;
     resetBaseline();
-    sampleInFlight = false;
+    sampleInFlight = null;
+    Save();
     disposeSamplers();
     setStatus({ State: 'unknown', Message: null });
+  },
+
+  /**
+   * Start, stop, force stop or restart an application because the server asked
+   * for it. Answers in every case (see ./control).
+   */
+  Control(Request: unknown, Encrypted: boolean): Promise<ApplicationControlResult> {
+    return ControlApplication(Request, {
+      Controls: CONTROLS[process.platform],
+      Encrypted,
+      ReportAgain: pollNow,
+      async Look(Name) {
+        const [Err, Sample] = await readApplications();
+        if (Err || !Sample) return undefined;
+        const Key = Name.toLowerCase();
+        const { Items } = normalizeNames(
+          Sample.Processes.filter((Process) => Process.Name.trim().toLowerCase() === Key),
+          Sample.Capabilities.Responding
+        );
+        return Items[0] ?? null;
+      },
+    });
   },
 
   GetStatus(): ProcessMonitorStatus {

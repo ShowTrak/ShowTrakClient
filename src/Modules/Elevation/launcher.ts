@@ -271,7 +271,7 @@ export function TaskXml(Sid: string, Command: HelperCommand): string {
     '  <RegistrationInfo>',
     '    <Author>ShowTrak Client</Author>',
     `    <Source>${TaskMark(Command)}</Source>`,
-    '    <Description>Lets ShowTrak Client run scripts and Live Terminal sessions as administrator, and see, start and stop services, when ShowTrak Server asks for it, without a prompt at this machine. Delete this task to take that away.</Description>',
+    '    <Description>Lets ShowTrak Client run scripts and Live Terminal sessions as administrator, and control services and applications, when ShowTrak Server asks for it, without a prompt at this machine. Delete this task to take that away.</Description>',
     '  </RegistrationInfo>',
     '  <Triggers />',
     '  <Principals>',

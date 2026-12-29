@@ -1,12 +1,13 @@
 // What the server can ask of this machine over the connection: update itself,
 // delete, deploy and run scripts, forget its adoption, take new variables, show
-// who it is, change an audio level and start or stop a service. Each answers on the socket the request
-// arrived on.
+// who it is, change an audio level and start or stop a service or an application.
+// Each answers on the socket the request arrived on.
 import { CreateLogger } from '../Logger';
 import { Manager as BroadcastManager } from '../Broadcast';
 import { Manager as ScriptManager } from '../ScriptManager';
 import { Manager as VariableStore } from '../Variables';
 import { Manager as AudioMonitor } from '../AudioMonitor';
+import { Manager as ProcessMonitor } from '../ProcessMonitor';
 import { Manager as ServiceMonitor } from '../ServiceMonitor';
 import { HandleIdentifyRequests } from '../IdentifyOverlay/requests';
 import { CreateOutputStreamer } from '../ScriptManager/output-stream';
@@ -30,6 +31,7 @@ export function RegisterServerCommands(Ctx: Connection): void {
 
   RegisterAudioControl(Ctx);
   RegisterServiceControl(Ctx);
+  RegisterApplicationControl(Ctx);
 }
 
 function RegisterSoftwareUpdates({ Socket: ActiveSocket, IP, Port }: Connection): void {
@@ -208,18 +210,39 @@ function RegisterAudioControl({ Socket: ActiveSocket }: Connection): void {
   });
 }
 
+/** Do what the server asked, holding off an update of this app. Never rejects. */
+async function Carry<T extends { Success: boolean; Error: string | null }>(
+  Work: () => Promise<T>,
+  Fallback: string
+): Promise<T | { Success: false; Error: string }> {
+  const Release = HoldBusy();
+  try {
+    return await Work();
+  } catch (Err) {
+    return { Success: false, Error: ErrorMessage(Err, Fallback) };
+  } finally {
+    Release();
+  }
+}
+
+// Both answered on every path, like an audio level.
+
 function RegisterServiceControl({ Socket: ActiveSocket, Secure }: Connection): void {
-  // Answered on every path, like an audio level.
   ActiveSocket.on('ControlService', async (Request, Callback) => {
-    const Release = HoldBusy();
-    let Result: { Success: boolean; Error: string | null };
-    try {
-      Result = await ServiceMonitor.Control(Request, Secure);
-    } catch (Err) {
-      Result = { Success: false, Error: ErrorMessage(Err, 'The service could not be changed') };
-    } finally {
-      Release();
-    }
+    const Result = await Carry(
+      () => ServiceMonitor.Control(Request, Secure),
+      'The service could not be changed'
+    );
+    if (typeof Callback === 'function') Callback(Result);
+  });
+}
+
+function RegisterApplicationControl({ Socket: ActiveSocket, Secure }: Connection): void {
+  ActiveSocket.on('ControlApplication', async (Request, Callback) => {
+    const Result = await Carry(
+      () => ProcessMonitor.Control(Request, Secure),
+      'The application could not be changed'
+    );
     if (typeof Callback === 'function') Callback(Result);
   });
 }

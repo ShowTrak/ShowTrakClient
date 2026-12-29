@@ -12,7 +12,7 @@ import type { Result } from '../../types/client';
 import { Manager as Elevation } from '../Elevation';
 import { CLocaleEnv } from '../StorageMonitor/df';
 import { LowerChildPriority } from '../Utils/process-priority';
-import type { ActionOutput, ServiceReading } from './shared';
+import type { ActionOutput, RunAction, ServiceReading } from './shared';
 
 /** The helper gets 30 seconds to start; what it is then asked takes well under one. */
 const TIMEOUT_MS = 45 * 1000;
@@ -101,6 +101,25 @@ export function RunHere(File: string, Args: string[]): Promise<ActionOutput> {
   // The service itself is started by the system, at its own priority.
   LowerChildPriority(Child);
   return Finished(Child);
+}
+
+/**
+ * How something the server asked for is run as administrator, or why it cannot be:
+ * the rule a script that runs as administrator has.
+ */
+export function AdministratorRights(Encrypted: boolean): RunAction | string {
+  const { Available, Mode, Reason } = Elevation.Availability(Encrypted);
+  if (Available) return Mode === 'native' ? RunHere : RunOnceThroughHelper;
+  switch (Reason) {
+    case 'unencrypted':
+      return 'This needs administrator rights, which are only used over an encrypted connection';
+    case 'start-failed':
+      return 'This needs administrator rights, and the administrator helper on this client does not start';
+    case 'unsupported':
+      return 'This needs administrator rights, which ShowTrak Client cannot get on this machine';
+    default:
+      return 'This needs administrator rights, and the administrator helper is not installed on this client';
+  }
 }
 
 /**

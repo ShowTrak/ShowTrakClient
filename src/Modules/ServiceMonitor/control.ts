@@ -11,10 +11,9 @@ import type {
   ServiceControlResult,
 } from '@showtrak/protocol';
 import { ErrorText } from '../AudioMonitor/shared';
-import { Manager as Elevation } from '../Elevation';
 import { CreateLogger } from '../Logger';
-import { Wait } from '../Utils';
-import { RunHere, RunOnceThroughHelper } from './administrator';
+import { AnswerWithin, TAKES_LONGER, Wait } from '../Utils';
+import { AdministratorRights, RunHere } from './administrator';
 import { ServiceKey, type RunAction, type ServiceCollector } from './shared';
 
 const Logger = CreateLogger('ServiceMonitor');
@@ -40,18 +39,7 @@ function ParseRequest(Request: unknown): ServiceControlRequest | null {
 function RightsFor(Service: ClientService, Encrypted: boolean): RunAction | string {
   // The account's own, everywhere but on Windows, where they belong to the system.
   if (Service.Scope === 'user' && process.platform !== 'win32') return RunHere;
-  const { Available, Mode, Reason } = Elevation.Availability(Encrypted);
-  if (Available) return Mode === 'native' ? RunHere : RunOnceThroughHelper;
-  switch (Reason) {
-    case 'unencrypted':
-      return 'This needs administrator rights, which are only used over an encrypted connection';
-    case 'start-failed':
-      return 'This needs administrator rights, and the administrator helper on this client does not start';
-    case 'unsupported':
-      return 'This needs administrator rights, which ShowTrak Client cannot get on this machine';
-    default:
-      return 'This needs administrator rights, and the administrator helper is not installed on this client';
-  }
+  return AdministratorRights(Encrypted);
 }
 
 export interface ControlContext {
@@ -97,16 +85,10 @@ export async function ControlService(
       return Failure ? Refuse(Failure) : { Success: true, Error: null };
     });
   // Never cut short: a restart that is ended half way is a stop.
-  let Timer: NodeJS.Timeout | undefined;
-  const TooLong = new Promise<ServiceControlResult>((Resolve) => {
-    Timer = setTimeout(() => {
-      Logger.warn(`The ${What} is taking long`);
-      Resolve(
-        Refuse('This is taking longer than usual. It carries on, and its state here keeps updating')
-      );
-    }, ANSWER_WITHIN_MS);
+  return AnswerWithin(ANSWER_WITHIN_MS, Working, () => {
+    Logger.warn(`The ${What} is taking long`);
+    return Refuse(TAKES_LONGER);
   });
-  return Promise.race([Working, TooLong]).finally(() => clearTimeout(Timer));
 }
 
 export const _constants = { ANSWER_WITHIN_MS, REPORT_WITHIN_MS };

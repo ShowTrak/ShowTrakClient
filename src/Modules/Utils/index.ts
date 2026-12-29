@@ -4,6 +4,29 @@ export async function Wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** For the operator, when `AnswerWithin` had to answer before something was done. */
+export const TAKES_LONGER =
+  'This is taking longer than usual. It carries on, and its state here keeps updating';
+
+/** What `Working` comes to, or `TooLong` when that takes longer. It is not stopped. */
+export function AnswerWithin<T>(Ms: number, Working: Promise<T>, TooLong: () => T): Promise<T> {
+  let Timer: NodeJS.Timeout | undefined;
+  const Late = new Promise<T>((Resolve) => {
+    Timer = setTimeout(() => Resolve(TooLong()), Ms);
+  });
+  return Promise.race([Working, Late]).finally(() => clearTimeout(Timer));
+}
+
+export function IsRunning(Pid: number): boolean {
+  try {
+    process.kill(Pid, 0);
+    return true;
+  } catch (Err) {
+    // Not allowed to signal it, which has more rights than this process: there.
+    return (Err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
 /**
  * Read a `ServerIdentity`-shaped token off an arbitrary object.
  *

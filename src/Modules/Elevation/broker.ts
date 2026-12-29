@@ -14,6 +14,7 @@
 import type { EventEmitter } from 'events';
 
 import type { PtyLike } from '../Terminal/session';
+import { IsRunning } from '../Utils';
 import { Connected, type BrokerState } from './broker-connection';
 import { SpawnPipe, SpawnPty } from './broker-spawn';
 import type { Rendezvous } from './wire';
@@ -94,16 +95,6 @@ export interface Broker {
 }
 
 const ENDED_CHECK_MS = 50;
-
-function IsRunning(Pid: number): boolean {
-  try {
-    process.kill(Pid, 0);
-    return true;
-  } catch (Err) {
-    // Not allowed to signal it, which has more rights than this process: there.
-    return (Err as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
 
 export function CreateBroker(Deps: BrokerDependencies): Broker {
   const State: BrokerState = {
