@@ -99,7 +99,8 @@ export async function ControlJob(Control: JobControl): Promise<string | null> {
   if (Action === 'stop') return Stop(Control);
   let Job = await Look();
   if (Job?.Pid && Action === 'start') return null;
-  if (Job && !Job.Pid && Job.ExitCode === NOT_LAUNCHED && File) {
+  if (Job && !Job.Pid && Job.ExitCode === NOT_LAUNCHED) {
+    if (!File) return CouldNot(Action, 'its launchd file was not found');
     // Told to run it again, launchd would wait for the program to appear, however
     // long that takes. Loaded anew it is tried at once.
     const Failure = await Stop(Control);

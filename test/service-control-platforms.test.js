@@ -259,6 +259,9 @@ test('a job whose program could not be run is loaded anew, not kicked for ever',
     assert.match(await control(Action), /exit code 78$/);
     assert.deepEqual(Ran, ['bootout system/x', 'bootstrap system /Library/LaunchDaemons/x.plist']);
   }
+  const Gone = launchd({ ...Options, File: null });
+  assert.match(await Gone.control('start'), /launchd file was not found$/);
+  assert.deepEqual(Gone.Ran, []);
 });
 
 test('a kick that launchd never answers is given up on', async (t) => {
