@@ -32,6 +32,17 @@ interface LegacyOsxSignKeys {
 type OsxSignOptions = Exclude<NonNullable<PackagerConfig['osxSign']>, true> & LegacyOsxSignKeys;
 type OsxNotarizeOptions = NonNullable<PackagerConfig['osxNotarize']> & { tool: 'notarytool' };
 
+// shared/scripts/lib/beta-art.js: the icon this build is packaged with, which is
+// another one for a beta.
+interface BetaArtModule {
+  appIcon(
+    root: string,
+    repository: string
+  ): { base: string; ico: string; png: string; url: string };
+}
+const { appIcon } = require('./shared/scripts/lib/beta-art') as BetaArtModule;
+const AppIcon = appIcon(__dirname, 'ShowTrak/ShowTrakClient');
+
 const appleSignIdentity = process.env.APPLE_SIGN_IDENTITY;
 const appleSigningKeychain = process.env.APPLE_KEYCHAIN_PATH;
 const appleApiKeyPath = process.env.APPLE_API_KEY_PATH;
@@ -142,7 +153,7 @@ const config: ForgeConfig = {
     executableName: 'showtrak-client',
     // Use extensionless base path so Electron Packager can resolve
     // platform-specific icon formats (.icns on macOS, .ico on Windows).
-    icon: './src/images/icon',
+    icon: AppIcon.base,
     // Run as a macOS menu-bar agent (no Dock icon) so the client lives in the
     // tray, matching the Windows background-service behavior.
     extendInfo: {
@@ -167,9 +178,9 @@ const config: ForgeConfig = {
       platforms: ['win32'],
       config: {
         // An URL to an ICO file to use as the application icon (displayed in Control Panel > Programs and Features).
-        iconUrl: 'https://tkw.bz/img/ShowTrak.ico',
+        iconUrl: AppIcon.url,
         // The ICO file to use as the icon for the generated Setup.exe
-        setupIcon: './src/images/icon.ico',
+        setupIcon: AppIcon.ico,
       },
     },
     // Forge's types require `config` on every maker listed by name; `{}` is the
@@ -190,6 +201,7 @@ const config: ForgeConfig = {
       config: {
         options: {
           bin: 'showtrak-client',
+          icon: AppIcon.png,
           scripts: { postrm: afterRemoveScript },
         },
       },
@@ -200,6 +212,7 @@ const config: ForgeConfig = {
       config: {
         options: {
           bin: 'showtrak-client',
+          icon: AppIcon.png,
           scripts: { postun: afterRemoveScript },
         },
       },

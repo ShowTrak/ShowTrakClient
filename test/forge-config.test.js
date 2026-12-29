@@ -16,6 +16,8 @@ const { execFile } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 
 const REPO = path.join(__dirname, '..');
+// The icon of this version: a beta has another one (test/app-icon.test.js).
+const AppIcon = require('../shared/scripts/lib/beta-art').appIcon(REPO, 'ShowTrak/ShowTrakClient');
 // What the Linux packages run once they have been removed.
 const AFTER_REMOVE = path.join(REPO, 'build', 'linux', 'after-remove.sh');
 const FORGE_LOADER = path.join(
@@ -124,8 +126,8 @@ test('Forge loads forge.config.ts and resolves its makers', async () => {
       name: '@electron-forge/maker-squirrel',
       platforms: ['win32'],
       config: {
-        iconUrl: 'https://tkw.bz/img/ShowTrak.ico',
-        setupIcon: './src/images/icon.ico',
+        iconUrl: AppIcon.url,
+        setupIcon: AppIcon.ico,
       },
     },
     { name: '@electron-forge/maker-zip', platforms: ['darwin'], config: {} },
@@ -133,12 +135,16 @@ test('Forge loads forge.config.ts and resolves its makers', async () => {
     {
       name: '@electron-forge/maker-deb',
       platforms: ['linux'],
-      config: { options: { bin: 'showtrak-client', scripts: { postrm: AFTER_REMOVE } } },
+      config: {
+        options: { bin: 'showtrak-client', icon: AppIcon.png, scripts: { postrm: AFTER_REMOVE } },
+      },
     },
     {
       name: '@electron-forge/maker-rpm',
       platforms: ['linux'],
-      config: { options: { bin: 'showtrak-client', scripts: { postun: AFTER_REMOVE } } },
+      config: {
+        options: { bin: 'showtrak-client', icon: AppIcon.png, scripts: { postun: AFTER_REMOVE } },
+      },
     },
   ]);
   assert.deepEqual(Config.publishers, []);
@@ -181,7 +187,7 @@ test('the packager options survive the load, including the plugin rewrite of asa
   assert.match(Packager.asar.unpack, /\*\*\/node_modules\/node-pty\/\*\*/);
   assert.equal(Packager.derefSymlinks, true);
   assert.equal(Packager.executableName, 'showtrak-client');
-  assert.equal(Packager.icon, './src/images/icon');
+  assert.equal(Packager.icon, AppIcon.base);
   assert.equal(Packager.extendInfo.LSUIElement, 1);
   assert.match(Packager.extendInfo.NSLocalNetworkUsageDescription, /local network access/);
   assert.equal(Packager.osxSign, undefined, 'an unsigned build signs nothing');

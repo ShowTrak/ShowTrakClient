@@ -10,12 +10,15 @@
 //
 // The one change made on the way: a stylesheet's rounded corners become
 // squircles, as in every ShowTrak desktop app (shared/scripts/lib/squircle-css.js).
+// In a beta build the pictures in src/beta/ then take the place of the usual ones
+// (shared/scripts/lib/beta-art.js).
 const fs = require('node:fs');
 const path = require('node:path');
 const { squircleCss } = require('../shared/scripts/lib/squircle-css');
+const { artFile } = require('../shared/scripts/lib/beta-art');
 
-const SRC_ROOT = path.resolve(__dirname, '..', 'src');
-const DIST_ROOT = path.resolve(__dirname, '..', 'dist');
+const ROOT = path.resolve(__dirname, '..');
+const DIST_ROOT = path.join(ROOT, 'dist');
 
 // Exactly what ships, relative to src/. This used to copy src/UI and src/images
 // wholesale, which put 7.4 MB of vendored jQuery and Bootstrap (every build of
@@ -31,6 +34,7 @@ const ASSET_FILES = [
   'UI/launch-countdown-overlay.html',
   // Window and tray icons (src/main/app-window.ts, src/main/tray.ts) and the
   // logo the windows show. icon.icns is read from src/ by the packager.
+  'images/footer-logo.png',
   'images/icon.ico',
   'images/icon.png',
   'images/trayTemplate.png',
@@ -39,7 +43,7 @@ const ASSET_FILES = [
 
 function main() {
   for (const relative of ASSET_FILES) {
-    const source = path.join(SRC_ROOT, relative);
+    const source = path.join(ROOT, artFile(ROOT, relative));
     const destination = path.join(DIST_ROOT, relative);
     if (!fs.existsSync(source)) {
       throw new Error(`[copy-assets] Listed asset is missing: src/${relative}`);

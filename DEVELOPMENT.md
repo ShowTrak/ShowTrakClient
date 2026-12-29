@@ -106,6 +106,17 @@ radii up to 3px stay as they are. A shape that must stay round, such as a thin
 bar, says `corner-shape: round` in the same rule.
 The overlays carry their styles inline and are copied as they are.
 
+## App Icon
+
+A version with a pre-release part (`3.39.0-beta01`) is a beta and has its own
+icon. Nothing has to be switched: the files in `src/beta/` take the place of the
+ones of the same name in `src/` when the app is built and packaged
+(`shared/scripts/lib/beta-art.js`). They are the app icon and the logo in the footer of the window.
+
+The icons are made from the square artwork with
+`python3 shared/scripts/make-app-icons.py <artwork folder> <folder with the app repositories>`,
+which rounds them and leaves the corners transparent.
+
 ## Repository Layout
 
 - `src/main.ts`, `src/main/` - Electron main process: lifecycle, IPC handlers, tray,
