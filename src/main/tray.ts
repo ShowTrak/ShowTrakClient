@@ -373,12 +373,9 @@ function createTray(): boolean {
     return false;
   }
 
+  // No setTitle: text next to the icon makes the item so wide that macOS hides
+  // it, without a word, on a Mac with a notch or a full menu bar.
   tray.setToolTip(TRAY_TOOLTIP);
-  if (process.platform === 'darwin') {
-    // Keep a visible fallback label in the menu bar in case the icon remains
-    // hidden by OS rendering rules.
-    tray.setTitle('ShowTrak Client');
-  }
   refreshTrayContextMenu();
   tray.setIgnoreDoubleClickEvents(true);
   return true;

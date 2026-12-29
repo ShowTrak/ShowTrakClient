@@ -9,6 +9,7 @@ const { loadWithMocks, createSilentLogger, createNoTerminal } = require('./test-
 
 function loadTray({ active }) {
   const Tooltips = [];
+  const Titles = [];
   const Terminal = createNoTerminal({ ActiveCount: () => (active.value ? 1 : 0) });
   const Tray = loadWithMocks(path.join(__dirname, '..', 'dist', 'main', 'tray.js'), {
     electron: {
@@ -17,7 +18,7 @@ function loadTray({ active }) {
       Tray: function Tray() {
         return {
           setToolTip: (Text) => Tooltips.push(Text),
-          setTitle: () => {},
+          setTitle: (Text) => Titles.push(Text),
           setContextMenu: () => {},
           setIgnoreDoubleClickEvents: () => {},
           destroy: () => {},
@@ -37,7 +38,7 @@ function loadTray({ active }) {
     '../Modules/Terminal': Terminal,
     './app-window': { openConfigureWindow: () => {} },
   });
-  return { Tray, Terminal, Tooltips };
+  return { Tray, Terminal, Tooltips, Titles };
 }
 
 const labels = (Template) => Template.map((Item) => Item.label || Item.type);
@@ -77,4 +78,14 @@ test('the tooltip follows the session', () => {
     'ShowTrak Client Service - Live Terminal session open',
     'ShowTrak Client Service',
   ]);
+});
+
+test('the macOS menu bar item is only an icon, so it fits beside the notch', (t) => {
+  const Platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  t.after(() => Object.defineProperty(process, 'platform', Platform));
+  Object.defineProperty(process, 'platform', { ...Platform, value: 'darwin' });
+  const { Tray, Tooltips, Titles } = loadTray({ active: { value: false } });
+  assert.equal(Tray.createTray(), true);
+  assert.deepEqual(Titles, []);
+  assert.deepEqual(Tooltips, ['ShowTrak Client Service']);
 });
