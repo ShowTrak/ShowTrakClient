@@ -281,9 +281,13 @@ test('without the helper an application that needs it is refused, and nothing is
   const M = load(t);
   M.Running = [{ Name: 'QLab', Administrator: true }];
   for (const Action of ['stop', 'force-stop', 'restart']) {
-    assert.match((await M.control('QLab', Action)).Error, /administrator rights/);
+    assert.match((await M.control('QLab', Action)).Error, /^This needs administrator rights/);
   }
   assert.deepEqual(M.Asked, []);
+  // Not running, it is the program that says so.
+  M.Running = [];
+  M.OnOpen = (_Source, Rights) => ({ Failure: Rights(), Pid: null });
+  assert.match((await M.control('QLab', 'start')).Error, /^This needs administrator rights/);
 });
 
 test('an answer that takes too long says so, and the work carries on', async (t) => {

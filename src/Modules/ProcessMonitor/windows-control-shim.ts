@@ -123,9 +123,11 @@ namespace ShowTrak
         {
             HashSet<int> ids = new HashSet<int>();
             int error = 0;
+            // Windows' own process around Store apps stays: nobody has to wait for it.
+            bool stays = String.Equals(name, STORE_HOST, StringComparison.OrdinalIgnoreCase);
             foreach (KeyValuePair<IntPtr, int> found in WindowsOf(name))
             {
-                ids.Add(found.Value);
+                if (!stays) ids.Add(found.Value);
                 if (!IsWindowEnabled(found.Key)) continue;
                 if (!PostMessageW(found.Key, WM_CLOSE, IntPtr.Zero, IntPtr.Zero) && Marshal.GetLastWin32Error() == 5) error = 5;
             }

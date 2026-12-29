@@ -172,10 +172,13 @@ async function Open(
   Source: ApplicationSource,
   Context: ControlContext
 ): Promise<Outcome> {
-  const { Failure, Pid } = await Context.Controls!.Open(Source, () =>
-    AdministratorRights(Context.Encrypted)
-  );
-  if (Failure) return Failed(`${Name} could not be started: ${Failure}`);
+  let NoRights: string | null = null;
+  const { Failure, Pid } = await Context.Controls!.Open(Source, () => {
+    const Rights = AdministratorRights(Context.Encrypted);
+    if (typeof Rights === 'string') NoRights = Rights;
+    return Rights;
+  });
+  if (Failure) return Failed(NoRights ?? `${Name} could not be started: ${Failure}`);
   const Look = await LookUntil(Name, true, APPEAR_WITHIN_MS, Context);
   if (!Look.Reached) {
     return Failed(
