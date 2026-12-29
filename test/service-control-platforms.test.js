@@ -33,9 +33,10 @@ const unit = (More = {}) =>
     .join('\n') + '\n';
 
 /** `Looks`: what `systemctl show` answers, one after the other, the last one for good. */
-function systemd(Looks, Answer = said(0)) {
+function systemd(Looks, Answer = said(0), Groups = '0::/user.slice/other.scope\n') {
   const Shown = [];
   const { ControlUnit } = loadWithMocks(path.join(DIST, 'linux-control.js'), {
+    'node:fs': { promises: { readFile: async () => Groups } },
     '../Utils': NO_WAIT,
     './shared': {
       ...REAL_SHARED,
@@ -54,6 +55,14 @@ function systemd(Looks, Answer = said(0)) {
     });
   return { control, Ran, Shown };
 }
+
+test('the unit this client runs in is not stopped, and can be restarted', async () => {
+  const Groups = '0::/user.slice/user-1000.slice/user@1000.service/app.slice/-x.service\n';
+  const Own = systemd([unit()], said(0), Groups);
+  assert.match(await Own.control('stop'), /ShowTrak Client runs in it/);
+  assert.equal(Own.Ran.length, 0);
+  assert.equal(await Own.control('restart'), null);
+});
 
 test('systemctl is given the unit as an argument, in the right manager', async () => {
   const { control, Ran, Shown } = systemd([unit()]);

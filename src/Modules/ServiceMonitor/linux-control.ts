@@ -1,6 +1,8 @@
 // Starting and stopping a systemd unit. systemctl waits until it is done and says
 // whether it worked; what happened to the unit is read from its properties, not
 // from the paragraph systemctl prints for somebody at a terminal.
+import { promises as fsp } from 'node:fs';
+
 import type { ClientService, ServiceAction } from '@showtrak/protocol';
 import { Wait } from '../Utils';
 import { CouldNot, RunCommand, WATCH_MS, type RunAction } from './shared';
@@ -82,11 +84,20 @@ async function Watch(Read: () => Promise<Unit | null>): Promise<string | null> {
   }
 }
 
+/** Whether this client runs in the unit (its own, or its account's user@1000.service). */
+async function HoldsThisClient(Name: string): Promise<boolean> {
+  const Groups = await fsp.readFile('/proc/self/cgroup', 'utf8').catch(() => '');
+  return Groups.split(/[/\n]/).includes(Name);
+}
+
 export async function ControlUnit(
   { Name, Scope }: ClientService,
   Action: ServiceAction,
   Run: RunAction
 ): Promise<string | null> {
+  if (Action === 'stop' && (await HoldsThisClient(Name))) {
+    return 'It was not stopped, because ShowTrak Client runs in it and could not start it again';
+  }
   const Whose = Scope === 'user' ? ['--user'] : [];
   const Read = () => Look(Whose, Name);
   const { Code, Errors } = await Run('systemctl', [
