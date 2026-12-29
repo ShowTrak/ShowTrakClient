@@ -9,9 +9,15 @@ import type { Job } from './macos';
 import { CouldNot, WATCH_MS, type ActionOutput } from './shared';
 
 const LOOK_EVERY_MS = 500;
-/** launchd gives a job 20 seconds to end by itself, unless the job says otherwise. */
+/** launchd ends a job that does not end by itself after some seconds, or as many as the job asks for. */
 const STOP_LIMIT_MS = 5 * 60 * 1000;
+/** kickstart waits until launchd runs the job, at most ten seconds after its last run. */
+const KICK_LIMIT_MS = 2 * 60 * 1000;
+/** bootstrap: loaded already, disabled, or a property list launchd does not take. */
+const NOT_ACCEPTED = 5;
 const IN_PROGRESS = 36;
+/** How a job ends whose program launchd could not run (EX_CONFIG). */
+const NOT_LAUNCHED = 78;
 const DISABLED = 119;
 /** Refused by System Integrity Protection. */
 const PROTECTED = 150;
@@ -39,6 +45,7 @@ export interface JobControl {
 
 function Why(Code: number | null): string {
   if (Code === DISABLED) return 'it is disabled';
+  if (Code === NOT_ACCEPTED) return 'launchd did not accept its launchd file, or it is disabled';
   if (Code === PROTECTED) return 'macOS protects it';
   return `launchctl answered with error ${Code ?? 'unknown'}`;
 }
@@ -60,6 +67,7 @@ async function Stop({ Label, Domain, File, Run, Look }: JobControl): Promise<str
 
 /** Look whether it stays. One that did its work and ended without an error is fine. */
 async function Watch(Look: JobControl['Look']): Promise<string | null> {
+  const First = await Look();
   await Wait(WATCH_MS);
   const Job = await Look();
   if (!Job) return 'It did not stay running: launchd no longer has it';
@@ -68,31 +76,53 @@ async function Watch(Look: JobControl['Look']): Promise<string | null> {
     const How = Code < 0 ? `was ended by signal ${-Code}` : `ended with exit code ${Code}`;
     return `It did not stay running: it ${How}`;
   }
+  if (Job.Pid && First && Job.Pid !== First.Pid && (First.Pid || EndedInError(First))) {
+    return 'It did not stay running: it ended, and launchd started it again';
+  }
   return null;
 }
 
+/** Run a loaded job now. Null when launchctl has not answered in time. */
+async function Kick({ Label, Domain, Run }: JobControl, Again: boolean): Promise<number | null> {
+  let Timer: NodeJS.Timeout | undefined;
+  const TooLong = new Promise<null>((resolve) => {
+    Timer = setTimeout(() => resolve(null), KICK_LIMIT_MS);
+  });
+  const Answer = Run(['kickstart', ...(Again ? ['-k'] : []), `${Domain}/${Label}`]);
+  return Promise.race([Answer.then(({ Code }) => Code), TooLong]).finally(() =>
+    clearTimeout(Timer)
+  );
+}
+
 export async function ControlJob(Control: JobControl): Promise<string | null> {
-  const { Label, Domain, File, Action, Run, Look } = Control;
+  const { Domain, File, Action, Run, Look } = Control;
   if (Action === 'stop') return Stop(Control);
-  const Target = `${Domain}/${Label}`;
   let Job = await Look();
   if (Job?.Pid && Action === 'start') return null;
+  if (Job && !Job.Pid && Job.ExitCode === NOT_LAUNCHED && File) {
+    // Told to run it again, launchd would wait for the program to appear, however
+    // long that takes. Loaded anew it is tried at once.
+    const Failure = await Stop(Control);
+    if (Failure) return Failure;
+    Job = null;
+  }
   // Loading one that starts by itself may be all it takes; running it a second
   // time would do its work twice.
-  let Kick = true;
+  let Needed = true;
   if (!Job) {
     if (!File) return CouldNot(Action, 'its launchd file was not found');
     const { Code } = await Run(['bootstrap', Domain, File]);
     Job = await Look();
     if (!Job) return CouldNot(Action, Why(Code));
-    Kick = !Job.Pid && Job.ExitCode === null;
+    Needed = !Job.Pid && Job.ExitCode === null;
   }
-  if (Kick) {
-    const Again = Action === 'restart' ? ['-k'] : [];
-    const { Code } = await Run(['kickstart', ...Again, Target]);
+  if (Needed) {
+    // -k only for one that runs: it would end the run it has just begun otherwise.
+    const Code = await Kick(Control, Action === 'restart' && !!Job.Pid);
     if (Code !== 0) {
       const Pid = (await Look())?.Pid;
-      if (!Pid || Pid === Job?.Pid) return CouldNot(Action, Why(Code));
+      if (!Pid || Pid === Job?.Pid)
+        return CouldNot(Action, Code === null ? 'it did not respond in time' : Why(Code));
     }
   }
   return Watch(Look);

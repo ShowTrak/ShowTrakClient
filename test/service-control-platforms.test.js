@@ -158,7 +158,7 @@ function launchd({ Loaded = null, File = '/Library/LaunchDaemons/x.plist', on = 
       Action,
       Run: async (Args) => {
         Ran.push(Args.join(' '));
-        return said(on[Args[0]]?.(State) ?? 0);
+        return said((await on[Args[0]]?.(State)) ?? 0);
       },
       Look: async () => {
         State.Looks += 1;
@@ -237,11 +237,50 @@ test('a job that does not run is a failure, with what is known about it', async 
   const Killed = { kickstart: (State) => void (State.Job = { Pid: null, ExitCode: -6 }) };
   assert.match(await why('start', { Loaded: {}, on: Killed }), /ended by signal 6$/);
   assert.match(await why('start', { on: { bootstrap: () => 119 } }), /started: it is disabled$/);
-  assert.match(await why('start', { on: { bootstrap: () => 5 } }), /answered with error 5$/);
+  assert.match(
+    await why('start', { on: { bootstrap: () => 5 } }),
+    /did not accept its launchd file/
+  );
   assert.match(await why('start', { File: null }), /launchd file was not found$/);
   // The old process is still there: that is no restart.
   const Not = { Loaded: { Pid: 5 }, on: { kickstart: () => 1 } };
   assert.match(await why('restart', Not), /could not be restarted: .* error 1$/);
+});
+
+// As a real Mac behaves (macOS 26.6), not as the man page has it.
+test('a job whose program could not be run is loaded anew, not kicked for ever', async () => {
+  const Failed = (State) => void (State.Job = { Label: 'x', Pid: null, ExitCode: 78 });
+  const Options = {
+    Loaded: { ExitCode: 78 },
+    on: { bootout: (State) => void (State.Job = null), bootstrap: Failed },
+  };
+  for (const Action of ['start', 'restart']) {
+    const { control, Ran } = launchd(Options);
+    assert.match(await control(Action), /exit code 78$/);
+    assert.deepEqual(Ran, ['bootout system/x', 'bootstrap system /Library/LaunchDaemons/x.plist']);
+  }
+});
+
+test('a kick that launchd never answers is given up on', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { control } = launchd({ Loaded: {}, on: { kickstart: () => new Promise(() => {}) } });
+  const Answer = control('start');
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  t.mock.timers.tick(120_000);
+  assert.match(await Answer, /could not be started: it did not respond in time$/);
+});
+
+test('a job that is not running is restarted without ending the run that begins', async () => {
+  const { control, Ran } = launchd({ Loaded: { ExitCode: 0 }, on: { kickstart: runs(7) } });
+  assert.equal(await control('restart'), null);
+  assert.deepEqual(Ran, ['kickstart system/x']);
+});
+
+test('a job that ended and was started again by launchd did not stay running', async () => {
+  const { control, State } = launchd({ Loaded: {}, on: { kickstart: runs(7) } });
+  let Next = 7;
+  State.OnLook = () => State.Job?.Pid && (State.Job.Pid = Next++);
+  assert.match(await control('start'), /it ended, and launchd started it again$/);
 });
 
 test('macOS: the job is found by its label, in its own domain', async (t) => {
