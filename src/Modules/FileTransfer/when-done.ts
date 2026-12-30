@@ -13,7 +13,9 @@ export async function Show(
     if (!Failed) return;
     // Nothing opens it. Then at least it can be seen.
   }
-  if (Only) {
+  // On a Linux desktop that has no service for it, Electron opens the folder above the
+  // one it should. There is nothing else in this one to pick it out from.
+  if (Only && process.platform !== 'linux') {
     shell.showItemInFolder(Only.Path);
     return;
   }

@@ -15,6 +15,7 @@ const { boot, settle } = require('./helpers/mainclient-harness');
 const DIST = path.join(__dirname, '..', 'dist', 'Modules');
 const ENGINE = require.resolve('@showtrak/protocol/file-transfer');
 const Engine = require(ENGINE);
+const ON_LINUX = process.platform === 'linux';
 const ENDPOINT = { Address: '10.0.0.9', Port: 3000, Certificate: 'pem' };
 
 /** Put this in the place of a module for as long as the test runs. */
@@ -143,7 +144,8 @@ test('files are received and shown, over a connection held to the certificate', 
   const Arrived = path.join(H.Work, 'received', 'show.txt');
   assert.equal(fs.readFileSync(Arrived, 'utf8'), 'sent/show.txt');
   await soon(() => H.state.shown.length);
-  assert.deepEqual(H.state.shown, [['reveal', Arrived]]);
+  const Shown = ON_LINUX ? ['open', path.dirname(Arrived)] : ['reveal', Arrived];
+  assert.deepEqual(H.state.shown, [Shown]);
   const { Address, Port, Tls } = H.state.dialled[0];
   assert.deepEqual([Address, Port, Tls], ['10.0.0.9', 3000, { pinned: 'pem' }]);
 });
@@ -159,18 +161,24 @@ test('what is done with them: opened, shown in their folder, or nothing', async 
     await Show(...Args);
     return H.state.shown.slice();
   };
-  assert.deepEqual(await shown('reveal', One), [['reveal', '/f/a.wav']]);
-  assert.deepEqual(await shown('reveal', Many), [['open', '/f']]);
-  assert.deepEqual(await shown('open', One), [['open', '/f/a.wav']]);
-  assert.deepEqual(await shown('open', Dir), [['reveal', '/f/show']], 'a folder is not run');
-  assert.deepEqual(await shown('open', Many), [['open', '/f']]);
-  assert.deepEqual(await shown('nothing', One), []);
-  H.state.cannotOpen = 'No program for it';
-  assert.deepEqual(await shown('open', One), [
-    ['open', '/f/a.wav'],
-    ['reveal', '/f/a.wav'],
-  ]);
-  await assert.rejects(Show('reveal', Many), /No program/);
+  const Platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  t.after(() => Object.defineProperty(process, 'platform', Platform));
+  for (const value of ['darwin', 'win32', 'linux']) {
+    Object.defineProperty(process, 'platform', { ...Platform, value });
+    H.state.cannotOpen = '';
+    // Electron opens the wrong folder on some Linux desktops.
+    const revealed = (File) => (value === 'linux' ? ['open', '/f'] : ['reveal', File]);
+    assert.deepEqual(await shown('reveal', One), [revealed('/f/a.wav')]);
+    assert.deepEqual(await shown('reveal', Many), [['open', '/f']]);
+    assert.deepEqual(await shown('open', One), [['open', '/f/a.wav']]);
+    assert.deepEqual(await shown('open', Dir), [revealed('/f/show')], 'a folder is not run');
+    assert.deepEqual(await shown('open', Many), [['open', '/f']]);
+    assert.deepEqual(await shown('nothing', One), []);
+    H.state.cannotOpen = 'No program for it';
+    await Show('open', One).catch(() => {});
+    assert.deepEqual(H.state.shown.slice(-1), [revealed('/f/a.wav')]);
+    await assert.rejects(Show('reveal', Many), /No program/);
+  }
 });
 
 test('after a lost connection the same transfer goes on, and is shown once', async (t) => {
