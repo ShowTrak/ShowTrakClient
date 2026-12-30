@@ -64,7 +64,7 @@ test('each folder is asked for in turn, then other disks, and what was refused i
   assert.equal(await next(), '/Users/x/desktop');
   assert.equal(await next('EPERM'), '/Users/x/documents');
   assert.equal(await next(), '/Users/x/downloads');
-  assert.equal(await next('EPERM'), '/Volumes/USB');
+  assert.equal(await next('EPERM'), path.join('/Volumes', 'USB'));
   assert.equal(Blocked, null, 'not before every question is answered');
   // The look at how it ended, which asks nothing any more.
   await next();
