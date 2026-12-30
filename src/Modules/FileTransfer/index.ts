@@ -20,11 +20,13 @@ import type {
   FileTransferWhenDone,
 } from '@showtrak/protocol';
 import type {
+  FileDestination,
   FileReceiver,
   FileSender,
   TransferHooks,
   TransferOutcome,
 } from '@showtrak/protocol/file-transfer';
+import { Manager as Files } from '../Files';
 import { CreateLogger } from '../Logger';
 import { PinnedTls } from '../ServerTrust/pinned-tls';
 import { ErrorMessage } from '../Utils';
@@ -114,10 +116,14 @@ function HooksFor(ID: FileTransferID, Then?: (Outcome: TransferOutcome) => void)
   };
 }
 
-function Receive(ID: FileTransferID, WhenDone: FileTransferWhenDone): FileReceiver {
-  const { FileReceiver, TemporaryPlace } = Engine();
+function Receive(
+  ID: FileTransferID,
+  WhenDone: FileTransferWhenDone,
+  Place: FileDestination
+): FileReceiver {
+  const { FileReceiver } = Engine();
   const Receiver: FileReceiver = new FileReceiver(
-    TemporaryPlace(APP_NAME),
+    Place,
     HooksFor(ID, (Outcome) => {
       if (!Outcome.Ok || !(Outcome.Result.Files || Outcome.Result.Folders)) return;
       const { Show } = require('./when-done') as typeof import('./when-done');
@@ -129,9 +135,23 @@ function Receive(ID: FileTransferID, WhenDone: FileTransferWhenDone): FileReceiv
   return Receiver;
 }
 
-function Send(ID: FileTransferID, Sources: string[]): FileSender {
+/** The folder that was asked for, or a temporary one that the transfer has to itself. */
+function PlaceFor({ Purpose, Folder, Conflicts }: FileTransferStartRequest): FileDestination {
+  if (Folder === undefined) return Engine().TemporaryPlace(APP_NAME);
+  // Only who may look through the files may say where something goes.
+  if (Purpose !== 'files' || typeof Folder !== 'string' || !path.isAbsolute(Folder)) {
+    throw new Error('Files cannot be put there.');
+  }
+  const { PlaceIn } = require('../Files/carry') as typeof import('../Files/carry');
+  return PlaceIn(path.resolve(Folder), Conflicts === 'replace' ? 'replace' : 'keep-both');
+}
+
+function Send(ID: FileTransferID, Purpose: FileTransferPurpose, Sources: string[]): FileSender {
   const { FileSender, ScanSources } = Engine();
-  return new FileSender(ScanSources(Sources), HooksFor(ID));
+  if (Purpose !== 'files') return new FileSender(ScanSources(Sources), HooksFor(ID));
+  const { SendFrom } = require('../Files/carry') as typeof import('../Files/carry');
+  const { Manifest, Done } = SendFrom(Sources.map((Source) => path.resolve(Source)));
+  return new FileSender(Manifest, HooksFor(ID, Done));
 }
 
 function Begin(Request: FileTransferStartRequest): Transfer {
@@ -140,14 +160,14 @@ function Begin(Request: FileTransferStartRequest): Transfer {
   if (Direction === 'to-client') {
     const WhenDone = Request.WhenDone ?? 'nothing';
     if (!WHEN_DONE.includes(WhenDone)) throw new Error('That cannot be done with files.');
-    Work = Receive(TransferID, WhenDone);
+    Work = Receive(TransferID, WhenDone, PlaceFor(Request));
   } else {
     const Sources: unknown = Request.Sources;
     const Usable = (Source: unknown) => typeof Source === 'string' && path.isAbsolute(Source);
     if (!Array.isArray(Sources) || !Sources.length || !Sources.every(Usable)) {
       throw new Error('There is nothing to send.');
     }
-    Work = Send(TransferID, Sources as string[]);
+    Work = Send(TransferID, Purpose, Sources as string[]);
   }
   return { Purpose, Direction, Work, Over: false, Timer: null, Dialling: null };
 }
@@ -188,11 +208,12 @@ export const Manager = {
   /** What to tell the server this machine takes part in, on this connection. */
   Availability(Encrypted: boolean): FileTransferAvailability {
     if (!Preference.IsAllowed()) return { Disabled: true, Offers: [] };
+    const Browse = Files.IsAvailable(Encrypted) ? { Browse: true as const } : null;
     const Offers = [...Purposes.keys()].map((Purpose) => ({
       Purpose,
       Directions: DIRECTIONS.filter((Direction) => IsAllowed(Purpose, Direction, Encrypted)),
     }));
-    return { Offers: Offers.filter(({ Directions }) => Directions.length) };
+    return { Offers: Offers.filter(({ Directions }) => Directions.length), ...Browse };
   },
 
   /**

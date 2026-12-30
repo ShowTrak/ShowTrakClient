@@ -44,6 +44,8 @@ export type ToHelper =
       Args: string[];
       /** Pipe only: for spawn's `windowsVerbatimArguments`. */
       Verbatim?: boolean;
+      /** Pipe only: it is spoken to on its standard input, and ends when that does. */
+      Listens?: boolean;
       /** Null: the home folder of the account the helper runs as. */
       Cwd: string | null;
       Env: Record<string, string>;
@@ -51,6 +53,8 @@ export type ToHelper =
       Rows?: number;
     }
   | { T: 'input'; ID: number; Data: string }
+  /** Pipe only: nothing more is said to it. */
+  | { T: 'end'; ID: number }
   | { T: 'resize'; ID: number; Cols: number; Rows: number }
   | { T: 'pause'; ID: number }
   | { T: 'resume'; ID: number }

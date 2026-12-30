@@ -15,6 +15,7 @@ import { Manager as ProfileManager } from '../ProfileManager';
 import { Manager as ServerTrust } from '../ServerTrust';
 import { Manager as Terminal } from '../Terminal';
 import { Manager as RemoteDesktop } from '../RemoteDesktop';
+import { Manager as Files } from '../Files';
 import { Manager as FileTransfer } from '../FileTransfer';
 import { InitialTransport, type Transport } from './transport';
 import { ReadIdentityToken } from '../Utils';
@@ -67,6 +68,7 @@ if (BroadcastManager && typeof BroadcastManager.on === 'function') {
   const FilesChanged = () => {
     if (State.reportFileTransferAvailability) State.reportFileTransferAvailability();
     FileTransfer.Recheck();
+    Files.Recheck();
   };
   BroadcastManager.on('RemoteDesktopChanged', () => {
     if (State.reportRemoteDesktopAvailability) State.reportRemoteDesktopAvailability();

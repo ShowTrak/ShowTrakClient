@@ -14,6 +14,7 @@
 import { CreateLogger } from '../Modules/Logger';
 import { Manager as AdoptionClientManager } from '../Modules/AdoptionClient';
 import { Manager as BonjourManager } from '../Modules/Bonjour';
+import { Manager as Files } from '../Modules/Files';
 import { Manager as FileTransfer } from '../Modules/FileTransfer';
 import { Manager as MainClientManager } from '../Modules/MainClient';
 import { Manager as ProfileManager } from '../Modules/ProfileManager';
@@ -221,6 +222,7 @@ async function Main(): Promise<void> {
     Logger.log('Profile loaded [Unadopted]');
     // They outlive a connection, but not the server they were with.
     FileTransfer.CloseAll('This machine has no server any more');
+    Files.Close();
 
     // Prefer an operator-defined endpoint so adoption works across VLANs where
     // mDNS/Bonjour multicast cannot reach the server.

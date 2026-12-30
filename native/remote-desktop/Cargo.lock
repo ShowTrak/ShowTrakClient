@@ -615,6 +615,7 @@ dependencies = [
  "core-graphics",
  "rcgen",
  "ring",
+ "rustix",
  "rustls",
  "serde_json",
  "tungstenite",

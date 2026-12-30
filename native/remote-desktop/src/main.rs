@@ -1,12 +1,14 @@
-//! `showtrak-desktop`: the part of Remote Desktop that Electron cannot be.
+//! `showtrak-desktop`: the parts of ShowTrak Client that Electron cannot be, or is too
+//! slow for: Remote Desktop, and looking through files.
 //!
 //! See README.md for the commands and ShowTrak-Protocol's docs/remote-desktop.md
-//! for the contract. It is only ever started for a session and ends with it.
+//! for the contract. It is only ever started when somebody uses it, and ends with that.
 
 // A console program started without one gets a console window from Windows, and
 // nothing may ever show on the screen. Pipes work the same either way.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod files;
 mod input;
 mod keys;
 mod lines;
@@ -18,11 +20,12 @@ mod watch;
 mod win;
 
 #[cfg(target_os = "linux")]
-const USAGE: &str = "usage: showtrak-desktop input | watch | version";
+const USAGE: &str = "usage: showtrak-desktop input | watch | files | version";
 #[cfg(not(any(windows, target_os = "linux")))]
-const USAGE: &str = "usage: showtrak-desktop input | version";
+const USAGE: &str = "usage: showtrak-desktop input | files | version";
 #[cfg(windows)]
-const USAGE: &str = "usage: showtrak-desktop session [--service] | release | probe | version
+const USAGE: &str =
+    "usage: showtrak-desktop session [--service] | release | probe | files | version
        showtrak-desktop service status | uninstall
        showtrak-desktop service install --certificate-file <pem> --user <sid>";
 
@@ -52,6 +55,7 @@ fn main() {
             println!("{}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
+        ["files"] => files::main(),
         #[cfg(target_os = "linux")]
         ["input"] => input::run::run(input::x11::X11::open),
         #[cfg(target_os = "linux")]

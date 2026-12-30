@@ -58,6 +58,10 @@ export interface ElevatedProcess extends EventEmitter {
   exitCode: number | null;
   signalCode: NodeJS.Signals | null;
   kill(Signal?: NodeJS.Signals): boolean;
+  /** For one that `Listens`: say something to it. */
+  Say(Text: string): void;
+  /** For one that `Listens`: that was all. */
+  EndInput(): void;
 }
 
 /** A pseudo-terminal in the helper. `Started` settles once it is known to run. */
@@ -68,6 +72,8 @@ export interface SpawnRequest {
   Args: string[];
   /** Windows: the arguments are quoted already, and go to the program as they are. */
   Verbatim?: boolean;
+  /** It is spoken to on its standard input, and ends when that does. */
+  Listens?: boolean;
   Cwd: string | null;
   Env: Record<string, string>;
 }

@@ -119,7 +119,15 @@ export function CreateHelper(Deps: HelperDependencies): Helper {
         Kill(State, Entry, Message.Signal);
         return;
       }
-      if (Entry.Kind !== 'pty') return;
+      if (Entry.Kind === 'pipe') {
+        const { stdin } = Entry.Child;
+        if (!Entry.Listens) return;
+        if (Message.T === 'end') Quietly(() => stdin?.end());
+        else if (Message.T === 'input' && typeof Message.Data === 'string') {
+          Quietly(() => stdin?.write(Message.Data));
+        }
+        return;
+      }
       if (Message.T === 'input') {
         if (typeof Message.Data === 'string') Quietly(() => Entry.Pty.write(Message.Data));
       } else if (Message.T === 'resize') {
@@ -142,7 +150,9 @@ export function CreateHelper(Deps: HelperDependencies): Helper {
       // end again, as they must be (see StartPipe).
       State.Congested = false;
       for (const Entry of Entries.values()) {
-        if (Entry.Kind === 'pipe') LetGo(Entry);
+        if (Entry.Kind !== 'pipe') continue;
+        LetGo(Entry);
+        if (Entry.Listens) Quietly(() => Entry.Child.stdin?.end());
       }
       const Terminals = [...Entries.values()].filter(
         (Entry): Entry is PtyEntry => Entry.Kind === 'pty'

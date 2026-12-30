@@ -26,6 +26,16 @@ export function SpawnPipe(State: BrokerState, Request: SpawnRequest): ElevatedPr
   Child.signalCode = null;
   let Target: Connection | null = null;
   let Over = false;
+  // What was said before the helper was there to pass it on.
+  let Early: ToHelper[] | null = [];
+
+  const Tell = (Message: ToHelper): void => {
+    if (Over) return;
+    if (Early) Early.push(Message);
+    else if (Target) Send(Target, Message);
+  };
+  Child.Say = (Data) => Tell({ T: 'input', ID, Data });
+  Child.EndInput = () => Tell({ T: 'end', ID });
 
   const Finish = (): void => {
     Over = true;
@@ -101,9 +111,12 @@ export function SpawnPipe(State: BrokerState, Request: SpawnRequest): ElevatedPr
         File: Request.File,
         Args: Request.Args,
         ...(Request.Verbatim ? { Verbatim: true } : {}),
+        ...(Request.Listens ? { Listens: true } : {}),
         Cwd: Request.Cwd,
         Env: CleanEnvironment(Request.Env),
       });
+      for (const Message of Early ?? []) Send(Current, Message);
+      Early = null;
     })
     .catch((Err: unknown) => {
       if (Over) return;

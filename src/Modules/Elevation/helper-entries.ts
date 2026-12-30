@@ -9,6 +9,8 @@ import type { FromHelper } from './wire';
 export interface PipeEntry {
   Kind: 'pipe';
   Child: ChildProcess;
+  /** The client talks to it: it has nothing to do once the client has gone. */
+  Listens: boolean;
 }
 
 export interface PtyEntry {

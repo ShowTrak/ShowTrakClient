@@ -115,7 +115,9 @@ export function StartPipe(State: HelperState, Message: Extract<ToHelper, { T: 's
     Send(State, { T: 'error', ID, Message: Reason(Err) });
     return;
   }
-  const Entry: PipeEntry = { Kind: 'pipe', Child };
+  const Entry: PipeEntry = { Kind: 'pipe', Child, Listens: Message.Listens === true };
+  // It may end while something is on its way to it. Its end is said below.
+  Child.stdin?.on('error', () => {});
   Entries.set(ID, Entry);
   if (State.Congested) Hold(Entry);
 

@@ -1,7 +1,7 @@
 [package]
 name = "showtrak-desktop"
 version = "1.0.0"
-description = "Remote Desktop's native part of ShowTrak Client"
+description = "The native part of ShowTrak Client: Remote Desktop, and files"
 edition = "2024"
 rust-version = "1.90"
 license = "AGPL-3.0-only"
@@ -20,6 +20,9 @@ serde_json = { version = "1", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { version = "0.14", default-features = false, features = ["damage", "xfixes", "xinput", "xtest"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = { version = "0.25", features = ["highsierra"] }
