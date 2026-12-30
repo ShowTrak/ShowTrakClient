@@ -81,7 +81,7 @@ export function RegisterConnectionEvents(
 
 function RegisterConnect(
   Ctx: Connection,
-  { ReportTerminal, ReportElevation, ReportRemoteDesktop }: AvailabilityReports,
+  { ReportTerminal, ReportElevation, ReportRemoteDesktop, ReportFileTransfer }: AvailabilityReports,
   Telemetry: ConnectionTelemetry
 ): void {
   const { Socket: ActiveSocket, IP, Port, Trust, Secure, IsCurrent } = Ctx;
@@ -129,6 +129,11 @@ function RegisterConnect(
         State.reportRemoteDesktopAvailability = ReportRemoteDesktop;
         ReportRemoteDesktop();
       }
+      // And one that can move files is told what for.
+      if (Capabilities.FileTransfer && IsCurrent()) {
+        State.reportFileTransferAvailability = ReportFileTransfer;
+        ReportFileTransfer();
+      }
       if (Capabilities.Services) AcceptServices();
     });
     State.resyncScripts = CreateScriptResync(Ctx);
@@ -166,7 +171,7 @@ function RegisterConnect(
 
 function RegisterDisconnect(
   { Socket: ActiveSocket, IP, Port }: Connection,
-  { ReportTerminal, ReportElevation, ReportRemoteDesktop }: AvailabilityReports
+  { ReportTerminal, ReportElevation, ReportRemoteDesktop, ReportFileTransfer }: AvailabilityReports
 ): void {
   ActiveSocket.on('disconnect', () => {
     Logger.warn('Disconnected from server');
@@ -188,6 +193,10 @@ function RegisterDisconnect(
     }
     if (State.reportRemoteDesktopAvailability === ReportRemoteDesktop) {
       State.reportRemoteDesktopAvailability = null;
+    }
+    // A transfer itself has a connection of its own, and goes on.
+    if (State.reportFileTransferAvailability === ReportFileTransfer) {
+      State.reportFileTransferAvailability = null;
     }
     Quietly(
       () => Terminal.CloseAll('client-disconnected'),

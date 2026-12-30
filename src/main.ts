@@ -105,6 +105,8 @@ import { Manager as ScriptManager } from './Modules/ScriptManager';
 import { Manager as Elevation } from './Modules/Elevation';
 import { Manager as Terminal } from './Modules/Terminal';
 import { Manager as RemoteDesktop } from './Modules/RemoteDesktop';
+import { Manager as FileTransfer } from './Modules/FileTransfer';
+import { AddPurposes } from './Modules/FileTransfer/purposes';
 import { DisposeAll as DisposePowerShellHosts } from './Modules/PowerShell';
 import { Configure as ConfigureTray, createTray } from './main/tray';
 
@@ -176,6 +178,9 @@ app.whenReady().then(async () => {
     app.focus({ steal: true });
   }
 
+  AddPurposes();
+  FileTransfer.ClearAbandoned();
+
   // Whether anything can be run as administrator here is asked of the system
   // in the background; the server is told when the answer is in.
   try {
@@ -230,6 +235,7 @@ app.on('before-quit', () => {
   } catch (Err) {
     Logger.warn('Failed to end the Remote Desktop session during quit', String(Err));
   }
+  FileTransfer.CloseAll();
   // The administrator helper is let go: it ends once it has passed that on.
   try {
     Elevation.Shutdown();

@@ -15,6 +15,7 @@ import { Manager as ProfileManager } from '../ProfileManager';
 import { Manager as ServerTrust } from '../ServerTrust';
 import { Manager as Terminal } from '../Terminal';
 import { Manager as RemoteDesktop } from '../RemoteDesktop';
+import { Manager as FileTransfer } from '../FileTransfer';
 import { InitialTransport, type Transport } from './transport';
 import { ReadIdentityToken } from '../Utils';
 // The connection is split by concern: what it keeps between events (./state),
@@ -36,6 +37,7 @@ import {
 import { clearUpgradeRetry, HandleSecureOffer } from './transport-switch';
 import { RegisterLiveTerminal } from './live-terminal';
 import { RegisterRemoteDesktop } from './remote-desktop';
+import { RegisterFileTransfer } from './file-transfer';
 import { RegisterConnectionEvents } from './lifecycle';
 import { RegisterServerCommands } from './commands';
 import { ReportLaunchFailure } from './scripts';
@@ -64,6 +66,9 @@ if (BroadcastManager && typeof BroadcastManager.on === 'function') {
   // desktop service.
   BroadcastManager.on('RemoteDesktopChanged', () => {
     if (State.reportRemoteDesktopAvailability) State.reportRemoteDesktopAvailability();
+    // Whoever may control it may send it files.
+    if (State.reportFileTransferAvailability) State.reportFileTransferAvailability();
+    FileTransfer.Recheck();
   });
 }
 
@@ -122,6 +127,7 @@ export const Manager = {
     State.reportTerminalAvailability = null;
     State.reportElevationAvailability = null;
     State.reportRemoteDesktopAvailability = null;
+    State.reportFileTransferAvailability = null;
     Quietly(
       () => Terminal.CloseAll('client-disconnected'),
       'Failed to end the Live Terminal session during termination'
@@ -214,7 +220,11 @@ export const Manager = {
 
     // The handlers, registered in the order they always were.
     ActiveSocket.on('SecurePolicy', (Offer) => HandleSecureOffer(Ctx, Offer));
-    const Reports = { ...RegisterLiveTerminal(Ctx), ...RegisterRemoteDesktop(Ctx) };
+    const Reports = {
+      ...RegisterLiveTerminal(Ctx),
+      ...RegisterRemoteDesktop(Ctx),
+      ...RegisterFileTransfer(Ctx),
+    };
     RegisterConnectionEvents(Ctx, Reports, Telemetry);
     RegisterServerCommands(Ctx);
 

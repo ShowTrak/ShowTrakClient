@@ -64,6 +64,8 @@ class MainClientState {
   reportElevationAvailability: (() => void) | null = null;
   // The same for this machine's screen (see ../RemoteDesktop).
   reportRemoteDesktopAvailability: (() => void) | null = null;
+  // The same for moving files (see ../FileTransfer).
+  reportFileTransferAvailability: (() => void) | null = null;
   // Fetches the scripts again over the connection in use (see ConnectVia). Null
   // while there is none.
   resyncScripts: (() => Promise<void>) | null = null;

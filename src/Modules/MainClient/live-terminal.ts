@@ -12,6 +12,7 @@ export interface AvailabilityReports {
   ReportTerminal: () => void;
   ReportElevation: () => void;
   ReportRemoteDesktop: () => void;
+  ReportFileTransfer: () => void;
 }
 
 export function RegisterLiveTerminal(
