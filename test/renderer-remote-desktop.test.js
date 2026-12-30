@@ -4,12 +4,14 @@ const path = require('node:path');
 
 // Covers the plain parts of Remote Desktop's pages: what the Access tab shows
 // (lib/remote-desktop-model.ts), when the capture page compresses a picture
-// (lib/remote-desktop-pacer.ts), and when it looks at the screen less often
-// (lib/remote-desktop-rest.ts).
+// (lib/remote-desktop-pacer.ts), when it looks at the screen less often
+// (lib/remote-desktop-rest.ts), and which pictures it compares
+// (lib/remote-desktop-compare.ts).
 
 const LIB = path.join(__dirname, '..', 'dist-test', 'UI', 'js', 'app', 'lib');
 const { GetRemoteDesktopModel } = require(path.join(LIB, 'remote-desktop-model.js'));
 const { Pacer, SamePixels, SETTLE_AT_MS } = require(path.join(LIB, 'remote-desktop-pacer.js'));
+const { Comparing, FILM_AFTER, LOOK_EVERY } = require(path.join(LIB, 'remote-desktop-compare.js'));
 const { Rest, STILL_MS } = require(path.join(LIB, 'remote-desktop-rest.js'));
 
 // ---- The Access tab ---------------------------------------------------------------
@@ -308,4 +310,40 @@ test('other settings start at the full rate', () => {
   Resting.Reset(5000);
   assert.equal(Resting.NoteSame(5010), null);
   assert.equal(Resting.NoteChange(5100), null, 'the rate has been set already');
+});
+
+// ---- Comparing pictures ---------------------------------------------------------------
+
+/** What is done with each of these pictures, `true` for one like the one before it. */
+function looks(Compared, Pictures) {
+  return Pictures.map((Same) => {
+    const Look = Compared.Next();
+    if (Look === 'compare') Compared.Note(Same);
+    return Look;
+  });
+}
+
+test('while everything moves only one picture in a while is compared, with the one before it', () => {
+  const Compared = new Comparing();
+  const Film = looks(Compared, Array(FILM_AFTER + 2 * LOOK_EVERY).fill(false));
+  assert.ok(Film.slice(0, FILM_AFTER).every((Look) => Look === 'compare'));
+  const Rounds = Film.slice(FILM_AFTER);
+  assert.equal(Rounds.filter((Look) => Look === 'compare').length, 2);
+  Film.forEach((Look, Index) => {
+    if (Look === 'compare') assert.notEqual(Film[Index - 1], 'skip', 'that one was not kept');
+  });
+});
+
+test('once it stops, that is noticed within one round, and each picture is compared again', () => {
+  const Compared = new Comparing();
+  looks(Compared, Array(FILM_AFTER).fill(false));
+  const Still = looks(Compared, Array(LOOK_EVERY + 20).fill(true));
+  assert.equal(Still.indexOf('compare'), LOOK_EVERY - 1);
+  assert.ok(Still.slice(LOOK_EVERY - 1).every((Look) => Look === 'compare'));
+});
+
+test('typing and a slow animation are compared all the time', () => {
+  const Compared = new Comparing();
+  const Pictures = Array.from({ length: 200 }, (_, Index) => Index % 5 === 0);
+  assert.ok(looks(Compared, Pictures).every((Look) => Look === 'compare'));
 });

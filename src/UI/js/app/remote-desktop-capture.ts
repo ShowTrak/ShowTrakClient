@@ -15,6 +15,7 @@
  */
 import type { CaptureSettings, ToCapturePage } from '../../types/remote-desktop-capture';
 import { Pacer, SamePixels } from './lib/remote-desktop-pacer';
+import { Comparing } from './lib/remote-desktop-compare';
 import { Rest, REST_FPS, type RestStep } from './lib/remote-desktop-rest';
 
 const API = window.RemoteDesktopCaptureAPI!;
@@ -48,6 +49,12 @@ const NEW_SIZE_MS = 500;
 const LEFT_OUT_MS = 100;
 let Stopped = false;
 let LastTimestamp = 0;
+/**
+ * Before the first frame the capture runs at least this fast, whatever the preset
+ * says: some systems take one or two of its intervals to deliver a picture.
+ */
+const START_FPS = 20;
+let Started = false;
 let Timer: number | undefined;
 
 /** When each frame in the encoder was handed to it. */
@@ -142,6 +149,10 @@ function OnChunk(Chunk: EncodedVideoChunk): void {
     Frame: { Seq, Key: Chunk.type === 'key', Timestamp: Chunk.timestamp, Data },
   });
   Count({ Sent: 1, EncodeMs: performance.now() - At });
+  if (!Started) {
+    Started = true;
+    if (Settings && Settings.Fps < START_FPS) SetRate(Settings);
+  }
   Pump();
 }
 
@@ -276,7 +287,8 @@ function Pump(): void {
 
 // ---- Capture --------------------------------------------------------------------
 
-function ConstraintsFor(For: CaptureSettings, Fps = For.Fps): MediaTrackConstraints {
+function ConstraintsFor(For: CaptureSettings, Wanted = For.Fps): MediaTrackConstraints {
+  const Fps = Started ? Wanted : Math.max(Wanted, START_FPS);
   return {
     width: { max: For.Width },
     height: { max: For.Height },
@@ -297,8 +309,13 @@ function TakeRest(Step: RestStep): void {
     API.Send({ t: 'watch' });
     return;
   }
-  Track.applyConstraints(ConstraintsFor(Settings, Step === 'rest' ? REST_FPS : Settings.Fps)).catch(
-    (Err: unknown) => Fail('The screen could not be captured', Err)
+  SetRate(Settings, Step === 'rest' ? REST_FPS : Settings.Fps);
+}
+
+/** Capture this often from now on. The last one to ask is the one that counts. */
+function SetRate(For: CaptureSettings, Fps = For.Fps): void {
+  Track?.applyConstraints(ConstraintsFor(For, Fps)).catch((Err: unknown) =>
+    Fail('The screen could not be captured', Err)
   );
 }
 
@@ -319,6 +336,7 @@ async function ReadPictures(Captured: MediaStreamTrack): Promise<void> {
     track: Captured,
     maxBufferSize: 1,
   }).readable.getReader();
+  const Compared = new Comparing();
   let Seen = new Uint8Array(0);
   let Spare = new Uint8Array(0);
   try {
@@ -328,17 +346,24 @@ async function ReadPictures(Captured: MediaStreamTrack): Promise<void> {
         Picture?.close();
         return;
       }
-      const Size = Picture.allocationSize();
-      if (Spare.byteLength !== Size) Spare = new Uint8Array(Size);
-      await Picture.copyTo(Spare);
-      const Same = SamePixels(Spare, Seen);
+      const Look = Compared.Next();
+      let Same = false;
+      if (Look !== 'skip') {
+        const Size = Picture.allocationSize();
+        if (Spare.byteLength !== Size) Spare = new Uint8Array(Size);
+        await Picture.copyTo(Spare);
+      }
+      if (Look === 'compare') {
+        Same = SamePixels(Spare, Seen);
+        Compared.Note(Same);
+      }
       if (Stopped || (Same && Latest)) {
         Picture.close();
         TakeRest(Resting.NoteSame(performance.now()));
         continue;
       }
       TakeRest(Resting.NoteChange(performance.now()));
-      [Seen, Spare] = [Spare, Seen];
+      if (Look !== 'skip') [Seen, Spare] = [Spare, Seen];
       Latest?.close();
       Latest = Picture;
       if (Pace.NoteChange(performance.now())) Count({ Skipped: 1 });
