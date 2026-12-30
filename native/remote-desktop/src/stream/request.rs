@@ -121,7 +121,7 @@ mod tests {
     fn line() -> Value {
         json!({
             "t": "start",
-            "url": "wss://10.0.40.31:3000/remote-desktop/stream",
+            "url": "wss://192.0.2.31:3000/remote-desktop/stream",
             "token": "0123456789abcdef0123456789abcdef",
             "certificate": "ignored here",
             "bounds": {"x": 0, "y": 0, "width": 1920, "height": 1080},
@@ -133,7 +133,7 @@ mod tests {
     #[test]
     fn reads_a_request_and_says_it_again() {
         let start = Start::parse(&line()).unwrap();
-        assert_eq!((start.host.as_str(), start.port), ("10.0.40.31", 3000));
+        assert_eq!((start.host.as_str(), start.port), ("192.0.2.31", 3000));
         assert!(start.allow_control);
         assert_eq!(Start::parse(&start.to_line()).unwrap(), start);
     }

@@ -21,7 +21,7 @@ const Argument = (Name, Fallback) => {
   return At < 0 ? Fallback : process.argv[At + 1];
 };
 const Port = Number(Argument('port', 23450));
-const Host = Argument('host', '10.0.40.31');
+const Host = Argument('host', '192.0.2.31');
 const Out = path.resolve(Argument('out', path.join(__dirname, 'out')));
 let AckDelay = Number(Argument('ack-delay', 0));
 let Acking = true;
