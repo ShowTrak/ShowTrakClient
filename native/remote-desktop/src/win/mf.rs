@@ -153,3 +153,52 @@ impl MediaFoundation {
         }
     }
 }
+
+/// An encoder that keeps more pictures than this to itself gets new ones.
+const MAX_SPARE: usize = 4;
+
+/// Buffers of one size, used again once nobody else holds on to them: a new one for
+/// every picture costs more than filling it.
+pub struct Pool {
+    size: u32,
+    buffers: Vec<IMFMediaBuffer>,
+}
+
+impl Pool {
+    pub fn new() -> Pool {
+        Pool {
+            size: 0,
+            buffers: Vec::new(),
+        }
+    }
+
+    pub fn buffer(
+        &mut self,
+        mf: &MediaFoundation,
+        size: u32,
+    ) -> windows::core::Result<IMFMediaBuffer> {
+        if self.size != size {
+            self.buffers.clear();
+            self.size = size;
+        }
+        if let Some(free) = self.buffers.iter().find(|buffer| holders(buffer) == 1) {
+            unsafe { free.SetCurrentLength(0) }?;
+            return Ok(free.clone());
+        }
+        let buffer = mf.buffer(size)?;
+        if self.buffers.len() < MAX_SPARE {
+            self.buffers.push(buffer.clone());
+        }
+        Ok(buffer)
+    }
+}
+
+/// How many references there are to it.
+fn holders(buffer: &IMFMediaBuffer) -> u32 {
+    let raw = buffer.as_raw();
+    let unknown = &buffer.vtable().base__;
+    unsafe {
+        (unknown.AddRef)(raw);
+        (unknown.Release)(raw)
+    }
+}

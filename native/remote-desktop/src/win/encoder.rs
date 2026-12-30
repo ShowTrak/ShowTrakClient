@@ -31,7 +31,7 @@ use windows::core::{GUID, Interface, PWSTR};
 
 use super::capture::Frame;
 use super::dxgi::{self, Card};
-use super::mf::MediaFoundation;
+use super::mf::{MediaFoundation, Pool};
 use super::system::failed;
 use crate::stream::bitstream::{Assembler, Unit};
 use crate::stream::preset::Preset;
@@ -56,6 +56,8 @@ pub struct Encoder {
     signals: Option<Receiver<Signal>>,
     wanted: u32,
     assembler: Assembler,
+    pictures: Pool,
+    results: Pool,
     size: (u32, u32),
     fps: u32,
     pub name: String,
@@ -137,6 +139,8 @@ impl Encoder {
             signals,
             wanted: 0,
             assembler: Assembler::default(),
+            pictures: Pool::new(),
+            results: Pool::new(),
             size,
             fps: preset.fps,
             name,
@@ -317,11 +321,11 @@ impl Encoder {
         .map_err(failed("the encoder took no picture"))
     }
 
-    fn sample(&self, frame: Frame) -> windows::core::Result<IMFSample> {
+    fn sample(&mut self, frame: Frame) -> windows::core::Result<IMFSample> {
         let buffer = match frame {
             Frame::Memory(picture) => {
                 let length = picture.data.len() as u32;
-                let buffer = self.mf.buffer(length)?;
+                let buffer = self.pictures.buffer(&self.mf, length)?;
                 let mut data = std::ptr::null_mut();
                 unsafe {
                     buffer.Lock(&mut data, None, None)?;
@@ -351,7 +355,7 @@ impl Encoder {
             (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0) as u32;
         let sample = if info.dwFlags & provides == 0 {
             let size = info.cbSize.max(self.size.0 * self.size.1 * 3 / 2);
-            let buffer = self.mf.buffer(size).map_err(failed(what))?;
+            let buffer = self.results.buffer(&self.mf, size).map_err(failed(what))?;
             Some(self.mf.sample(&buffer).map_err(failed(what))?)
         } else {
             None
