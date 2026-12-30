@@ -113,6 +113,11 @@ impl Follower {
         Showing { secure, visible }
     }
 
+    /// Whether what is replayed now arrives.
+    pub fn takes_input(&mut self) -> bool {
+        self.follow().visible && !self.is_outranked()
+    }
+
     /// Whether the window in front belongs to a program with more rights than this
     /// one. Windows then drops everything replayed from here without a word, the
     /// movements of the mouse included. It never happens to the system account.

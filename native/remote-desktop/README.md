@@ -39,6 +39,12 @@ for the log. It never holds the token, keys, text or anything from the picture.
 does for the user it was installed for. `release` is what the Client runs when `session`
 ended without its `exit` line: it was killed, so nothing let go of the keys.
 
+Windows drops what is replayed while a program with more rights is in front, and that
+includes letting go of a key: hold Ctrl and Shift, press Esc, and by the time they are let
+go of Task Manager is there. So a release that did not arrive is made again as soon as it
+does. When the session has ended by then, a `release` with those keys is left behind to do
+it, for ten minutes at the most.
+
 A `stop` line may carry the `reason` that the session then ends with, such as
 `{"t":"stop","reason":"disabled"}`. Without one it is `closed`.
 

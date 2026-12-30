@@ -4,7 +4,7 @@
 use std::io::BufRead;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
@@ -18,6 +18,9 @@ use crate::input::{Bounds, Replayer};
 use crate::lines;
 use crate::stream::message::{self, FromServer};
 use crate::stream::request::{self, Start};
+
+/// How often it is tried again to let go of a key that Windows did not let us.
+const SETTLE_EVERY: Duration = Duration::from_millis(250);
 
 /// What the server says, carried out. Lives on the connection's thread.
 struct Operator {
@@ -97,11 +100,15 @@ impl Listener for Operator {
         timing::sent();
         self.wishes.wake.set();
     }
+
+    fn unfinished(&mut self) -> Option<Duration> {
+        self.replayer.settle().then_some(SETTLE_EVERY)
+    }
 }
 
 impl Drop for Operator {
     fn drop(&mut self) {
-        self.replayer.release();
+        self.replayer.leave();
     }
 }
 

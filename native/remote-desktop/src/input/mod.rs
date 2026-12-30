@@ -18,6 +18,9 @@ pub mod mac;
 #[cfg(windows)]
 pub mod windows;
 
+#[cfg(any(windows, test))]
+pub mod owed;
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod run;
 
@@ -89,6 +92,12 @@ pub trait Backend {
     fn text(&mut self, text: &str);
     /// The end of one message.
     fn finish(&mut self) {}
+    /// Let go of what could not be let go of before. True while something is left.
+    fn settle(&mut self) -> bool {
+        false
+    }
+    /// The session is over: see to what is left of that without it.
+    fn leave(&mut self) {}
     /// Put this text in as a whole, where typing it does not work. False: type it.
     fn insert(&mut self, _text: &str) -> bool {
         false
@@ -277,6 +286,20 @@ impl<B: Backend> Replayer<B> {
             self.backend.key(key, false, false);
         }
         self.backend.finish();
+    }
+
+    /// Whether anything that was let go of may still be down on the machine: it is worth
+    /// asking again soon.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn settle(&mut self) -> bool {
+        self.backend.settle()
+    }
+
+    /// The end of the session: nothing stays down because of it.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn leave(&mut self) {
+        self.release();
+        self.backend.leave();
     }
 }
 

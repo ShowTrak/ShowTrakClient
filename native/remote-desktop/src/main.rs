@@ -93,8 +93,9 @@ fn main() {
         #[cfg(windows)]
         ["service", "uninstall"] => administer(win::service::install::uninstall),
         #[cfg(windows)]
-        ["release"] => {
-            input::windows::release_everything();
+        ["release", ref codes @ ..] => {
+            let codes = codes.iter().filter_map(|code| code.parse().ok());
+            input::windows::release(codes.collect());
             Ok(())
         }
         #[cfg(windows)]

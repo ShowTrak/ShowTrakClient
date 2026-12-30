@@ -264,6 +264,8 @@ pub trait Listener {
     fn command(&mut self, command: Command) -> Option<End>;
     /// A frame has left the machine.
     fn sent(&mut self);
+    /// Before every wait. `Some`: come back after this long at the latest.
+    fn unfinished(&mut self) -> Option<Duration>;
 }
 
 /// Did it work, or is it only not ready yet?
@@ -341,7 +343,10 @@ impl Connection {
                 pinged = now;
                 settled(self.0.send(Message::Ping(Default::default())))?;
             }
-            let next = (pinged + PING_EVERY).min(heard + SILENCE);
+            let mut next = (pinged + PING_EVERY).min(heard + SILENCE);
+            if let Some(soon) = listener.unfinished() {
+                next = next.min(now + soon);
+            }
             wait_any(
                 &[ready.handle(), outbox.wake.handle()],
                 Some(next.saturating_duration_since(now)),
