@@ -13,26 +13,32 @@ import { SourceFolder } from '../Utils/source-folder';
 /** From source only: use this program instead, for trying one out. */
 const OVERRIDE = 'SHOWTRAK_DESKTOP_PROGRAM';
 
-function Name(): string {
-  return process.platform === 'win32' ? 'showtrak-desktop.exe' : 'showtrak-desktop';
-}
-
-/** The program, or null when this copy of the app does not have it. */
-export function FindProgram(): string | null {
+function Find(Program: string, Instead?: string): string | null {
+  const Name = process.platform === 'win32' ? `${Program}.exe` : Program;
   const Source = SourceFolder();
   const File =
     Source === null
-      ? path.join(process.resourcesPath || '', Name())
-      : process.env[OVERRIDE] ||
+      ? path.join(process.resourcesPath || '', Name)
+      : Instead ||
         path.join(
           Source,
           'native',
           'remote-desktop',
           'prebuilt',
           `${process.platform}-${process.arch}`,
-          Name()
+          Name
         );
   return fs.existsSync(File) ? File : null;
+}
+
+/** The program, or null when this copy of the app does not have it. */
+export function FindProgram(): string | null {
+  return Find('showtrak-desktop', process.env[OVERRIDE]);
+}
+
+/** The one that reads what the Windows monitors want to know (../PowerShell/reader). */
+export function FindReader(): string | null {
+  return process.platform === 'win32' ? Find('showtrak-reader') : null;
 }
 
 /** The version of the program in this copy of the app, from the note the build left beside it. */

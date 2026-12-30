@@ -1,11 +1,14 @@
-//! Gives the Windows program its name and version. Windows shows the name when it asks
-//! somebody to approve the desktop service, where there would otherwise be nothing but
-//! a file name. Written here by hand, so that no build needs a resource compiler.
+//! Gives the Windows programs their names and versions. Windows shows the name when it
+//! asks somebody to approve the desktop service, and Task Manager in its list, where there
+//! would otherwise be nothing but a file name. Written here by hand, so that no build needs a resource compiler.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const NAME: &str = "ShowTrak Remote Desktop";
+const PROGRAMS: [(&str, &str); 2] = [
+    ("showtrak-desktop", "ShowTrak Remote Desktop"),
+    ("showtrak-reader", "ShowTrak Client monitoring"),
+];
 const LANGUAGE: u16 = 0x0809;
 const UNICODE: u16 = 0x04b0;
 
@@ -21,17 +24,20 @@ fn main() {
         .take(3)
         .map(|part| part.parse().unwrap_or(0))
         .collect();
-    let resources = PathBuf::from(variable("OUT_DIR")).join("version.res");
-    std::fs::write(&resources, resource_file(&version(&numbers))).expect("cannot write");
-    let link = if variable("CARGO_CFG_TARGET_ENV") == "msvc" {
-        Some(resources)
-    } else {
-        // GNU's linker only takes it as an object file.
-        object(&resources, &variable("CARGO_CFG_TARGET_ARCH"))
-    };
-    match link {
-        Some(file) => println!("cargo:rustc-link-arg-bins={}", file.display()),
-        None => println!("cargo:warning=no windres: the program has no name or version"),
+    for (program, name) in PROGRAMS {
+        let resources = PathBuf::from(variable("OUT_DIR")).join(format!("{program}.res"));
+        let file = resource_file(&version(&numbers, program, name));
+        std::fs::write(&resources, file).expect("cannot write");
+        let link = if variable("CARGO_CFG_TARGET_ENV") == "msvc" {
+            Some(resources)
+        } else {
+            // GNU's linker only takes it as an object file.
+            object(&resources, &variable("CARGO_CFG_TARGET_ARCH"))
+        };
+        match link {
+            Some(file) => println!("cargo:rustc-link-arg-bin={program}={}", file.display()),
+            None => println!("cargo:warning=no windres: {program} has no name or version"),
+        }
     }
 }
 
@@ -79,7 +85,7 @@ fn block(key: &str, value: &[u8], text: bool, inside: &[Vec<u8>]) -> Vec<u8> {
     bytes
 }
 
-fn version(numbers: &[u16]) -> Vec<u8> {
+fn version(numbers: &[u16], program: &str, name: &str) -> Vec<u8> {
     let part = |index: usize| u32::from(numbers.get(index).copied().unwrap_or(0));
     let (high, low) = (part(0) << 16 | part(1), part(2) << 16);
     // Signature, layout, file and product version, flags, Windows, program.
@@ -104,12 +110,12 @@ fn version(numbers: &[u16]) -> Vec<u8> {
     let number = format!("{}.{}.{}", part(0), part(1), part(2));
     let strings: Vec<Vec<u8>> = [
         ("CompanyName", "ShowTrak"),
-        ("FileDescription", NAME),
+        ("FileDescription", name),
         ("FileVersion", &number),
-        ("InternalName", "showtrak-desktop"),
+        ("InternalName", program),
         ("LegalCopyright", "ShowTrak, AGPL-3.0-only"),
-        ("OriginalFilename", "showtrak-desktop.exe"),
-        ("ProductName", NAME),
+        ("OriginalFilename", &format!("{program}.exe")),
+        ("ProductName", name),
         ("ProductVersion", &number),
     ]
     .iter()

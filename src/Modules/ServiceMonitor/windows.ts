@@ -207,6 +207,7 @@ export const Collector: ServiceCollector = {
   async Collect(): Promise<Result<ServiceReading>> {
     const Outcome = await RunPowerShell(Hosts.Wmi, WINDOWS_SERVICES_QUERY, {
       TimeoutMs: QUERY_TIMEOUT_MS,
+      Native: { Op: 'services' },
       Prelude: PRELUDE,
       Fallback: `& { ${GET_SERVICE} }`,
       FallbackTimeoutMs: FALLBACK_TIMEOUT_MS,

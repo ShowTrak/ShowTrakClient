@@ -156,6 +156,7 @@ const HOST_TIMEOUT_MS = 15000;
 export async function CollectWindowsPower(): Promise<Result<PowerReading>> {
   const Outcome = await RunPowerShell(Hosts.Wmi, WINDOWS_BATTERY_SCRIPT, {
     TimeoutMs: HOST_TIMEOUT_MS,
+    Native: { Op: 'battery' },
   });
   return ParseOutput(Outcome, (Output) => ({
     Backend: 'wmi',

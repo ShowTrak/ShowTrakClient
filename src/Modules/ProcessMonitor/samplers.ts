@@ -6,7 +6,7 @@ import type { RunningApplicationsCapabilities } from '@showtrak/protocol';
 import type { Result } from '../../types/client';
 import { CreateLogger } from '../Logger';
 import { FindOnPath } from '../Utils';
-import { Hosts, JsonRows, RunOneShot, type PowerShellPrelude } from '../PowerShell';
+import { Hosts, JsonRows, RunOneShot, RunPowerShell, type PowerShellPrelude } from '../PowerShell';
 import { CreateCommandHost } from '../CommandHost';
 import type { ApplicationSource } from './known';
 import { LinuxProcesses, PsArguments, SourceOf, type LinuxProcess } from './linux-programs';
@@ -178,9 +178,11 @@ export function ParseWindowsApplications(Text: string): ApplicationSample {
 }
 
 export async function collectWindowsApplications(): Promise<Result<ApplicationSample>> {
-  const [hostError, stdout] = await Hosts.Desktop.Run(WINDOWS_HOST_QUERY, {
+  const [hostError, stdout] = await RunPowerShell(Hosts.Desktop, WINDOWS_HOST_QUERY, {
     TimeoutMs: HOST_TIMEOUT_MS,
+    Native: { Op: 'applications' },
     Prelude: WINDOWS_WINDOW_PRELUDE,
+    Fallback: false,
   });
   if (!hostError && stdout !== null) {
     try {

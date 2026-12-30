@@ -152,7 +152,7 @@ const config: ForgeConfig = {
       /^\/node_modules\/@showtrak\/protocol\/(?!dist(\/|$)|package\.json$)/,
       /^\/scripts($|\/)/,
       /^\/build($|\/)/,
-      // Remote Desktop's native program: the sources, and what cargo makes of them.
+      // The native programs: the sources, and what cargo makes of them.
       // The finished program goes beside the archive (packageAfterCopy).
       /^\/native($|\/)/,
       // Tests. dist-test/ is the test-only per-file compile of the renderer
@@ -338,13 +338,13 @@ const config: ForgeConfig = {
       };
       const ptyBinaries = stageNodePty(buildPath, platform, arch);
       console.log(`[forge] node-pty staged for ${platform}-${arch} (${ptyBinaries})`);
-      // Remote Desktop's program goes next to the app folder, not into it: what
-      // is in the archive cannot be started (scripts/build-native.js).
+      // The native programs go next to the app folder, not into it: what is in the
+      // archive cannot be started (scripts/build-native.js).
       const { stageNative } = require('./scripts/build-native') as {
-        stageNative: (resourcesPath: string, platform: string, arch: string) => string;
+        stageNative: (resourcesPath: string, platform: string, arch: string) => string[];
       };
-      const desktopProgram = stageNative(path.dirname(buildPath), platform, arch);
-      console.log(`[forge] showtrak-desktop staged for ${platform}-${arch} (${desktopProgram})`);
+      const programs = stageNative(path.dirname(buildPath), platform, arch);
+      console.log(`[forge] staged for ${platform}-${arch}: ${programs.join(', ')}`);
     },
     // The archive is made after that, and node-pty has to be next to it.
     postPackage: async (_forgeConfig, { platform, arch, outputPaths }) => {

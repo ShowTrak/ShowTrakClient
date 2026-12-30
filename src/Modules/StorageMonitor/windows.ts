@@ -228,8 +228,12 @@ export function OneShotError(Error_: unknown, TimeoutMs: number): Error {
 }
 
 /** Run in the shared WMI host, under the shared fallback policy. */
-async function RunStorageScript(Script: string, TimeoutMs: number): Promise<Result<string>> {
-  const [Error_, Output] = await RunPowerShell(Hosts.Wmi, Script, { TimeoutMs });
+async function RunStorageScript(
+  Script: string,
+  Op: string,
+  TimeoutMs: number
+): Promise<Result<string>> {
+  const [Error_, Output] = await RunPowerShell(Hosts.Wmi, Script, { TimeoutMs, Native: { Op } });
   if (Error_ || Output === null) {
     const Code = Error_ && typeof Error_ === 'object' ? (Error_ as { code?: unknown }).code : null;
     // The host's own errors already read well; a one-shot's carry the whole
@@ -304,7 +308,11 @@ async function DetailFor(Volumes: StorageVolume[], Now: number): Promise<Windows
   if (!Due) return DetailCache.Detail;
   DetailCache.AttemptAt = Now;
   DetailCache.Letters = Letters;
-  const [Error_, Output] = await RunStorageScript(WINDOWS_STORAGE_DETAIL_SCRIPT, DETAIL_TIMEOUT_MS);
+  const [Error_, Output] = await RunStorageScript(
+    WINDOWS_STORAGE_DETAIL_SCRIPT,
+    'drive-health',
+    DETAIL_TIMEOUT_MS
+  );
   try {
     if (Error_ || Output === null) throw Error_ || new Error('No output');
     DetailCache.Detail = ParseWindowsStorageDetail(Output);
@@ -339,7 +347,11 @@ export async function CollectWindowsStorage(
     }
   }
 
-  const [Error_, Output] = await RunStorageScript(WINDOWS_STORAGE_SCRIPT, VOLUMES_TIMEOUT_MS);
+  const [Error_, Output] = await RunStorageScript(
+    WINDOWS_STORAGE_SCRIPT,
+    'drives',
+    VOLUMES_TIMEOUT_MS
+  );
   if (Error_ || Output === null) {
     const Code = Error_ && typeof Error_ === 'object' ? (Error_ as { code?: unknown }).code : null;
     if (Code === SCRIPT_TIMED_OUT) {
@@ -383,7 +395,11 @@ const DriveWatch = {
  */
 export async function HasNewWindowsDrive(StatFs_: StatFs = DefaultStatFs): Promise<boolean> {
   if (!ListingCache.Volumes) return false;
-  const [Error_, Output] = await Hosts.Desktop.Run(WINDOWS_DRIVES_SCRIPT, DRIVES_TIMEOUT_MS);
+  const [Error_, Output] = await RunPowerShell(Hosts.Desktop, WINDOWS_DRIVES_SCRIPT, {
+    TimeoutMs: DRIVES_TIMEOUT_MS,
+    Native: { Op: 'drive-letters' },
+    Fallback: false,
+  });
   if (Error_ || Output === null) return false;
   const Listed = ListingCache.Volumes.map((Volume) => LetterOf(Volume.MountPoint));
   // An empty card reader or a locked volume has a letter too, so a drive only

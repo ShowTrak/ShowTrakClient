@@ -5,6 +5,7 @@ import {
   LastJsonLine,
   ParseOutput,
   RunPowerShell,
+  type ReaderQuestion,
   type PowerShellPrelude,
 } from '../PowerShell';
 import {
@@ -373,15 +374,16 @@ export function ParseWindowsAudio(Text: string): AudioEndpoint[] {
 const HOST_TIMEOUT_MS = 10000;
 
 /** Run in the shared Desktop host, under the shared fallback policy. */
-function RunAudioScript(Script: string): Promise<Result<string>> {
+function RunAudioScript(Script: string, Native: ReaderQuestion): Promise<Result<string>> {
   return RunPowerShell(Hosts.Desktop, Script, {
     TimeoutMs: HOST_TIMEOUT_MS,
+    Native,
     Prelude: WINDOWS_AUDIO_PRELUDE,
   });
 }
 
 export async function CollectWindowsAudio(): Promise<Result<AudioSample>> {
-  return ParseOutput(await RunAudioScript(WINDOWS_QUERY_SCRIPT), (Output) => ({
+  return ParseOutput(await RunAudioScript(WINDOWS_QUERY_SCRIPT, { Op: 'audio' }), (Output) => ({
     Backend: 'wasapi',
     Endpoints: ParseWindowsAudio(Output),
     Capabilities: WASAPI_CAPABILITIES,
@@ -394,7 +396,10 @@ export async function SetWindowsAudioLevel(
 ): Promise<Result<true>> {
   const DeviceID = ToWindowsDeviceID(Endpoint.EndpointID);
   if (!DeviceID) return [new Error('Not a Windows audio endpoint'), null];
-  const [Error_] = await RunAudioScript(BuildWindowsLevelScript(DeviceID, Change));
+  const [Error_] = await RunAudioScript(BuildWindowsLevelScript(DeviceID, Change), {
+    Op: 'audio-level',
+    Fields: { device: DeviceID, volume: Change.Volume, muted: Change.Muted },
+  });
   if (Error_) return [Error_, null];
   return [null, true];
 }

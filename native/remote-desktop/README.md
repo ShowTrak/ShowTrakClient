@@ -14,6 +14,9 @@ deleting files (`src/files`).
 It is started for a session and ends with it. Nothing of it runs in between, and it
 never shows anything on the screen.
 
+The crate has a second program, for Windows only: [`showtrak-reader`](#showtrak-reader),
+which does run all the time.
+
 The messages are described in `docs/remote-desktop.md` of ShowTrak-Protocol, those of
 `files` below. This file is about the program itself.
 
@@ -81,6 +84,30 @@ than that of the server's certificate. `running` is `null` when Windows does not
 `session --service` goes on as an ordinary session when the service is missing, does
 not answer or belongs to another server. It says so on standard error.
 
+## showtrak-reader
+
+Reads what the Client's monitors want to know about a Windows machine, in place of two
+PowerShell processes. It is a program of its own (`src/reader`), so that what runs all day
+has nothing in it that looks at the screen or presses keys.
+
+It reads one JSON object a line, `{"id": 1, "op": "services"}`, and answers each with
+`{"id": 1, "ok": "<text>"}` or `{"id": 1, "error": {"code": "refused", "message"}}`, in
+whatever order they are done. The text is what the Client's PowerShell script for the same
+question prints. It ends with its standard input.
+
+| Operation                                    | Answers                                          |
+| -------------------------------------------- | ------------------------------------------------ |
+| `applications`                               | Those with a window, and which is in front       |
+| `application-close`, `-end` (`name`)         | `ok` and the processes, or `error` and a number  |
+| `application-open` (`path`, `folder`)        | The same                                         |
+| `application-activate` (`app`)               | The same, for a Store app                        |
+| `services`                                   | A line for each, with tabs                       |
+| `audio`                                      | The devices in use, with their level             |
+| `audio-level` (`device`, `volume`, `muted`)  | `ok`. What is left out stays as it is            |
+| `drives`, `drive-letters`, `drive-health`    | The drives, just their letters, what is wrong    |
+| `battery`, `temperatures` (`sources`), `usb` | As their name says                               |
+| `monitors`, `screen-layout`                  | What each monitor is, and where on the desktop   |
+
 ## Building
 
 ```sh
@@ -96,10 +123,10 @@ and clippy for that target checks the Windows code. `cargo xwin build --release 
 x86_64-pc-windows-msvc` ([cargo-xwin](https://github.com/rust-cross/cargo-xwin), needs
 `llvm`) builds the released kind on Linux.
 
-`build.rs` gives the Windows program its version resource, without which a UAC prompt
+`build.rs` gives the Windows programs their version resource, without which a UAC prompt
 only shows a file name.
 
-`../../scripts/build-native.js` builds the right one while packaging, or takes it from
+`../../scripts/build-native.js` builds the right ones while packaging, or takes them from
 `prebuilt/<platform>-<arch>/`.
 
 The colour conversion shaders are compiled ahead, so that Windows' shader compiler is

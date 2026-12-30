@@ -112,6 +112,7 @@ export function ParseWindowsLayout(Output: string): Map<string, MonitorPosition>
 export async function GetWindowsLayout(): Promise<Map<string, MonitorPosition>> {
   const [Error_, Output] = await RunPowerShell(Hosts.Wmi, '[ShowTrak.ScreenLayout]::Query()', {
     TimeoutMs: 10000,
+    Native: { Op: 'screen-layout' },
     Prelude: PRELUDE,
     Fallback: false,
   });

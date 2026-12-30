@@ -1,18 +1,20 @@
-// The native program of Remote Desktop, `showtrak-desktop` (native/remote-desktop,
-// written in Rust): builds it, and puts it into the packaged app.
+// The native program of Remote Desktop, `showtrak-desktop`, and for Windows the one
+// that reads what the monitors want to know, `showtrak-reader` (both in
+// native/remote-desktop, written in Rust): builds them, and puts them into the
+// packaged app.
 //
-//   node scripts/build-native.js [platform] [arch]   build it into prebuilt/
+//   node scripts/build-native.js [platform] [arch]   build them into prebuilt/
 //
 // Only packaging needs it, so nobody has to have Rust for `npm ci`, `npm run
 // build` or `npm test`. Packaging (forge.config.ts, packageAfterCopy) builds it
 // with cargo when there is one that can build for the platform being packaged, and
 // otherwise takes what is in native/remote-desktop/prebuilt/<platform>-<arch>/.
 //
-// It goes beside the archive, into the app's resources folder, because it is
-// started as a program. On macOS it is signed there with the rest of the app.
+// They go beside the archive, into the app's resources folder, because they are
+// started as programs. On macOS they are signed there with the rest of the app.
 //
-// And then it is proved to be there, for this platform and this processor: a
-// client shipped without it would start, and only much later turn out to be
+// And then they are proved to be there, for this platform and this processor: a
+// client shipped without them would start, and only much later turn out to be
 // unable to show its screen or take control of it.
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
@@ -33,8 +35,11 @@ const TARGETS = {
   'linux-arm64': 'aarch64-unknown-linux-gnu',
 };
 
-function programName(Platform) {
-  return Platform === 'win32' ? 'showtrak-desktop.exe' : 'showtrak-desktop';
+/** The programs an app for this platform has. The first is the one everybody has. */
+function programNames(Platform) {
+  return Platform === 'win32'
+    ? ['showtrak-desktop.exe', 'showtrak-reader.exe']
+    : ['showtrak-desktop'];
 }
 
 /** What a program file is for, as `platform-arch`, from its first bytes. Null when it is none. */
@@ -76,7 +81,7 @@ function canBuildFor(Platform, Arch) {
   return Arch === process.arch || Platform === 'darwin';
 }
 
-/** Build it, and return the file. */
+/** Build them, and return the folder they are in. */
 function buildWithCargo(Cargo, Platform, Arch) {
   const Target = TARGETS[`${Platform}-${Arch}`];
   const Result = spawnSync(Cargo, ['build', '--release', '--locked', '--target', Target], {
@@ -87,29 +92,27 @@ function buildWithCargo(Cargo, Platform, Arch) {
   });
   if (Result.status !== 0) {
     throw new Error(
-      `Building showtrak-desktop for ${Platform}-${Arch} failed. ` +
+      `Building the native programs for ${Platform}-${Arch} failed. ` +
         `If the target is missing: rustup target add ${Target}`
     );
   }
-  return path.join(CRATE, 'target', Target, 'release', programName(Platform));
+  return path.join(CRATE, 'target', Target, 'release');
 }
 
-/** The program for a platform, built or prebuilt. Throws when there is neither. */
-function obtainProgram(Platform, Arch) {
+/** The folder with the programs for a platform, built or prebuilt. Throws when there is neither. */
+function obtainPrograms(Platform, Arch) {
   const Override = process.env[PREBUILT_VARIABLE];
   if (!Override && canBuildFor(Platform, Arch)) {
     const Cargo = findCargo();
     if (Cargo) return buildWithCargo(Cargo, Platform, Arch);
   }
-  const Prebuilt = path.join(
-    Override || path.join(CRATE, 'prebuilt'),
-    `${Platform}-${Arch}`,
-    programName(Platform)
-  );
-  if (!fs.existsSync(Prebuilt)) {
+  const Prebuilt = path.join(Override || path.join(CRATE, 'prebuilt'), `${Platform}-${Arch}`);
+  for (const Name of programNames(Platform)) {
+    const File = path.join(Prebuilt, Name);
+    if (fs.existsSync(File)) continue;
     throw new Error(
-      `Packaging aborted: there is no showtrak-desktop for ${Platform}-${Arch}. ` +
-        `Install Rust (https://rustup.rs) to build it, or put the binary at ${Prebuilt}; ` +
+      `Packaging aborted: there is no ${path.parse(Name).name} for ${Platform}-${Arch}. ` +
+        `Install Rust (https://rustup.rs) to build it, or put the binary at ${File}; ` +
         'the client would otherwise ship without Remote Desktop.'
     );
   }
@@ -128,34 +131,39 @@ function versionNote() {
   return { version: Version[1] };
 }
 
-/** Put the program into `Directory`, and fail unless the right one is really there. */
-function placeProgram(Source, Directory, Platform, Arch) {
-  const File = path.join(Directory, programName(Platform));
+/** Put the programs into `Directory`, and fail unless the right ones are really there. */
+function placePrograms(Source, Directory, Platform, Arch) {
   fs.mkdirSync(Directory, { recursive: true });
-  if (path.resolve(Source) !== path.resolve(File)) fs.copyFileSync(Source, File);
-  fs.chmodSync(File, 0o755);
-  const Found = identify(File);
-  if (Found !== `${Platform}-${Arch}`) {
-    throw new Error(
-      `Packaging aborted: ${Source} is ${Found ? `for ${Found}` : 'not a program'}, not for ${Platform}-${Arch}.`
-    );
-  }
+  const Files = programNames(Platform).map((Name) => {
+    const From = path.join(Source, Name);
+    const File = path.join(Directory, Name);
+    if (path.resolve(From) !== path.resolve(File)) fs.copyFileSync(From, File);
+    fs.chmodSync(File, 0o755);
+    const Found = identify(File);
+    if (Found !== `${Platform}-${Arch}`) {
+      throw new Error(
+        `Packaging aborted: ${From} is ${Found ? `for ${Found}` : 'not a program'}, not for ${Platform}-${Arch}.`
+      );
+    }
+    return File;
+  });
   fs.writeFileSync(path.join(Directory, VERSION_NOTE), `${JSON.stringify(versionNote())}\n`);
-  return File;
+  return Files;
 }
 
-/** Packaging: build or fetch the program, and put it in the app's resources folder. */
+/** Packaging: build or fetch the programs, and put them in the app's resources folder. */
 function stageNative(ResourcesPath, Platform, Arch) {
-  return placeProgram(obtainProgram(Platform, Arch), ResourcesPath, Platform, Arch);
+  return placePrograms(obtainPrograms(Platform, Arch), ResourcesPath, Platform, Arch);
 }
 
-module.exports = { identify, obtainProgram, placeProgram, stageNative, versionNote };
+module.exports = { identify, obtainPrograms, placePrograms, stageNative, versionNote };
 
 if (require.main === module) {
   const [Platform = process.platform, Arch = process.arch] = process.argv.slice(2);
   try {
     const Directory = path.join(CRATE, 'prebuilt', `${Platform}-${Arch}`);
-    console.log(placeProgram(obtainProgram(Platform, Arch), Directory, Platform, Arch));
+    const Files = placePrograms(obtainPrograms(Platform, Arch), Directory, Platform, Arch);
+    console.log(Files.join('\n'));
   } catch (Err) {
     console.error(Err.message);
     process.exit(1);

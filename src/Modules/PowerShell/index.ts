@@ -15,6 +15,9 @@
 //            the Storage module), which is exactly why they are kept apart from
 //            the Desktop host.
 //
+// On Windows machines that have it, the native reader (./reader) answers first and
+// neither host is started. They are what is left when it is missing or blocked.
+//
 // Both shut down after five idle minutes, so a client that lost its server
 // stops holding them, while one that reconnects inside that window - the common
 // case - keeps its warm session and compiled shims.
@@ -28,6 +31,7 @@ import {
   type PowerShellHost,
   type PowerShellPrelude,
 } from './host';
+import { Native, type ReaderQuestion } from './reader';
 
 export {
   CreatePowerShellHost,
@@ -38,6 +42,7 @@ export {
   SCRIPT_TIMED_OUT,
 } from './host';
 export type { PowerShellHost, PowerShellPrelude, RunOptions } from './host';
+export type { ReaderQuestion } from './reader';
 
 const IDLE_MS = 5 * 60 * 1000;
 
@@ -87,6 +92,8 @@ export function RunOneShot(
 export interface PowerShellRequest {
   /** Deadline once the request reaches PowerShell. */
   TimeoutMs: number;
+  /** The same question for the native reader, which is asked first. */
+  Native?: ReaderQuestion;
   /** Session setup the script needs; sent once per host process. */
   Prelude?: PowerShellPrelude;
   /**
@@ -104,7 +111,17 @@ export interface PowerShellRequest {
  * that raised or ran past its deadline would do the same again in a fresh
  * process - and pay a cold start to do it - so those are returned as they are.
  */
-export async function RunPowerShell(
+export function RunPowerShell(
+  Host: PowerShellHost,
+  Script: string,
+  Request: PowerShellRequest
+): Promise<Result<string>> {
+  const InPowerShell = () => RunScript(Host, Script, Request);
+  if (!Request.Native) return InPowerShell();
+  return Native.Ask(Request.Native, Request.TimeoutMs, InPowerShell);
+}
+
+async function RunScript(
   Host: PowerShellHost,
   Script: string,
   Request: PowerShellRequest
@@ -134,8 +151,9 @@ export function ParseOutput<T>(Outcome: Result<string>, Parse: (Output: string) 
   }
 }
 
-/** Stop both hosts now (the app is quitting). Each restarts on its next request. */
+/** Stop the reader and both hosts now (the app is quitting). Each restarts on its next request. */
 export function DisposeAll(): void {
+  Native.Close();
   Hosts.Desktop.Dispose();
   Hosts.Wmi.Dispose();
 }

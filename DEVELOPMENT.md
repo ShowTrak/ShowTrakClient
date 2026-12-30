@@ -29,7 +29,7 @@ npm run start
 # Build distributables for the current platform
 npm run make
 
-# Build Remote Desktop's native program for this machine (needs Rust)
+# Build the native programs for this machine (needs Rust)
 npm run build:native
 
 # Run the test suite (builds first). On macOS and Linux, a throwaway HOME keeps
@@ -144,11 +144,26 @@ The contract with the server is `docs/remote-desktop.md` in ShowTrak-Protocol.
   restart in the middle of it, so `setup-note.ts` keeps where it was for ten minutes.
 
 `npm ci`, `npm run build` and `npm test` do not need Rust. Packaging does:
-`scripts/build-native.js` builds the program with cargo and puts it in the app's resources
-folder. Without cargo it takes the binary from `native/remote-desktop/prebuilt/<platform>-<arch>/`,
+`scripts/build-native.js` builds the program (on Windows `showtrak-reader` as well, see below)
+with cargo and puts it in the app's resources folder. Without cargo it takes the binary from `native/remote-desktop/prebuilt/<platform>-<arch>/`,
 or from the folder named by `SHOWTRAK_NATIVE_PREBUILT`, and it stops the build when there is
 none. Run from source, the app looks in that `prebuilt` folder too (`npm run build:native`
 fills it); without it a session is view only on macOS and Linux, and not available on Windows.
+
+## Readings on Windows
+
+What the monitors want to know about a Windows machine (applications, services, sound,
+drives, battery, temperatures, USB devices, monitors) is read by `showtrak-reader`, a small
+native program that runs for as long as they ask (`native/remote-desktop/src/reader`, a
+program of its own beside `showtrak-desktop`). Every one of these questions also has a
+PowerShell script, and the reader prints exactly what that script prints, so
+the samplers have one parser for both. `RunPowerShell` in `src/Modules/PowerShell/` asks the
+reader first when a request names a `Native` question, and PowerShell when the reader is missing,
+blocked, keeps ending or cannot answer (`reader.ts`). Change one of the two and the other has
+to follow: compare them on a real Windows machine.
+
+`SHOWTRAK_READER=0` in the environment leaves everything to PowerShell. So does running from
+source without `npm run build:native`.
 
 ## File Transfers
 
@@ -178,7 +193,8 @@ something: as this user, and through the administrator helper where this user ma
 - `src/preload.ts`, `src/identify-preload.ts`, `src/launch-countdown-preload.ts` -
   preload bridges and their channel allowlists
 - `src/UI/` - the config window, the overlay pages and the Remote Desktop capture page
-- `native/remote-desktop/` - Remote Desktop's native program (Rust)
+- `native/remote-desktop/` - the native programs (Rust): Remote Desktop's, and the one that
+  reads for the monitors on Windows
 - `shared/` - `@showtrak/protocol` (git submodule)
 - `test/` - Node test runner suite
 - `scripts/` - build, packaging and release helpers

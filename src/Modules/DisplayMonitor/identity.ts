@@ -262,6 +262,7 @@ const WINDOWS_HOST_TIMEOUT_MS = 10000;
 async function runWindowsIdentityQuery(): Promise<string | null> {
   const [error, output] = await RunPowerShell(Hosts.Wmi, WINDOWS_PS_SCRIPT, {
     TimeoutMs: WINDOWS_HOST_TIMEOUT_MS,
+    Native: { Op: 'monitors' },
     FallbackTimeoutMs: 10000,
   });
   return error || output === null ? null : output;

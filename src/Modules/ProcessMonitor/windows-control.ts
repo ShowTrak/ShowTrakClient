@@ -4,7 +4,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
-import { Hosts, RunPowerShell, type PowerShellPrelude } from '../PowerShell';
+import { Hosts, RunPowerShell, type PowerShellPrelude, type ReaderQuestion } from '../PowerShell';
 import type { RunAction } from '../ServiceMonitor/shared';
 import {
   IsShowTrakServer,
@@ -49,6 +49,15 @@ function Text(Value: string): string {
   return `[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Encoded}'))`;
 }
 
+/** The same for the native reader, which takes it as it is. */
+function ForReader(Method: Method, [First, Second]: string[]): ReaderQuestion {
+  if (Method === 'Open') return { Op: 'application-open', Fields: { path: First, folder: Second } };
+  if (Method === 'Activate') return { Op: 'application-activate', Fields: { app: First } };
+  return { Op: `application-${Method.toLowerCase()}`, Fields: { name: First } };
+}
+
+type Method = 'Close' | 'End' | 'Open' | 'Activate';
+
 interface Answer {
   /** Windows' number for what went wrong; 0 when nothing did. */
   Code: number;
@@ -56,11 +65,7 @@ interface Answer {
 }
 
 /** Have the shim do something: in the Desktop host, or with `Run` as administrator. */
-async function Ask(
-  Method: 'Close' | 'End' | 'Open' | 'Activate',
-  Arguments: string[],
-  Run: RunAction | null
-): Promise<Answer> {
+async function Ask(Method: Method, Arguments: string[], Run: RunAction | null): Promise<Answer> {
   const Call = `[ShowTrak.ApplicationControl]::${Method}(${Arguments.map((Value) => `(${Text(Value)})`).join(', ')})`;
   let Output: string | null;
   if (Run) {
@@ -75,12 +80,13 @@ async function Ask(
   } else {
     [, Output] = await RunPowerShell(Hosts.Desktop, Call, {
       TimeoutMs: TIMEOUT_MS,
+      Native: ForReader(Method, Arguments),
       Prelude: PRELUDE,
       FallbackTimeoutMs: TIMEOUT_MS,
     });
   }
   const Match = /^(ok|error)((?: -?\d+)*)\s*$/m.exec(Output ?? '');
-  if (!Match) throw new Error('Windows PowerShell did not answer');
+  if (!Match) throw new Error('Windows did not answer');
   const Numbers = Match[2]!.split(' ').filter(Boolean).map(Number);
   return Match[1] === 'ok' ? { Code: 0, Pids: Numbers } : { Code: Numbers[0] || -1, Pids: [] };
 }

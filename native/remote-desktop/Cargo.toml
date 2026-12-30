@@ -7,6 +7,13 @@ rust-version = "1.90"
 license = "AGPL-3.0-only"
 publish = false
 
+# What keeps an eye on the machine for the Client's monitors, on Windows. A program of
+# its own: it runs for as long as the Client is connected, and has nothing in it that
+# looks at the screen or presses keys.
+[[bin]]
+name = "showtrak-reader"
+path = "src/reader/main.rs"
+
 [features]
 # Times every stage of a session (src/win/timing.rs). Never in what is shipped.
 timing = [
@@ -39,24 +46,33 @@ windows-core = "0.62"
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.62"
 features = [
+  "Win32_Devices_DeviceAndDriverInstallation",
+  "Win32_Devices_FunctionDiscovery",
+  "Win32_Devices_Properties",
   "Win32_Foundation",
   "Win32_Graphics_Direct3D",
   "Win32_Graphics_Direct3D11",
   "Win32_Graphics_Dxgi_Common",
   "Win32_Graphics_Gdi",
+  "Win32_Media_Audio_Endpoints",
   "Win32_Media_MediaFoundation",
+  "Win32_NetworkManagement_WNet",
   "Win32_Networking_WinSock",
   "Win32_Security_Authorization",
   "Win32_Storage_FileSystem",
+  "Win32_Storage_Packaging_Appx",
   "Win32_System_Com_StructuredStorage",
   "Win32_System_Console",
   "Win32_System_Diagnostics_Debug",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_Environment",
   "Win32_System_IO",
   "Win32_System_JobObjects",
   "Win32_System_LibraryLoader",
   "Win32_System_Ole",
   "Win32_System_Pipes",
   "Win32_System_Registry",
+  "Win32_System_Rpc",
   "Win32_System_RemoteDesktop",
   "Win32_System_Services",
   "Win32_System_Shutdown",
@@ -64,9 +80,11 @@ features = [
   "Win32_System_SystemInformation",
   "Win32_System_Threading",
   "Win32_System_Variant",
+  "Win32_System_Wmi",
   "Win32_UI_HiDpi",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_Shell",
+  "Win32_UI_Shell_PropertiesSystem",
   "Win32_UI_WindowsAndMessaging",
 ]
 

@@ -399,7 +399,9 @@ function stageNodePty(Build, Platform, Arch) {
 const { fakeProgram } = require('./helpers/fake-program');
 const PREBUILT = tempDir('showtrak-forge-native-');
 process.env.SHOWTRAK_NATIVE_PREBUILT = PREBUILT;
-touch(path.join(PREBUILT, 'win32-x64', 'showtrak-desktop.exe'), fakeProgram('win32-x64'));
+for (const Name of ['showtrak-desktop.exe', 'showtrak-reader.exe']) {
+  touch(path.join(PREBUILT, 'win32-x64', Name), fakeProgram('win32-x64'));
+}
 
 /** A staged app: the folder that becomes the archive, in the resources folder. */
 function stagedApp(Prefix) {
@@ -433,6 +435,7 @@ test('packageAfterCopy accepts a staged app with the protocol package as real fi
   assert.equal(fs.existsSync(path.join(Pty, 'src')), false);
   // Beside the app, where it can be started; in the app it would be in the archive.
   assert.ok(fs.existsSync(path.join(Build, '..', 'showtrak-desktop.exe')));
+  assert.ok(fs.existsSync(path.join(Build, '..', 'showtrak-reader.exe')));
   assert.equal(fs.existsSync(path.join(Build, 'showtrak-desktop.exe')), false);
 });
 

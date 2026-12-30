@@ -186,6 +186,7 @@ const HOST_TIMEOUT_MS = 15000;
 export async function QueryWindowsUSBStates(): Promise<Result<PnPUSBEntry[]>> {
   const Outcome = await RunPowerShell(Hosts.Wmi, WINDOWS_PNP_SCRIPT, {
     TimeoutMs: HOST_TIMEOUT_MS,
+    Native: { Op: 'usb' },
   });
   return ParseOutput(Outcome, ParsePnPEntries);
 }

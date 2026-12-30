@@ -228,15 +228,18 @@ const SourceMemory = {
   ProbedAt: -Infinity,
 };
 
-async function RunTemperatureScript(
-  Script: string
+async function ReadTemperatures(
+  Sources: readonly WindowsTemperatureSource[]
 ): Promise<Result<ReturnType<typeof ParseWindowsTemperatures>>> {
-  const Outcome = await RunPowerShell(Hosts.Wmi, Script, { TimeoutMs: HOST_TIMEOUT_MS });
+  const Outcome = await RunPowerShell(Hosts.Wmi, BuildTemperatureScript(Sources), {
+    TimeoutMs: HOST_TIMEOUT_MS,
+    Native: { Op: 'temperatures', Fields: { sources: Sources } },
+  });
   return ParseOutput(Outcome, ParseWindowsTemperatures);
 }
 
 async function Probe(Now: number): Promise<Result<ReturnType<typeof ParseWindowsTemperatures>>> {
-  const Outcome = await RunTemperatureScript(WINDOWS_TEMPERATURE_SCRIPT);
+  const Outcome = await ReadTemperatures(SOURCE_ORDER);
   const [Error_, Parsed] = Outcome;
   // A failed run says nothing about which sources exist: keep what was known.
   if (!Error_ && Parsed) {
@@ -253,7 +256,7 @@ export async function CollectWindowsTemperatures(
   const ProbeDue = Now - SourceMemory.ProbedAt >= REPROBE_MS;
   let Outcome: Result<ReturnType<typeof ParseWindowsTemperatures>>;
   if (Known && (Known === SOURCE_ORDER[0] || !ProbeDue)) {
-    Outcome = await RunTemperatureScript(BuildTemperatureScript([Known]));
+    Outcome = await ReadTemperatures([Known]);
     const [Error_, Parsed] = Outcome;
     // The remembered source stopped answering (LibreHardwareMonitor was closed):
     // walk the ladder now rather than reporting nothing until the next probe.
