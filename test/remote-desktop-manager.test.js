@@ -40,7 +40,8 @@ test('what makes the pictures is told everything it needs, and the log is not to
     bounds: { x: 0, y: 0, width: 1920, height: 1080 },
     preset: 'balanced',
     allowControl: true,
-    display: '11',
+    // On Windows the native program goes by the bounds alone.
+    ...(process.platform === 'win32' ? {} : { display: '11' }),
   });
   assert.equal(Manager.ActiveCount(), 1);
   assert.deepEqual(Broadcasts.at(-1), ['RemoteDesktopSessionsChanged', 1]);
