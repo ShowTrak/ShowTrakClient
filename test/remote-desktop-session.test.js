@@ -28,6 +28,7 @@ async function until(Check, What) {
 
 async function start(t, Options = {}) {
   const { certificate = IDENTITY.Certificate, Limits, refuse = null, port = null } = Options;
+  Options.LetGo ??= Promise.resolve();
   const Server = https.createServer({ key: IDENTITY.PrivateKey, cert: IDENTITY.Certificate });
   const Peers = new WebSocketServer({ noServer: true });
   const S = { said: [], frames: [], pings: 0, peer: null, headers: null, code: null };
@@ -69,7 +70,10 @@ async function start(t, Options = {}) {
       return Object.fromEntries(
         ['Set', 'Allow', 'Input', 'End'].map((Name) => [
           Name,
-          (...Args) => Control.calls.push([Name, ...Args]),
+          (...Args) => {
+            Control.calls.push([Name, ...Args]);
+            return Name === 'End' ? Options.LetGo : undefined;
+          },
         ])
       );
     },
@@ -200,6 +204,19 @@ test('told to stop, it says goodbye and lets go of everything once', async (t) =
   assert.equal(H.Page.closed, 1);
   assert.deepEqual(H.Control.calls, [['End']]);
   assert.equal(H.count(), 1);
+});
+
+test('it is not over before the program that replays input is gone', async (t) => {
+  let Gone;
+  const LetGo = new Promise((Resolve) => (Gone = Resolve));
+  const H = await start(t, { LetGo });
+  await H.connected();
+  H.Session.End('closed');
+  await until(() => H.exit().length > 0, 'the last word');
+  await new Promise((Resolve) => setTimeout(Resolve, 20));
+  assert.equal(H.count(), 0);
+  Gone();
+  await H.ended();
 });
 
 test('the server ends it: by asking, by closing, or by being gone', async (t) => {

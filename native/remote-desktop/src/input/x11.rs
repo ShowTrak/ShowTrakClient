@@ -12,6 +12,7 @@ use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
+use super::run::Stop;
 use super::{Backend, Bounds, Button, Notches};
 use crate::keys::{self, Key};
 
@@ -29,10 +30,11 @@ pub struct X11 {
     spare: Vec<u8>,
     /// Which spare keycode carries which keysym at the moment.
     lent: HashMap<u8, u32>,
+    stop: Stop,
 }
 
 impl X11 {
-    pub fn open(bounds: Bounds) -> Result<X11, String> {
+    pub fn open(bounds: Bounds, stop: Stop) -> Result<X11, String> {
         let (connection, screen) =
             x11rb::connect(None).map_err(|error| format!("cannot reach the X server: {error}"))?;
         connection
@@ -49,6 +51,7 @@ impl X11 {
             wheel_y: Notches::default(),
             spare: Vec::new(),
             lent: HashMap::new(),
+            stop,
         })
     }
 
@@ -217,6 +220,9 @@ impl Backend for X11 {
         }
         let characters: Vec<char> = text.chars().collect();
         for part in parts(&characters, &layout, self.spare.len()) {
+            if self.stopped() {
+                break;
+            }
             let missing: Vec<u32> = part
                 .iter()
                 .map(|character| keysym(*character))
@@ -244,6 +250,10 @@ impl Backend for X11 {
                 shift: false,
             });
         }
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.is_set()
     }
 
     fn finish(&mut self) {

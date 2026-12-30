@@ -148,6 +148,24 @@ test('a program that does not end when let go is stopped', (t) => {
   assert.deepEqual(Children[0].killed, ['SIGKILL']);
 });
 
+test('the end is said once every program is gone, one let go of earlier too', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { Control, Children, take } = setup();
+  await Control.End();
+  take();
+  Control.Set(false);
+  take();
+  let Over = false;
+  const End = Control.End().then(() => (Over = true));
+  const Turn = () => new Promise((Resolve) => setImmediate(Resolve));
+  Children[1].emit('close', 0);
+  await Turn();
+  assert.equal(Over, false, 'the first may still be typing');
+  t.mock.timers.tick(500);
+  await End;
+  assert.deepEqual([Children[0].killed, Children[1].killed], [['SIGKILL'], []]);
+});
+
 test('losing the program is losing control, and it can be taken again', () => {
   const { Control, Children, Told, take } = setup();
   take();

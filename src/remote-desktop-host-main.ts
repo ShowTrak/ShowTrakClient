@@ -67,6 +67,8 @@ process.stdout.on('error', () => {});
 process.stderr.on('error', () => {});
 
 let Session: HostSession | null = null;
+/** What this client's preference said last, also before there is a session. */
+let MayTakeControl = false;
 let Leaving = false;
 
 function Leave(): void {
@@ -133,7 +135,7 @@ async function Begin(Start: StartMessage): Promise<void> {
     OpenControl: (TellControl) =>
       CreateControl({
         Bounds: Start.bounds,
-        Allowed: Start.allowControl === true,
+        Allowed: MayTakeControl,
         FindProgram,
         MayControl,
         Spawn: spawn,
@@ -159,9 +161,11 @@ process.stdin.on(
     if (t === 'start' && !Started) {
       Started = true;
       clearTimeout(StartTimer);
+      MayTakeControl = (Message as StartMessage).allowControl === true;
       Begin(Message as StartMessage).catch((Err: unknown) => Fail(String(Err)));
     } else if (t === 'allow-control') {
-      Session?.AllowControl(on === true);
+      MayTakeControl = on === true;
+      Session?.AllowControl(MayTakeControl);
     } else if (t === 'stop') {
       if (Session) Session.End(typeof reason === 'string' ? reason : 'closed');
       else Leave();

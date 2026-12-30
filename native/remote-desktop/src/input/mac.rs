@@ -18,6 +18,7 @@ use core_graphics::event::{
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::CGPoint;
 
+use super::run::Stop;
 use super::{Backend, Bounds, Button};
 use crate::keys::{self, Key, Modifier};
 
@@ -52,17 +53,18 @@ pub struct Mac {
     modifiers: Vec<&'static Key>,
     caps: bool,
     scroll: (f64, f64),
+    stop: Stop,
 }
 
 impl Mac {
-    pub fn open(bounds: Bounds) -> Result<Mac, String> {
+    pub fn open(bounds: Bounds, stop: Stop) -> Result<Mac, String> {
         if !CGPreflightPostEventAccess() {
             return Err("macOS does not allow input: Accessibility has not been given".into());
         }
-        Mac::posting_to(
-            bounds,
-            Box::new(|event| event.post(CGEventTapLocation::HID)),
-        )
+        let post = Box::new(|event: CGEvent| event.post(CGEventTapLocation::HID));
+        let mut mac = Mac::posting_to(bounds, post)?;
+        mac.stop = stop;
+        Ok(mac)
     }
 
     fn posting_to(bounds: Bounds, post: Box<dyn Fn(CGEvent)>) -> Result<Mac, String> {
@@ -79,6 +81,7 @@ impl Mac {
             modifiers: Vec::new(),
             caps: false,
             scroll: (0.0, 0.0),
+            stop: Stop::default(),
         })
     }
 
@@ -261,6 +264,9 @@ impl Backend for Mac {
     fn text(&mut self, text: &str) {
         // One event per character: some programs only read the first of a longer one.
         for character in text.chars() {
+            if self.stopped() {
+                break;
+            }
             let mut units = [0u16; 2];
             let units = character.encode_utf16(&mut units);
             for down in [true, false] {
@@ -273,6 +279,10 @@ impl Backend for Mac {
             // The window server drops events that come faster than this.
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.is_set()
     }
 }
 

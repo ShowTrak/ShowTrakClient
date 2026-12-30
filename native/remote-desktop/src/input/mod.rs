@@ -93,6 +93,10 @@ pub trait Backend {
     fn insert(&mut self, _text: &str) -> bool {
         false
     }
+    /// Whether to break off a text that is still being typed.
+    fn stopped(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -171,6 +175,11 @@ impl<B: Backend> Replayer<B> {
         &mut self.backend
     }
 
+    #[cfg(all(test, not(windows)))]
+    pub fn into_backend(self) -> B {
+        self.backend
+    }
+
     /// Replay the `events` of one message.
     pub fn apply(&mut self, events: &Value) {
         let Some(events) = events.as_array() else {
@@ -235,6 +244,9 @@ impl<B: Backend> Replayer<B> {
             split_text(text)
         };
         for piece in pieces {
+            if self.backend.stopped() {
+                break;
+            }
             match piece {
                 Piece::Plain(plain) => self.backend.text(plain),
                 Piece::Key(code) => {

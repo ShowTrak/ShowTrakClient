@@ -139,7 +139,7 @@ export class HostSession {
     clearTimeout(this.Connecting);
     if (this.Silence) clearInterval(this.Silence);
     if (this.FirstPicture) clearTimeout(this.FirstPicture);
-    this.Control.End();
+    const LetGo = this.Control.End();
     this.Picture.Close();
     let Finished = false;
     const Finish = (): void => {
@@ -148,7 +148,8 @@ export class HostSession {
       clearTimeout(Goodbye);
       this.Socket.terminate();
       this.Options.Tell({ t: 'exit', reason: Reason, error: Why });
-      this.Options.Done();
+      // Not before: with this process gone, nobody could stop that one any more.
+      void LetGo.then(() => this.Options.Done());
     };
     const Goodbye = setTimeout(Finish, this.Limits.GoodbyeMs);
     if (this.Socket.readyState !== WebSocket.OPEN) {

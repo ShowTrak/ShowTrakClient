@@ -81,8 +81,8 @@ export interface Control {
   /** This client's preference changed. */
   Allow(On: boolean): void;
   Input(Events: unknown): void;
-  /** The session is over: let go of everything. */
-  End(): void;
+  /** The session is over: let go of everything. Settles once the program is gone. */
+  End(): Promise<void>;
 }
 
 const END_LIMIT_MS = 500;
@@ -97,15 +97,27 @@ export function CreateControl(Options: ControlOptions): Control {
   };
 
   // It lets go of every key and button at `release`, and again as its input ends.
-  const LetGo = (): void => {
-    if (!Child) return;
+  // Settles once every program that was let go of has ended.
+  let AllGone = Promise.resolve();
+  const LetGo = (): Promise<void> => {
+    if (!Child) return AllGone;
     const Leaving = Child;
     Say({ t: 'release' });
     Leaving.stdin?.end();
     Child = null;
     Running = false;
-    const Limit = setTimeout(() => Leaving.kill('SIGKILL'), END_LIMIT_MS);
-    Leaving.once('close', () => clearTimeout(Limit));
+    const Gone = new Promise<void>((Resolve) => {
+      const Limit = setTimeout(() => {
+        Leaving.kill('SIGKILL');
+        Resolve();
+      }, END_LIMIT_MS);
+      Leaving.once('close', () => {
+        clearTimeout(Limit);
+        Resolve();
+      });
+    });
+    AllGone = AllGone.then(() => Gone);
+    return AllGone;
   };
 
   const Refusal = (): RemoteDesktopControlBlock | null => {
@@ -150,7 +162,7 @@ export function CreateControl(Options: ControlOptions): Control {
   return {
     Set(On) {
       if (!On) {
-        LetGo();
+        void LetGo();
         Options.Tell(false, null);
         return;
       }
@@ -167,7 +179,7 @@ export function CreateControl(Options: ControlOptions): Control {
       if (Allowed === On) return;
       Allowed = On;
       if (On || !Child) return;
-      LetGo();
+      void LetGo();
       Options.Tell(false, 'view-only');
     },
     Input(Events) {
