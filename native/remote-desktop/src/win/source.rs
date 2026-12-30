@@ -12,7 +12,8 @@ use super::encoder::Encoder;
 use super::gdi::Monitor;
 use super::link::{End, Outbox};
 use super::mf::MediaFoundation;
-use super::system::Event;
+use super::system::{Alarm, Event};
+use super::timing;
 use crate::input::Bounds;
 use crate::stream::message;
 use crate::stream::pace::{Pacer, Settle};
@@ -116,6 +117,7 @@ pub struct Source {
     configured: bool,
     preset: Preset,
     pacer: Pacer,
+    alarm: Alarm,
     settle: Settle,
     showing: Option<Showing>,
     outranked: bool,
@@ -157,6 +159,7 @@ impl Source {
             configured: false,
             preset,
             pacer: Pacer::new(preset.fps),
+            alarm: Alarm::new(),
             settle: Settle::default(),
             showing: None,
             outranked: false,
@@ -371,11 +374,12 @@ impl Source {
                     self.stats.skipped += u32::from(self.settle.next().is_some());
                     self.pacer.tick(now);
                 }
-                self.wishes.wake.wait(wait.max(Duration::from_millis(1)));
+                let wait = wait.max(Duration::from_millis(1));
+                self.alarm.wait(&self.wishes.wake, wait);
                 continue;
             }
             if !wait.is_zero() {
-                self.wishes.wake.wait(wait);
+                self.alarm.wait(&self.wishes.wake, wait);
                 continue;
             }
             if now.duration_since(self.checked) >= CHECK {
@@ -455,7 +459,11 @@ impl Source {
         let Some((encoder, made_for)) = &mut self.encoder else {
             return Err(Trouble::Lost);
         };
-        let encoded = match encoder.encode(frame, micros, self.key_wanted) {
+        let encoded = {
+            let _timed = timing::span("encode");
+            encoder.encode(frame, micros, self.key_wanted)
+        };
+        let encoded = match encoded {
             Ok(encoded) => encoded,
             Err(error) => {
                 // `stumble` tells this from a capture that was refused by its absence.
@@ -478,6 +486,7 @@ impl Source {
                 self.configured = true;
             }
             self.key_wanted &= !picture.unit.key;
+            timing::queued(picture.unit.data.len());
             self.outbox.frame(message::frame(
                 self.pacer.number(picture.unit.data.len(), Instant::now()),
                 self.clock.offset + picture.micros,

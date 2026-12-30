@@ -12,7 +12,7 @@ use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 use super::desktop::Follower;
 use super::link::{self, Command, End, Listener, Outbox};
 use super::source::{Source, Wishes};
-use super::system;
+use super::{system, timing};
 use crate::input::windows::Windows;
 use crate::input::{Bounds, Replayer};
 use crate::lines;
@@ -94,6 +94,7 @@ impl Listener for Operator {
     }
 
     fn sent(&mut self) {
+        timing::sent();
         self.wishes.wake.set();
     }
 }
@@ -111,6 +112,7 @@ pub fn exit_line(end: &End) -> Value {
 /// Say how it went and be gone at once. Leaving politely would run the clean-up of
 /// every graphics driver loaded, and one that hangs would leave a process behind.
 pub fn finish(end: &End) -> ! {
+    timing::report();
     lines::say(&exit_line(end));
     unsafe {
         let _ = TerminateProcess(GetCurrentProcess(), 0);

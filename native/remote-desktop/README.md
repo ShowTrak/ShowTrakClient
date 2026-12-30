@@ -176,6 +176,12 @@ message against the contract and prints `PROBLEM` for what is wrong, saves the p
 `move 0.5 0.5`, `click 0.1 0.1`, `type hello`, `keys Control+Shift+Escape`, `sas`,
 `preset low`, `delay 250`, `acks off`, `measure`, `latency 10`, `stop`.
 
+To see where the time goes on Windows, build with `--features timing`. At the end of a
+session of more than three seconds it prints a line that starts with `timing` on standard
+error: what each stage of a frame took in microseconds, how long after a change its
+picture was sent, the share of one processor core, memory and handles. The program that is
+shipped has none of this.
+
 `input` can be tried by hand:
 
 ```sh

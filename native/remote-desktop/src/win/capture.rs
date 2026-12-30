@@ -11,6 +11,7 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use super::dxgi::{self, Card, Duplication, Next, PointerState, Trouble};
 use super::gdi::{Gdi, Monitor};
 use super::gpu::{self, Gpu, Mapped};
+use super::timing;
 use crate::stream::compose::{Composer, Pointer, Turn, gather};
 use crate::stream::convert::Nv12;
 use crate::stream::cursor::Area;
@@ -147,6 +148,7 @@ impl Capture {
                     *canvas = Some(made.map_err(Trouble::Refused)?);
                 }
                 if let Some(canvas) = canvas {
+                    let _timed = timing::span("copy");
                     canvas.update(card, &texture, areas);
                 }
                 *blank = (!real).then(|| blank.unwrap_or_else(Instant::now));
@@ -196,6 +198,7 @@ impl Capture {
                 canvas,
                 ..
             } => {
+                let _timed = timing::span("convert");
                 let card = card.ok_or(Trouble::CardGone)?;
                 let canvas = canvas.as_mut().ok_or(Trouble::Lost)?;
                 canvas.frame(
@@ -297,9 +300,11 @@ impl Canvas {
                     .map(|area| turn.area(area, size))
                     .collect();
                 let areas = gather(&areas, size);
-                let mut mapped =
+                let mut mapped = {
+                    let _timed = timing::span("map");
                     Mapped::new(&card.context, screen, D3D11_MAP_READ_WRITE, desc.Height)
-                        .map_err(|_| Trouble::CardGone)?;
+                        .map_err(|_| Trouble::CardGone)?
+                };
                 let stride = mapped.stride;
                 if let Some(upright) = upright {
                     for area in &areas {

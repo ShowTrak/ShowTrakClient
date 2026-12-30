@@ -7,6 +7,14 @@ rust-version = "1.90"
 license = "AGPL-3.0-only"
 publish = false
 
+[features]
+# Times every stage of a session (src/win/timing.rs). Never in what is shipped.
+timing = [
+    "windows/Win32_System_Performance",
+    "windows/Win32_System_ProcessStatus",
+    "windows/Win32_System_WindowsProgramming",
+]
+
 [dependencies]
 serde_json = { version = "1", default-features = false, features = ["std"] }
 

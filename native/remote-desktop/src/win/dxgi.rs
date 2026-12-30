@@ -29,6 +29,7 @@ use windows::Win32::Graphics::Dxgi::{
 use windows::core::{GUID, HRESULT, Interface};
 
 use super::system::{failed, system_function};
+use super::timing;
 use crate::stream::compose::Turn;
 use crate::stream::cursor::{Area, Format, Shape};
 
@@ -294,6 +295,7 @@ impl Duplication {
             self.changed(info.TotalMetadataBufferSize)
                 .unwrap_or(everything)
         };
+        timing::presented(info.LastPresentTime);
         Ok(Next::Picture(texture, areas))
     }
 

@@ -14,8 +14,9 @@ use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW, SetDefaultDllDirectories,
 };
 use windows::Win32::System::Threading::{
-    BELOW_NORMAL_PRIORITY_CLASS, CreateEventW, GetCurrentProcess, GetCurrentThreadId, SetEvent,
-    SetPriorityClass, WaitForMultipleObjects, WaitForSingleObject,
+    BELOW_NORMAL_PRIORITY_CLASS, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW,
+    CreateWaitableTimerExW, GetCurrentProcess, GetCurrentThreadId, SetEvent, SetPriorityClass,
+    SetWaitableTimer, TIMER_ALL_ACCESS, WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
@@ -128,6 +129,40 @@ impl Event {
 
     pub fn handle(&self) -> HANDLE {
         self.0.0
+    }
+}
+
+/// Waits to the millisecond. Any other wait ends with the next tick of Windows' clock,
+/// up to 16 ms late, which is half a frame. Making that clock faster would do as well,
+/// but for every program on the machine.
+pub struct Alarm(Option<Owned>);
+
+impl Alarm {
+    pub fn new() -> Alarm {
+        // Missing before Windows 10 1803: then it is the ordinary wait.
+        let timer = unsafe {
+            CreateWaitableTimerExW(
+                None,
+                PCWSTR::null(),
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_ALL_ACCESS.0,
+            )
+        };
+        Alarm(timer.ok().map(Owned))
+    }
+
+    /// True once the event is set, false when the time is up.
+    pub fn wait(&self, event: &Event, longest: Duration) -> bool {
+        // Below zero: from now on, in 100 ns.
+        let due = -(longest.as_nanos().div_ceil(100) as i64);
+        match &self.0 {
+            Some(timer)
+                if unsafe { SetWaitableTimer(timer.0, &due, 0, None, None, false) }.is_ok() =>
+            {
+                wait_any(&[event.0.0, timer.0], None) == Some(0)
+            }
+            _ => event.wait(longest),
+        }
     }
 }
 
