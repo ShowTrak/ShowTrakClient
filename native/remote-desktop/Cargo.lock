@@ -620,6 +620,7 @@ dependencies = [
  "serde_json",
  "tungstenite",
  "windows",
+ "windows-core",
  "x11rb",
 ]
 

@@ -39,7 +39,7 @@ The messages are described in `docs/remote-desktop.md` of ShowTrak-Protocol, tho
 answers each with `{"id": 1, "ok": ...}` or `{"id": 1, "error": {"code", "message"}}`, in
 whatever order they are done. `copy`, `move` and `delete` also say `progress` on the way.
 `{"op": "cancel", "id": 1}` stops one. The operations are `drives`, `list`, `exists`,
-`writable`, `reach`, `make`, `rename`, `copy`, `move` and `delete`; `src/files/mod.rs` has
+`writable`, `reach`, `make`, `rename`, `copy`, `move`, `delete` and, on Windows, `bin`; `src/files/mod.rs` has
 their fields. It has exactly the rights of whoever starts it.
 
 Exit codes: 0 it did what it was asked (a session that failed says so in its `exit`

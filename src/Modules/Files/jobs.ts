@@ -7,13 +7,14 @@ import type { FileJobID, FileJobProgress, FileJobRequest } from '@showtrak/proto
 import { CreateLogger } from '../Logger';
 import { ErrorMessage } from '../Utils';
 import { FileRefused, type Question } from './agent';
-import { AgentFor } from './reach';
+import { AgentFor, HasHelper, Own } from './reach';
 
 const Logger = CreateLogger('Files');
 
 const MAX_JOBS = 20;
 /** How long one that is over can still be asked about, by a server that was away. */
 const KEEP_MS = 10 * 60_000;
+const MAX_PROBLEMS = 20;
 
 interface Job {
   Request: FileJobRequest;
@@ -54,18 +55,60 @@ async function RunAgent(Job: Job, Op: string, Fields: Record<string, unknown>): 
   return await Question.Answer;
 }
 
-/** To the bin of whoever is signed in. What cannot go there stays where it is. */
+/**
+ * To the bin of whoever is signed in. What cannot go there stays where it is, and is
+ * asked about again. What nobody here may delete is not.
+ *
+ * Nothing may be asked on this screen: Electron does on Windows (administrator rights, a
+ * file in use), so there it is the program that does it.
+ */
 async function Bin(Job: Job): Promise<Partial<FileJobProgress>> {
+  const Paths = Job.Request.Paths.map((Path) => path.resolve(Path));
+  const { never, denied, ...Done } =
+    process.platform === 'win32' ? await BinOnWindows(Job, Paths) : await BinHere(Job, Paths);
+  if (HasHelper()) never.push(...denied);
+  else {
+    Done.Failed += denied.length;
+    Done.Problems.push(
+      ...denied
+        .slice(0, MAX_PROBLEMS)
+        .map((Path) => ({ Path: path.basename(Path), Error: 'Permission denied' }))
+    );
+  }
+  return { ...Done, ...(never.length ? { NotBinned: never } : {}) };
+}
+
+type Binned = Pick<FileJobProgress, 'DoneFiles' | 'Failed' | 'Problems'> & {
+  never: string[];
+  denied: string[];
+};
+
+async function BinOnWindows(Job: Job, Paths: string[]): Promise<Binned> {
+  Job.Question = Own.Ask<Binned>('bin', { paths: Paths }, (Progress: Partial<FileJobProgress>) =>
+    Say(Job, Progress)
+  );
+  return await (Job.Question.Answer as Promise<Binned>);
+}
+
+async function BinHere(Job: Job, Paths: string[]): Promise<Binned> {
   const { shell } = require('electron') as typeof import('electron');
-  const { Paths } = Job.Request;
-  const NotBinned: string[] = [];
+  const Done: Binned = { DoneFiles: 0, Failed: 0, Problems: [], never: [], denied: [] };
   const Total = { Files: Paths.length, Folders: 0, Bytes: 0 };
   for (const [Index, Path] of Paths.entries()) {
     Check(Job);
-    await shell.trashItem(path.resolve(Path)).catch(() => NotBinned.push(Path));
+    try {
+      await shell.trashItem(Path);
+      Done.DoneFiles += 1;
+    } catch {
+      const { reaches } = await Own.Ask<{ reaches: boolean }>('reach', {
+        paths: [Path],
+        for: 'delete',
+      }).Answer;
+      (reaches ? Done.never : Done.denied).push(Path);
+    }
     Say(Job, { Total, DoneFiles: Index + 1 });
   }
-  return { DoneFiles: Paths.length - NotBinned.length, ...(NotBinned.length ? { NotBinned } : {}) };
+  return Done;
 }
 
 async function Work(Job: Job): Promise<Partial<FileJobProgress>> {

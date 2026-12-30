@@ -17,7 +17,13 @@ const file = (...Parts) => path.join(DIST, ...Parts);
 const FILES = ['index', 'agent', 'reach', 'requests', 'jobs', 'carry'].map((Name) =>
   file('Files', `${Name}.js`)
 );
-const { FindProgram } = require(file('RemoteDesktop', 'program.js'));
+// From `npm run build:native`. Not there where nobody has built it.
+const PROGRAM = path.join(
+  __dirname,
+  '../native/remote-desktop/prebuilt',
+  `${process.platform}-${process.arch}`,
+  process.platform === 'win32' ? 'showtrak-desktop.exe' : 'showtrak-desktop'
+);
 const HERE = path.resolve('/show');
 const at = (...Parts) => path.join(HERE, ...Parts);
 const turn = () => new Promise((Done) => setImmediate(Done));
@@ -29,6 +35,13 @@ async function until(What, Is) {
     await new Promise((Done) => setTimeout(Done, 10));
   }
   throw new Error(`Never came: ${What}`);
+}
+
+/** As on another system. */
+function on(t, platform) {
+  const Real = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...Real, value: platform });
+  t.after(() => Object.defineProperty(process, 'platform', Real));
 }
 
 /** Put these in the place of modules, and load the ones to test anew. */
@@ -350,12 +363,43 @@ test('a job that is cancelled says so, and one that fails says why', async (t) =
 });
 
 test('what is deleted goes to the bin, and what cannot is said and left alone', async (t) => {
+  on(t, 'linux');
   const { state, run, over } = jobs(t);
-  run({ Action: 'delete', Paths: [at('a'), at('stuck'), at('c')] });
+  state.answer = (Op, { paths }) => {
+    assert.equal(Op, 'reach');
+    return { reaches: !paths[0].includes('locked') };
+  };
+  const Paths = [at('a'), at('stuck'), at('stuck locked'), at('c')];
+  run({ Action: 'delete', Paths });
   const Done = await over();
   assert.deepEqual(state.trashed, [at('a'), at('c')]);
   assert.deepEqual([Done.State, Done.DoneFiles, Done.NotBinned], ['done', 2, [at('stuck')]]);
-  assert.deepEqual(state.own, []);
+  // Nobody here may: asking whether to delete it for good would lead nowhere.
+  assert.deepEqual(Done.Problems, [{ Path: 'stuck locked', Error: 'Permission denied' }]);
+  assert.equal(Done.Failed, 1);
+  state.helper = true;
+  run({ JobID: 'j2', Action: 'delete', Paths });
+  assert.deepEqual((await over('j2')).NotBinned, [at('stuck'), at('stuck locked')]);
+});
+
+test('on Windows the program does it, for Electron would ask on the screen', async (t) => {
+  on(t, 'win32');
+  const { state, run, over } = jobs(t);
+  state.answer = (Op, { paths }) => {
+    assert.equal(Op, 'bin');
+    const Problems = [{ Path: 'open.txt', Error: 'Another program is using it' }];
+    return { DoneFiles: 1, Failed: 1, Problems, never: [paths[1]], denied: [paths[2]] };
+  };
+  const Paths = [at('a'), at('stuck'), at('locked')];
+  run({ Action: 'delete', Paths });
+  const Done = await over();
+  assert.deepEqual(state.trashed, []);
+  assert.deepEqual([Done.DoneFiles, Done.Failed, Done.NotBinned], [1, 2, [Paths[1]]]);
+  assert.deepEqual(Done.Problems[1], { Path: 'locked', Error: 'Permission denied' });
+  assert.equal('never' in Done, false);
+  state.helper = true;
+  run({ JobID: 'j2', Action: 'delete', Paths });
+  assert.deepEqual((await over('j2')).NotBinned, Paths.slice(1));
 });
 
 test('File Management switched off ends all of it', async (t) => {
@@ -391,13 +435,13 @@ test('what arrives where only the helper may write takes a way round', async (t)
 
 // --- The real program ---------------------------------------------------------------------
 
-test('the real program lists, copies and deletes', { skip: !FindProgram() }, async (t) => {
+test('the real program lists, copies and deletes', { skip: !fs.existsSync(PROGRAM) }, async (t) => {
   const Work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'files-')));
   t.after(() => fs.rmSync(Work, { recursive: true, force: true }));
   const { Manager, Reach, Said, run, over, ask } = jobs(t);
   Reach.UseAgents(
     () => {
-      const Child = spawn(FindProgram(), ['files'], { stdio: ['pipe', 'pipe', 'ignore'] });
+      const Child = spawn(PROGRAM, ['files'], { stdio: ['pipe', 'pipe', 'ignore'] });
       return Object.assign(Child, {
         Say: (Text) => void Child.stdin.write(Text),
         EndInput: () => void Child.stdin.end(),
@@ -414,14 +458,17 @@ test('the real program lists, copies and deletes', { skip: !FindProgram() }, asy
   assert.deepEqual(await list(), ['Cues']);
   assert.ok((await ask({ Op: 'places' })).Drives.length > 0);
   assert.equal((await ask({ Op: 'make', Folder: Work, Name: 'New' })).Path, path.join(Work, 'New'));
-  assert.equal((await ask({ Op: 'make', Folder: Work, Name: 'New' })).Code, 'exists');
+  const Second = await ask({ Op: 'make', Folder: Work, Name: 'New' });
+  assert.equal(Second.Path, path.join(Work, 'New (2)'));
+  const Taken = await ask({ Op: 'rename', Path: Second.Path, Name: 'New' });
+  assert.equal(Taken.Code, 'exists');
   const Copy = { Paths: [path.join(Work, 'Cues')], Folder: path.join(Work, 'New') };
   run(Copy);
   assert.deepEqual([(await over()).State, (await over()).DoneBytes], ['done', 300_000]);
   assert.deepEqual(await list('New', 'Cues', 'deep'), ['é 🎵.wav']);
   run({ JobID: 'j2', Action: 'delete', Paths: Copy.Paths, Forever: true });
   assert.equal((await over('j2')).State, 'done');
-  assert.deepEqual(await list(), ['New']);
+  assert.deepEqual(await list(), ['New', 'New (2)']);
   assert.equal((await ask({ Op: 'list', Path: Copy.Paths[0] })).Code, 'missing');
   assert.ok(Said.length >= 2);
   Manager.Close();

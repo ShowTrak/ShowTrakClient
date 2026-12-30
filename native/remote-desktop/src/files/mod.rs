@@ -11,6 +11,8 @@
 //! program is what the administrator helper starts for what this user may not do.
 
 mod access;
+#[cfg(windows)]
+mod bin;
 mod count;
 mod jobs;
 mod list;
@@ -90,6 +92,8 @@ fn answer(request: &Value, cancel: &Cancel) -> Result<Value, Problem> {
             &say,
         ),
         "delete" => jobs::delete(&paths(request)?, cancel, &say),
+        #[cfg(windows)]
+        "bin" => bin::bin(&paths(request)?, cancel, &say),
         _ => Err(Problem::failed("That cannot be done")),
     }
 }
