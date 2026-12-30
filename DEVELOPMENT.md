@@ -135,7 +135,9 @@ The contract with the server is `docs/remote-desktop.md` in ShowTrak-Protocol.
   On Windows it is the native program.
 - `native/remote-desktop/` is that program, `showtrak-desktop`, written in Rust. It replays
   mouse and keyboard on every system. On Windows it captures the screen as well, and can be
-  installed as a service to reach the lock screen and administrator prompts.
+  installed as a service to reach the lock screen and administrator prompts. On Linux it also
+  says when a still screen changes, so the capture can rest until then
+  (`src/UI/js/app/lib/remote-desktop-rest.ts`); without it the capture just never rests.
 - It starts switched off on macOS and Windows (`DEFAULT_MODES` in `availability.ts`), where
   somebody has to approve something at the machine first. The config window leads them through
   that, one step at a time (`src/UI/js/app/remote-desktop-setup.ts`). macOS can have the app
