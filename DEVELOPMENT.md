@@ -150,6 +150,15 @@ or from the folder named by `SHOWTRAK_NATIVE_PREBUILT`, and it stops the build w
 none. Run from source, the app looks in that `prebuilt` folder too (`npm run build:native`
 fills it); without it a session is view only on macOS and Linux, and not available on Windows.
 
+## File Transfers
+
+Files and folders streamed to or from ShowTrak Server, on a connection of their own. The
+contract, the rules a receiver holds to and how to use it for something new are in
+`docs/file-transfer.md` in ShowTrak-Protocol, which also has the code that does the work.
+`src/Modules/FileTransfer/` decides which purposes this client takes part in (`purposes.ts`)
+and what is done with files that arrived (`when-done.ts`). The first purpose is Remote Desktop:
+files dropped on this machine's screen in ShowTrak Server.
+
 ## Repository Layout
 
 - `src/main.ts`, `src/main/` - Electron main process: lifecycle, IPC handlers, tray,

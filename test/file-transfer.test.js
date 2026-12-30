@@ -201,6 +201,23 @@ test('after a lost connection the same transfer goes on, and is shown once', asy
   assert.equal(H.state.shown.length, 1);
 });
 
+test('one that is over is remembered for as long as the server asks', async (t) => {
+  const H = rig(t);
+  const Waits = [];
+  const Real = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (Fn, Ms, ...Args) => {
+    Waits.push(Ms);
+    return Real(Fn, Ms, ...Args);
+  });
+  const { End, Outcome } = await H.sender(H.file('a.txt'));
+  H.serve('first', End);
+  H.start();
+  await Outcome;
+  await soon(() => H.state.shown.length);
+  assert.ok(Waits.filter((Ms) => Ms > 600_000).length >= 2, 'once waiting, and once over');
+  assert.ok(!Waits.some((Ms) => Ms > 30_000 && Ms <= 600_000));
+});
+
 test('what is refused, and whether asking again would help', async (t) => {
   const H = rig(t);
   const refused = (More) => {

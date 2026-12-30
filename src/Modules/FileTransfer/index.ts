@@ -34,10 +34,9 @@ const Logger = CreateLogger('FileTransfer');
 /** The temporary folder's name starts with this. The server has another. */
 const APP_NAME = 'ShowTrak';
 const MAX_TRANSFERS = 8;
-// The server asks again for ten minutes. After that nobody is coming.
+// The server asks again for ten minutes. After that nobody is coming: neither to go on,
+// nor to hear that everything arrived, when it was that word that got lost.
 const PATIENCE_MS = 12 * 60_000;
-// The word that everything arrived can get lost, and is asked for again.
-const KEEP_FINISHED_MS = 60_000;
 
 const DIRECTIONS: readonly FileTransferDirection[] = ['to-client', 'to-server'];
 const WHEN_DONE: readonly unknown[] = ['reveal', 'open', 'nothing'];
@@ -107,7 +106,7 @@ function HooksFor(ID: FileTransferID, Then?: (Outcome: TransferOutcome) => void)
       if (Entry) {
         Entry.Over = true;
         Entry.Dialling?.abort();
-        SetTimer(ID, Entry, KEEP_FINISHED_MS, () => Transfers.delete(ID));
+        SetTimer(ID, Entry, PATIENCE_MS, () => Transfers.delete(ID));
       }
       Then?.(Outcome);
     },
@@ -242,9 +241,9 @@ export const Manager = {
     }
   },
 
-  /** End all of them: the app is quitting. */
-  CloseAll(): void {
-    for (const { Work } of Transfers.values()) Work.Stop('failed', 'ShowTrak Client was closed');
+  /** End all of them: the app is quitting, or this machine has no server any more. */
+  CloseAll(Why = 'ShowTrak Client was closed'): void {
+    for (const { Work } of Transfers.values()) Work.Stop('failed', Why);
   },
 
   /** Remove what an earlier run was still receiving when it was cut off. */
