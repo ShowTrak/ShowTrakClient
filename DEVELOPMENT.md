@@ -157,7 +157,8 @@ contract, the rules a receiver holds to and how to use it for something new are 
 `docs/file-transfer.md` in ShowTrak-Protocol, which also has the code that does the work.
 `src/Modules/FileTransfer/` decides which purposes this client takes part in (`purposes.ts`)
 and what is done with files that arrived (`when-done.ts`). The first purpose is Remote Desktop:
-files dropped on this machine's screen in ShowTrak Server.
+files dropped on this machine's screen in ShowTrak Server. Above them all is File Management
+in the config window (`preference.ts`): switched off, nothing is taken for any purpose.
 
 ## Repository Layout
 

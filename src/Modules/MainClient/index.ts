@@ -64,12 +64,16 @@ if (BroadcastManager && typeof BroadcastManager.on === 'function') {
   });
   // The same for this machine's screen: the preference, a permission, the
   // desktop service.
+  const FilesChanged = () => {
+    if (State.reportFileTransferAvailability) State.reportFileTransferAvailability();
+    FileTransfer.Recheck();
+  };
   BroadcastManager.on('RemoteDesktopChanged', () => {
     if (State.reportRemoteDesktopAvailability) State.reportRemoteDesktopAvailability();
     // Whoever may control it may send it files.
-    if (State.reportFileTransferAvailability) State.reportFileTransferAvailability();
-    FileTransfer.Recheck();
+    FilesChanged();
   });
+  BroadcastManager.on('FileManagementChanged', FilesChanged);
 }
 
 // When the identify overlay is dismissed locally (esc/click), tell the server

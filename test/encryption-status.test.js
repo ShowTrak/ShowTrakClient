@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 
 const {
+  createFilePreference,
   createNoTerminal,
   createNoElevation,
   loadWithMocks,
@@ -373,6 +374,22 @@ test('the config window is told whether a Live Terminal is allowed, and can chan
     assert.throws(() => Registered.get('Terminal:SetAllowed')([Bad]), /allowed or not/);
   }
   assert.equal(Terminal.Calls.filter((Call) => Call[0] === 'SetAllowed').length, 2);
+});
+
+test('the config window can switch File Management off, and a factory reset puts it back', async () => {
+  const Files = createFilePreference({ IsAllowed: () => false });
+  const Registered = loadIpcHandlersWithTerminal(createNoTerminal(), {
+    '../Modules/FileTransfer/preference': Files,
+  });
+  const [, Snapshot] = await Registered.get('Loaded')([]);
+  assert.equal(Snapshot.FileManagementAllowed, false);
+  const Set = Registered.get('FileManagement:SetAllowed');
+  assert.deepEqual(await Set([true]), [null, true]);
+  for (const Bad of ['true', 1, null, undefined, {}]) {
+    assert.throws(() => Set([Bad]), /allowed or not/);
+  }
+  await Registered.get('Profile:FactoryReset')([]);
+  assert.deepEqual(Files.Calls, [['SetAllowed', true], ['Reset']]);
 });
 
 test('a factory reset ends any terminal session and goes back to the default', async () => {

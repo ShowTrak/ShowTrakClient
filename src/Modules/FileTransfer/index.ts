@@ -28,6 +28,7 @@ import type {
 import { CreateLogger } from '../Logger';
 import { PinnedTls } from '../ServerTrust/pinned-tls';
 import { ErrorMessage } from '../Utils';
+import { Preference } from './preference';
 
 const Logger = CreateLogger('FileTransfer');
 
@@ -71,7 +72,7 @@ const Engine = () =>
   require('@showtrak/protocol/file-transfer') as typeof import('@showtrak/protocol/file-transfer');
 
 const IsAllowed = (Purpose: FileTransferPurpose, Direction: FileTransferDirection, On: boolean) =>
-  On && Purposes.get(Purpose)?.(Direction, On) === true;
+  On && Preference.IsAllowed() && Purposes.get(Purpose)?.(Direction, On) === true;
 
 function SetTimer(ID: FileTransferID, Entry: Transfer, Ms: number, Then: () => void): void {
   if (Entry.Timer) clearTimeout(Entry.Timer);
@@ -186,6 +187,7 @@ export const Manager = {
 
   /** What to tell the server this machine takes part in, on this connection. */
   Availability(Encrypted: boolean): FileTransferAvailability {
+    if (!Preference.IsAllowed()) return { Disabled: true, Offers: [] };
     const Offers = [...Purposes.keys()].map((Purpose) => ({
       Purpose,
       Directions: DIRECTIONS.filter((Direction) => IsAllowed(Purpose, Direction, Encrypted)),

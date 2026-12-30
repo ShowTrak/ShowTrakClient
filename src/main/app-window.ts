@@ -128,7 +128,7 @@ function createMainWindow(tab?: ConfigTab): BrowserWindow {
     show: false,
     backgroundColor: '#03161c',
     width: 600,
-    height: 460,
+    height: 510,
     useContentSize: true,
     resizable: false,
     maximizable: false,

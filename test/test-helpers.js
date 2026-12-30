@@ -43,12 +43,13 @@ function withMocks(given = {}, run) {
   // password. A test that is about it passes its own; the module's own tests
   // load it directly and are not affected.
   //
-  // The same for this machine's screen, whose preference is a file in the
-  // developer's own profile.
+  // The same for this machine's screen and for File Management, whose
+  // preferences are files in the developer's own profile.
   const mocks = { ...given };
   for (const [name, create] of [
     ['Elevation', createNoElevation],
     ['RemoteDesktop', createNoRemoteDesktop],
+    ['FileTransfer/preference', createFilePreference],
   ]) {
     const isIt = new RegExp(`(^|/)${name}$`);
     if (!Object.keys(given).some((key) => isIt.test(normalizeRequest(key)))) {
@@ -330,6 +331,20 @@ function createNoTerminal(overrides = {}) {
   };
 }
 
+// File Management, allowed, which records what it is asked and changes no file.
+function createFilePreference(overrides = {}) {
+  const Calls = [];
+  return {
+    Calls,
+    Preference: {
+      IsAllowed: () => true,
+      SetAllowed: (Allowed) => (Calls.push(['SetAllowed', Allowed]), Allowed),
+      Reset: () => Calls.push(['Reset']),
+      ...overrides,
+    },
+  };
+}
+
 // An Elevation with no helper and no administrator rights, which records what
 // it is asked: the default for every test (see withMocks).
 function createNoElevation(overrides = {}) {
@@ -376,6 +391,7 @@ function createNoElevation(overrides = {}) {
 }
 
 module.exports = {
+  createFilePreference,
   createNoElevation,
   createNoRemoteDesktop,
   withMocks,

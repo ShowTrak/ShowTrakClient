@@ -9,7 +9,12 @@ const { duplexPair } = require('node:stream');
 // it, and what it does with files once they are here. The server is the shared engine at
 // the other end of a stream in memory; the files are real.
 
-const { loadWithMocks, createSilentLogger, createNoRemoteDesktop } = require('./test-helpers');
+const {
+  loadWithMocks,
+  createFilePreference,
+  createSilentLogger,
+  createNoRemoteDesktop,
+} = require('./test-helpers');
 const { boot, settle } = require('./helpers/mainclient-harness');
 
 const DIST = path.join(__dirname, '..', 'dist', 'Modules');
@@ -30,7 +35,7 @@ function standIn(t, File, exports) {
 
 function rig(t, { allows = (Direction, Encrypted) => Encrypted } = {}) {
   const Work = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-'));
-  const state = { dialled: [], shown: [], allows, cannotOpen: '' };
+  const state = { dialled: [], shown: [], allows, cannotOpen: '', on: true };
   const Servers = new Map();
   /** The server's end of a transfer, taken along from one connection to the next. */
   const serve = (Token, End) => Servers.set(Token, End);
@@ -67,6 +72,7 @@ function rig(t, { allows = (Direction, Encrypted) => Encrypted } = {}) {
   });
   const { Manager } = loadWithMocks(path.join(DIST, 'FileTransfer', 'index.js'), {
     '../Logger': { CreateLogger: () => createSilentLogger() },
+    './preference': createFilePreference({ IsAllowed: () => state.on }),
     '../ServerTrust/pinned-tls': { PinnedTls: (Certificate) => ({ pinned: Certificate }) },
   });
   Manager.AddPurpose('remote-desktop', (...Args) => state.allows(...Args));
@@ -115,6 +121,40 @@ test('what it takes part in is asked of its purposes every time', (t) => {
   });
   state.allows = (Direction) => Direction === 'to-client';
   assert.deepEqual(Manager.Availability(true).Offers[0].Directions, ['to-client']);
+});
+
+test('with File Management off it takes part in nothing, and says so', (t) => {
+  const H = rig(t);
+  H.state.on = false;
+  assert.deepEqual(H.Manager.Availability(true), { Disabled: true, Offers: [] });
+  // Whatever the server was told before.
+  assert.deepEqual(H.start(), { Ok: false, Error: 'This client does not allow it.', Final: true });
+  assert.equal(H.state.dialled.length, 0);
+});
+
+test('File Management is allowed until switched off, and the choice persists', (t) => {
+  const Dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-'));
+  t.after(() => fs.rmSync(Dir, { recursive: true, force: true }));
+  const Said = [];
+  const { Preference } = loadWithMocks(path.join(DIST, 'FileTransfer', 'preference.js'), {
+    '../Logger': { CreateLogger: () => createSilentLogger() },
+    '../AppData': { Manager: { GetProfileDirectory: () => Dir } },
+    '../Broadcast': { Manager: { emit: (Event) => Said.push([Event, Preference.IsAllowed()]) } },
+  });
+  const File = path.join(Dir, 'FileManagement.json');
+  assert.equal(Preference.IsAllowed(), true);
+  assert.equal(Preference.SetAllowed(false), false);
+  assert.equal(Preference.IsAllowed(), false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(File, 'utf8')), { Allowed: false });
+  assert.equal(Preference.SetAllowed(true), true);
+  assert.deepEqual(Said, [
+    ['FileManagementChanged', false],
+    ['FileManagementChanged', true],
+  ]);
+  Preference.SetAllowed(false);
+  Preference.Reset();
+  assert.equal(fs.existsSync(File), false);
+  assert.equal(Preference.IsAllowed(), true, 'a factory reset goes back to allowed');
 });
 
 test('files come only to a client whose screen can be controlled, and none leave it', () => {
@@ -255,6 +295,13 @@ test('one that is cancelled, or not allowed any more, leaves nothing', async (t)
       },
       'refused',
     ],
+    [
+      ({ Manager, state }) => {
+        state.on = false;
+        Manager.Recheck();
+      },
+      'refused',
+    ],
   ]) {
     const H = rig(t);
     const { End: Sender, Outcome } = await H.sender(H.file('big.bin', Buffer.alloc(48 << 20)));
@@ -294,13 +341,15 @@ test('files that are here are sent when the server fetches them', async (t) => {
 
 test('a server that knows of it is told what this client takes, and no other is', async () => {
   const Remote = { Availability: () => ({ Available: true, Control: true }) };
-  const { socket, probes, Manager } = await boot({ remoteDesktop: Remote });
+  const { socket, probes, broadcast, Manager } = await boot({ remoteDesktop: Remote });
   probes[0]({ RemoteDesktop: true });
   await settle();
   assert.equal(socket.emitted('FileTransferAvailability').length, 0);
   probes[0]({ RemoteDesktop: true, FileTransfer: true });
   await settle();
   assert.equal(socket.emitted('FileTransferAvailability').length, 1);
+  broadcast.emit('FileManagementChanged');
+  assert.equal(socket.emitted('FileTransferAvailability').length, 2, 'and when that changes');
   const Answers = [];
   socket.trigger('FileTransferStart', { TransferID: 7 }, (Answer) => Answers.push(Answer));
   assert.equal(Answers[0].Ok, false);

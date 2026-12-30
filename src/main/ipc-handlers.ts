@@ -10,6 +10,7 @@ import { Manager as ServerTrust } from '../Modules/ServerTrust';
 import { Manager as UpdateChannel } from '../Modules/UpdateChannel';
 import { Manager as Terminal } from '../Modules/Terminal';
 import { Manager as RemoteDesktop } from '../Modules/RemoteDesktop';
+import { Preference as FileManagement } from '../Modules/FileTransfer/preference';
 import { Manager as Elevation } from '../Modules/Elevation';
 import { app } from 'electron';
 
@@ -53,6 +54,7 @@ function registerWindowHandlers(): void {
         AppUpdateStatus: getAppUpdateStatus(),
         UpdateChannel: UpdateChannel.Get(),
         TerminalAllowed: Terminal.IsAllowed(),
+        FileManagementAllowed: FileManagement.IsAllowed(),
         RemoteDesktop: RemoteDesktop.Status(),
         Elevation: Elevation.Status(),
       },
@@ -116,6 +118,7 @@ function registerProfileHandlers(): void {
       Terminal.ResetPreference();
       RemoteDesktop.CloseAll('disabled');
       RemoteDesktop.ResetPreference();
+      FileManagement.Reset();
       // The pinned server and this client's key go with the profile.
       ServerTrust.Clear();
       await ScriptManager.DeleteScripts();
@@ -160,7 +163,7 @@ function registerProfileHandlers(): void {
   );
 }
 
-// The update channel and whether the Live Terminal is allowed.
+// The update channel, and whether the Live Terminal and File Management are allowed.
 function registerPreferenceHandlers(): void {
   Handle(
     'AppUpdate:SetChannel',
@@ -184,6 +187,18 @@ function registerPreferenceHandlers(): void {
       return [null, Terminal.SetAllowed(Allowed)];
     },
     { errorLog: 'Failed to change the Live Terminal preference' }
+  );
+
+  Handle(
+    'FileManagement:SetAllowed',
+    (args) => {
+      const [Allowed] = args;
+      if (typeof Allowed !== 'boolean') {
+        throw new Error('File Management must be either allowed or not.');
+      }
+      return [null, FileManagement.SetAllowed(Allowed)];
+    },
+    { errorLog: 'Failed to change the File Management preference' }
   );
 }
 

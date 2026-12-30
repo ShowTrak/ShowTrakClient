@@ -36,6 +36,7 @@ const INVOKE_CHANNEL_LIST = [
   'AppUpdate:Install',
   'AppUpdate:SetChannel',
   'Terminal:SetAllowed',
+  'FileManagement:SetAllowed',
   'RemoteDesktop:SetMode',
   'RemoteDesktop:OpenPermission',
   'RemoteDesktop:Check',
@@ -114,6 +115,7 @@ const API: ClientPreloadAPI = {
   SetUpdateChannel: async (Channel) => invoke('AppUpdate:SetChannel', Channel),
   InstallAppUpdate: async () => invoke('AppUpdate:Install'),
   SetTerminalAllowed: async (Allowed) => invoke('Terminal:SetAllowed', Allowed),
+  SetFileManagementAllowed: async (Allowed) => invoke('FileManagement:SetAllowed', Allowed),
   SetRemoteDesktopMode: async (Mode) => invoke('RemoteDesktop:SetMode', Mode),
   OpenRemoteDesktopPermission: async (Permission, Setup) =>
     invoke('RemoteDesktop:OpenPermission', Permission, Setup),
