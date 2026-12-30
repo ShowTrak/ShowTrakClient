@@ -20,8 +20,6 @@
 export const REST_FPS = 1;
 /** Still for this long. Starting to rest and stopping again both cost a little. */
 export const STILL_MS = 1000;
-/** More pictures that must be the same after the watching began, before it is relied on. */
-const SAME_FIRST = 2;
 /** So many changes may go by unannounced. */
 const MISSES_ALLOWED = 2;
 
@@ -29,9 +27,10 @@ const MISSES_ALLOWED = 2;
 export type RestStep = 'watch' | 'rest' | 'wake' | null;
 
 export class Rest {
-  private State: 'busy' | 'asked' | 'watched' | 'resting' = 'busy';
+  private State: 'busy' | 'asked' | 'resting' = 'busy';
   private StillSince = Infinity;
-  private SameLeft = 0;
+  /** The next picture is the first one since the watching began. */
+  private FirstLook = false;
   private Misses = 0;
 
   /** The capture runs as the preset says, whatever was going on. */
@@ -48,29 +47,26 @@ export class Rest {
 
   /** A picture that differs from the one before it. */
   NoteChange(Now: number): RestStep {
-    if (this.State === 'resting') this.Misses += 1;
+    // The first one can be of what happened just before anybody was watching.
+    if (this.State === 'resting' && !this.FirstLook) this.Misses += 1;
     return this.Wake(Now);
   }
 
   /** A picture that does not. */
   NoteSame(Now: number): RestStep {
-    if (this.State === 'busy') {
-      if (this.Misses > MISSES_ALLOWED || Now - this.StillSince < STILL_MS) return null;
-      this.State = 'asked';
-      return 'watch';
-    }
-    if (this.State !== 'watched') return null;
-    this.SameLeft -= 1;
-    if (this.SameLeft > 0) return null;
-    this.State = 'resting';
-    return 'rest';
+    this.FirstLook = false;
+    if (this.State !== 'busy' || this.Misses > MISSES_ALLOWED) return null;
+    if (Now - this.StillSince < STILL_MS) return null;
+    this.State = 'asked';
+    return 'watch';
   }
 
-  /** From now on the next change is announced. */
-  NoteWatching(): void {
-    if (this.State !== 'asked') return;
-    this.State = 'watched';
-    this.SameLeft = SAME_FIRST;
+  /** From now on the next change is announced. Slowing down captures once more, right away. */
+  NoteWatching(): RestStep {
+    if (this.State !== 'asked') return null;
+    this.State = 'resting';
+    this.FirstLook = true;
+    return 'rest';
   }
 
   /** Something changed: a picture of it is still to come. */

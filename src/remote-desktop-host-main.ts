@@ -30,7 +30,12 @@ app.commandLine.appendSwitch('disable-http-cache');
 app.commandLine.appendSwitch('disk-cache-size', '1');
 // Nor does it draw anything. On Linux Chromium compresses without the graphics
 // card, so opening it is time and memory for nothing; macOS does use it.
-if (process.platform === 'linux') app.disableHardwareAcceleration();
+if (process.platform === 'linux') {
+  app.disableHardwareAcceleration();
+  // What is left of its process has no driver in it that could crash, and does
+  // not need one of its own.
+  app.commandLine.appendSwitch('in-process-gpu');
+}
 
 import { FindProgram } from './Modules/RemoteDesktop/program';
 

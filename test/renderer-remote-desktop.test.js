@@ -252,16 +252,15 @@ test('pictures are the same only when every byte is', () => {
 
 // ---- A still screen -------------------------------------------------------------------
 
-/** A Rest that has been told of a change at 0, and has come to rest by `At`. */
+/** A Rest that has been told of a change at `At`, and has come to rest after it. */
 function resting(Resting = new Rest(), At = 0) {
   Resting.NoteChange(At);
   assert.equal(Resting.NoteSame(At + STILL_MS - 1), null, 'not still for long enough');
   assert.equal(Resting.NoteSame(At + STILL_MS), 'watch');
   assert.equal(Resting.NoteSame(At + STILL_MS + 50), null, 'nothing is watching yet');
-  Resting.NoteWatching();
-  assert.equal(Resting.NoteSame(At + STILL_MS + 100), null, 'one look more since it does');
-  assert.equal(Resting.NoteSame(At + STILL_MS + 150), 'rest');
-  assert.equal(Resting.NoteSame(At + STILL_MS + 1150), null);
+  assert.equal(Resting.NoteWatching(), 'rest');
+  assert.equal(Resting.NoteSame(At + STILL_MS + 60), null, 'the look at once');
+  assert.equal(Resting.NoteSame(At + STILL_MS + 1060), null);
   return Resting;
 }
 
@@ -278,13 +277,10 @@ test('it does not rest when something changes while that is being arranged', () 
   Resting.NoteChange(0);
   Resting.NoteSame(STILL_MS);
   Resting.NoteChange(STILL_MS + 10);
-  Resting.NoteWatching();
-  assert.equal(Resting.NoteSame(STILL_MS + 60), null);
-  assert.equal(Resting.NoteSame(STILL_MS + 110), null);
+  assert.equal(Resting.NoteWatching(), null);
   assert.equal(Resting.NoteSame(2 * STILL_MS + 10), 'watch', 'it is asked again');
-  Resting.NoteWatching();
   assert.equal(Resting.NoteAnnounced(3 * STILL_MS), null, 'announced before it rested');
-  assert.equal(Resting.NoteSame(3 * STILL_MS + 50), null);
+  assert.equal(Resting.NoteWatching(), null);
 });
 
 test('changes that nobody announced are seen, and end the resting when there are more', () => {
@@ -297,9 +293,19 @@ test('changes that nobody announced are seen, and end the resting when there are
   assert.equal(Resting.NoteSame(60_000), null, 'not relied on any more');
 });
 
+test('what happened just before anybody was watching is seen by the look at once', () => {
+  const Resting = new Rest();
+  for (let Time = 0; Time < 100_000; Time += 10_000) {
+    Resting.NoteChange(Time);
+    assert.equal(Resting.NoteSame(Time + STILL_MS), 'watch', 'and is not held against it');
+    assert.equal(Resting.NoteWatching(), 'rest');
+    assert.equal(Resting.NoteChange(Time + STILL_MS + 20), 'wake');
+  }
+});
+
 test('other settings start at the full rate', () => {
   const Resting = resting();
   Resting.Reset(5000);
-  assert.equal(Resting.NoteSame(5050), null);
+  assert.equal(Resting.NoteSame(5010), null);
   assert.equal(Resting.NoteChange(5100), null, 'the rate has been set already');
 });

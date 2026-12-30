@@ -357,7 +357,7 @@ function OnMessage(Message: ToCapturePage): void {
   else {
     if (Message.t === 'open') Open = true;
     else if (Message.t === 'keyframe') Pace.WantKey();
-    else if (Message.t === 'watching') Resting.NoteWatching();
+    else if (Message.t === 'watching') TakeRest(Resting.NoteWatching());
     else if (Message.t === 'changed') TakeRest(Resting.NoteAnnounced(performance.now()));
     else Pace.NoteProgress(Message.Acknowledged, Message.Written, performance.now());
     Pump();
