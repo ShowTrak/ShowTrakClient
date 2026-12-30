@@ -113,14 +113,22 @@ fn a_listing_says_what_is_there() {
     assert_eq!(listing["writable"], true);
     assert!(listing["free"].as_u64() > Some(0));
 
-    let stamp = listing["stamp"].as_str().unwrap();
-    assert_eq!(
-        list::list(&dir.0, Some(stamp)).unwrap(),
-        json!({ "same": true, "stamp": stamp })
-    );
+    // Windows writes a change to a folder down in the one above it a moment later, so what
+    // was just made may still be on its way.
+    let mut stamp = listing["stamp"].as_str().unwrap().to_string();
+    let mut again = list::list(&dir.0, Some(&stamp)).unwrap();
+    for _ in 0..100 {
+        if again["same"] == true {
+            break;
+        }
+        stamp = again["stamp"].as_str().unwrap().to_string();
+        std::thread::sleep(Duration::from_millis(20));
+        again = list::list(&dir.0, Some(&stamp)).unwrap();
+    }
+    assert_eq!(again, json!({ "same": true, "stamp": stamp }));
     fs::write(dir.at("show.wav"), "123456").unwrap();
     assert_eq!(
-        list::list(&dir.0, Some(stamp)).unwrap()["entries"]
+        list::list(&dir.0, Some(&stamp)).unwrap()["entries"]
             .as_array()
             .unwrap()
             .len(),
