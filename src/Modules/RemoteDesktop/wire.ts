@@ -43,6 +43,9 @@ export type ToSource =
 /** From the source of the pictures to the client. */
 export type FromSource = { t: 'connected' } | { t: 'exit'; reason?: unknown; error?: unknown };
 
+/** From the capture host to the native program that says when the screen changes. */
+export type ToWatch = { t: 'watch'; bounds: Bounds };
+
 /** From the capture host to the native program that replays input. */
 export type ToInput =
   | { t: 'init'; bounds: Bounds }
@@ -52,7 +55,7 @@ export type ToInput =
 // The longest real line is a start message, a certificate among it.
 const MAX_LINE_CHARS = 1024 * 1024;
 
-export function EncodeLine(Message: ToSource | FromSource | ToInput): string {
+export function EncodeLine(Message: ToSource | FromSource | ToInput | ToWatch): string {
   return `${JSON.stringify(Message)}\n`;
 }
 

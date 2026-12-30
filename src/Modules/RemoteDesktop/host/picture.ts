@@ -5,6 +5,7 @@ import path from 'path';
 
 import type { FromCapturePage, ToCapturePage } from '../../../UI/types/remote-desktop-capture';
 import type { Picture } from './session';
+import type { Watcher } from './watcher';
 
 const ROOT = path.join(__dirname, '..', '..', '..');
 const PAGE = path.join(ROOT, 'UI', 'remote-desktop-capture.html');
@@ -13,6 +14,7 @@ const PRELOAD = path.join(ROOT, 'remote-desktop-preload.js');
 export function OpenPicture(
   Shown: Display,
   Displays: number,
+  OpenWatcher: (Tell: (What: 'watching' | 'changed') => void) => Watcher,
   OnMessage: (Message: FromCapturePage) => void
 ): Picture {
   // In memory only: this app keeps nothing of a session on disk.
@@ -57,7 +59,10 @@ export function OpenPicture(
     },
   });
   const Contents = Window.webContents;
-  Contents.ipc.on('RemoteDesktopCapture', (_Event, Message: FromCapturePage) => OnMessage(Message));
+  Contents.ipc.on('RemoteDesktopCapture', (_Event, Message: FromCapturePage) => {
+    if (Message.t === 'watch') Watch.Watch();
+    else OnMessage(Message);
+  });
   Contents.on('render-process-gone', (_Event, Details) =>
     OnMessage({ t: 'failed', Error: `The capture stopped (${Details.reason})` })
   );
@@ -65,11 +70,14 @@ export function OpenPicture(
     OnMessage({ t: 'failed', Error: `The capture page did not load: ${String(Err)}` })
   );
 
+  const Send = (Message: ToCapturePage): void => {
+    if (!Window.isDestroyed()) Contents.send('RemoteDesktopCapture', Message);
+  };
+  const Watch = OpenWatcher((What) => Send({ t: What }));
   return {
-    Send(Message: ToCapturePage) {
-      if (!Window.isDestroyed()) Contents.send('RemoteDesktopCapture', Message);
-    },
+    Send,
     Close() {
+      Watch.End();
       if (!Window.isDestroyed()) Window.destroy();
     },
   };

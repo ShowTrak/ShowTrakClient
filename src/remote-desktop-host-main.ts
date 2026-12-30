@@ -44,6 +44,7 @@ import {
 import { CreateControl } from './Modules/RemoteDesktop/host/input';
 import { OpenPicture } from './Modules/RemoteDesktop/host/picture';
 import { HostSession } from './Modules/RemoteDesktop/host/session';
+import { CreateWatcher } from './Modules/RemoteDesktop/host/watcher';
 
 // Without a start message this long after starting, nobody is asking.
 const START_LIMIT_MS = 15_000;
@@ -108,10 +109,22 @@ async function Begin(Start: StartMessage): Promise<void> {
       Height: Math.round(Shown.size.height * Shown.scaleFactor),
     },
     OpenPicture: (OnMessage) =>
-      OpenPicture(Shown, Displays.length, (Message) => {
-        if (Message.t === 'configured') LowerAll();
-        OnMessage(Message);
-      }),
+      OpenPicture(
+        Shown,
+        Displays.length,
+        (TellPicture) =>
+          CreateWatcher({
+            Bounds: Start.bounds,
+            FindProgram,
+            Spawn: spawn,
+            Tell: TellPicture,
+            Log,
+          }),
+        (Message) => {
+          if (Message.t === 'configured') LowerAll();
+          OnMessage(Message);
+        }
+      ),
     OpenControl: (TellControl) =>
       CreateControl({
         Bounds: Start.bounds,

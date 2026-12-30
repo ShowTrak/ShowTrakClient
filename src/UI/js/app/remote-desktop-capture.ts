@@ -10,14 +10,17 @@
  * decided by ./lib/remote-desktop-pacer.
  *
  * On Linux the capture delivers every frame whether or not anything changed, so
- * each is compared with the one before it: a still screen costs that comparison,
- * and sends nothing.
+ * each is compared with the one before it, and a screen that stays still is soon
+ * looked at less often (./lib/remote-desktop-rest).
  */
 import type { CaptureSettings, ToCapturePage } from '../../types/remote-desktop-capture';
 import { Pacer, SamePixels } from './lib/remote-desktop-pacer';
+import { Rest, REST_FPS, type RestStep } from './lib/remote-desktop-rest';
 
 const API = window.RemoteDesktopCaptureAPI!;
 const Pace = new Pacer();
+const Resting = new Rest();
+const IsMac = navigator.userAgent.includes('Macintosh');
 
 let Settings: CaptureSettings | null = null;
 let Track: MediaStreamTrack | null = null;
@@ -28,7 +31,7 @@ let Hardware = false;
  * From the start on Linux, where Chromium offers none and takes as long to say so
  * as it takes to start.
  */
-let SoftwareOnly = !navigator.userAgent.includes('Macintosh');
+let SoftwareOnly = !IsMac;
 /** Whether the server is there to send to: everything before a frame may come before that. */
 let Open = false;
 /** The newest picture, kept for when there is room for it and to send again. */
@@ -197,6 +200,7 @@ async function Apply(Next: CaptureSettings): Promise<void> {
     while (!Stopped && (Done !== Settings || !Encoder)) {
       const Wanted: CaptureSettings = Settings;
       // Side by side: starting the capture and the compressor each take a while.
+      Resting.Reset(performance.now());
       const Capturing = CaptureAs(Wanted);
       Capturing.catch(() => {});
       const Config = await PickConfig(Wanted);
@@ -272,11 +276,11 @@ function Pump(): void {
 
 // ---- Capture --------------------------------------------------------------------
 
-function ConstraintsFor(For: CaptureSettings): MediaTrackConstraints {
+function ConstraintsFor(For: CaptureSettings, Fps = For.Fps): MediaTrackConstraints {
   return {
     width: { max: For.Width },
     height: { max: For.Height },
-    frameRate: { max: For.Fps },
+    frameRate: { max: Fps },
   };
 }
 
@@ -284,6 +288,18 @@ function ConstraintsFor(For: CaptureSettings): MediaTrackConstraints {
 async function CaptureAs(For: CaptureSettings): Promise<void> {
   Track ??= await StartCapture(For);
   await Track.applyConstraints(ConstraintsFor(For));
+}
+
+function TakeRest(Step: RestStep): void {
+  // While settings change the capture is on its way to the full rate by itself.
+  if (!Step || IsMac || Stopped || Changing || !Track || !Settings) return;
+  if (Step === 'watch') {
+    API.Send({ t: 'watch' });
+    return;
+  }
+  Track.applyConstraints(ConstraintsFor(Settings, Step === 'rest' ? REST_FPS : Settings.Fps)).catch(
+    (Err: unknown) => Fail('The screen could not be captured', Err)
+  );
 }
 
 async function StartCapture(For: CaptureSettings): Promise<MediaStreamTrack> {
@@ -318,8 +334,10 @@ async function ReadPictures(Captured: MediaStreamTrack): Promise<void> {
       const Same = SamePixels(Spare, Seen);
       if (Stopped || (Same && Latest)) {
         Picture.close();
+        TakeRest(Resting.NoteSame(performance.now()));
         continue;
       }
+      TakeRest(Resting.NoteChange(performance.now()));
       [Seen, Spare] = [Spare, Seen];
       Latest?.close();
       Latest = Picture;
@@ -339,6 +357,8 @@ function OnMessage(Message: ToCapturePage): void {
   else {
     if (Message.t === 'open') Open = true;
     else if (Message.t === 'keyframe') Pace.WantKey();
+    else if (Message.t === 'watching') Resting.NoteWatching();
+    else if (Message.t === 'changed') TakeRest(Resting.NoteAnnounced(performance.now()));
     else Pace.NoteProgress(Message.Acknowledged, Message.Written, performance.now());
     Pump();
   }

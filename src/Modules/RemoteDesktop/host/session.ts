@@ -264,7 +264,7 @@ export class HostSession {
       // Not only once the server is there: starting to capture takes as long.
       this.ShowSettings();
       this.ShowOpen();
-    } else {
+    } else if (Message.t === 'configured') {
       this.Configured = Message.Configured;
       this.SayConfig(Message.Configured);
     }

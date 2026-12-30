@@ -12,10 +12,14 @@ mod keys;
 mod lines;
 #[cfg(any(windows, test))]
 mod stream;
+#[cfg(target_os = "linux")]
+mod watch;
 #[cfg(windows)]
 mod win;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+const USAGE: &str = "usage: showtrak-desktop input | watch | version";
+#[cfg(not(any(windows, target_os = "linux")))]
 const USAGE: &str = "usage: showtrak-desktop input | version";
 #[cfg(windows)]
 const USAGE: &str = "usage: showtrak-desktop session [--service] | release | probe | version
@@ -50,6 +54,8 @@ fn main() {
         }
         #[cfg(target_os = "linux")]
         ["input"] => input::run::run(input::x11::X11::open),
+        #[cfg(target_os = "linux")]
+        ["watch"] => watch::main(),
         #[cfg(target_os = "macos")]
         ["input"] => input::run::run(input::mac::Mac::open),
         #[cfg(windows)]

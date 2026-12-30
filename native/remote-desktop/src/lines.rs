@@ -26,7 +26,7 @@ pub fn next(input: &mut impl BufRead) -> Option<Value> {
 
 /// Write one line to standard output. A caller that is gone is not an error: the
 /// end of standard input says the same.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub fn say(value: &Value) {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{value}").and_then(|()| out.flush());

@@ -2,13 +2,15 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
-// Covers the two plain parts of Remote Desktop's pages: what the Access tab shows
-// (lib/remote-desktop-model.ts), and when the capture page compresses a picture
-// (lib/remote-desktop-pacer.ts).
+// Covers the plain parts of Remote Desktop's pages: what the Access tab shows
+// (lib/remote-desktop-model.ts), when the capture page compresses a picture
+// (lib/remote-desktop-pacer.ts), and when it looks at the screen less often
+// (lib/remote-desktop-rest.ts).
 
 const LIB = path.join(__dirname, '..', 'dist-test', 'UI', 'js', 'app', 'lib');
 const { GetRemoteDesktopModel } = require(path.join(LIB, 'remote-desktop-model.js'));
 const { Pacer, SamePixels, SETTLE_AT_MS } = require(path.join(LIB, 'remote-desktop-pacer.js'));
+const { Rest, STILL_MS } = require(path.join(LIB, 'remote-desktop-rest.js'));
 
 // ---- The Access tab ---------------------------------------------------------------
 
@@ -246,4 +248,58 @@ test('pictures are the same only when every byte is', () => {
     assert.equal(SamePixels(Picture, Other), false, `byte ${At}`);
   }
   assert.equal(SamePixels(Picture, Picture.slice(1)), false);
+});
+
+// ---- A still screen -------------------------------------------------------------------
+
+/** A Rest that has been told of a change at 0, and has come to rest by `At`. */
+function resting(Resting = new Rest(), At = 0) {
+  Resting.NoteChange(At);
+  assert.equal(Resting.NoteSame(At + STILL_MS - 1), null, 'not still for long enough');
+  assert.equal(Resting.NoteSame(At + STILL_MS), 'watch');
+  assert.equal(Resting.NoteSame(At + STILL_MS + 50), null, 'nothing is watching yet');
+  Resting.NoteWatching();
+  assert.equal(Resting.NoteSame(At + STILL_MS + 100), null, 'one look more since it does');
+  assert.equal(Resting.NoteSame(At + STILL_MS + 150), 'rest');
+  assert.equal(Resting.NoteSame(At + STILL_MS + 1150), null);
+  return Resting;
+}
+
+test('a still screen is looked at less often until something is said to change on it', () => {
+  const Resting = resting();
+  assert.equal(Resting.NoteAnnounced(9000), 'wake');
+  assert.equal(Resting.NoteAnnounced(9001), null, 'once');
+  assert.equal(Resting.NoteChange(9020), null, 'the picture of it');
+  resting(Resting, 9100);
+});
+
+test('it does not rest when something changes while that is being arranged', () => {
+  const Resting = new Rest();
+  Resting.NoteChange(0);
+  Resting.NoteSame(STILL_MS);
+  Resting.NoteChange(STILL_MS + 10);
+  Resting.NoteWatching();
+  assert.equal(Resting.NoteSame(STILL_MS + 60), null);
+  assert.equal(Resting.NoteSame(STILL_MS + 110), null);
+  assert.equal(Resting.NoteSame(2 * STILL_MS + 10), 'watch', 'it is asked again');
+  Resting.NoteWatching();
+  assert.equal(Resting.NoteAnnounced(3 * STILL_MS), null, 'announced before it rested');
+  assert.equal(Resting.NoteSame(3 * STILL_MS + 50), null);
+});
+
+test('changes that nobody announced are seen, and end the resting when there are more', () => {
+  const Resting = new Rest();
+  for (let Time = 0; Time < 30_000; Time += 10_000) {
+    resting(Resting, Time);
+    assert.equal(Resting.NoteChange(Time + 5000), 'wake');
+  }
+  Resting.NoteChange(40_000);
+  assert.equal(Resting.NoteSame(60_000), null, 'not relied on any more');
+});
+
+test('other settings start at the full rate', () => {
+  const Resting = resting();
+  Resting.Reset(5000);
+  assert.equal(Resting.NoteSame(5050), null);
+  assert.equal(Resting.NoteChange(5100), null, 'the rate has been set already');
 });

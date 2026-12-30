@@ -5,7 +5,8 @@ The part of Remote Desktop that Electron cannot be, as one small program:
 - **Windows:** the whole picture source. It captures the screen, compresses it, sends
   it to ShowTrak Server and replays the mouse and keyboard that come back. An optional
   service does the same on UAC prompts and the lock screen.
-- **macOS and Linux (X11):** only the mouse and keyboard. Electron does the picture.
+- **macOS and Linux (X11):** only the mouse and keyboard. Electron does the picture. On
+  Linux it also says when a still screen changes, so that the picture can rest.
 
 It is started for a session and ends with it. Nothing of it runs in between, and it
 never shows anything on the screen.
@@ -18,6 +19,7 @@ is about the program itself.
 | Command                                                 | System       | What it does                                       |
 | ------------------------------------------------------- | ------------ | -------------------------------------------------- |
 | `input`                                                 | macOS, Linux | Replays input from standard input                  |
+| `watch`                                                 | Linux        | Says when something changes on a monitor           |
 | `session`                                               | Windows      | One session, as the signed-in user                 |
 | `session --service`                                     | Windows      | The same, run by the desktop service               |
 | `service status`                                        | Windows      | One JSON line. Needs no rights                     |
@@ -179,6 +181,14 @@ message against the contract and prints `PROBLEM` for what is wrong, saves the p
 ```sh
 printf '%s\n' '{"t":"init","bounds":{"x":0,"y":0,"width":1920,"height":1080}}' \
   '{"t":"input","events":[{"t":"m","x":0.5,"y":0.5}]}' | showtrak-desktop input
+```
+
+So can `watch`, which answers each such line with `{"t":"watching"}`, and with
+`{"t":"changed"}` once something is drawn on that monitor or the mouse moves on it:
+
+```sh
+(echo '{"t":"watch","bounds":{"x":0,"y":0,"width":1920,"height":1080}}'; sleep 9) |
+  showtrak-desktop watch
 ```
 
 On a machine with a graphics card, `showtrak-desktop probe` shows which encoder a session

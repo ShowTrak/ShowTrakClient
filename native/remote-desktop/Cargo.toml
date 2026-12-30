@@ -11,7 +11,7 @@ publish = false
 serde_json = { version = "1", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-x11rb = { version = "0.14", default-features = false, features = ["xtest"] }
+x11rb = { version = "0.14", default-features = false, features = ["damage", "xfixes", "xinput", "xtest"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = { version = "0.25", features = ["highsierra"] }

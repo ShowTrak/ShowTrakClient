@@ -48,6 +48,9 @@ export type ToCapturePage =
   /** The last frame drawn, and the last one that has left this machine's queue. */
   | { t: 'progress'; Acknowledged: number; Written: number }
   | { t: 'keyframe' }
+  /** Answers to `watch`: the next change is announced, and there it is. */
+  | { t: 'watching' }
+  | { t: 'changed' }
   | { t: 'stop' };
 
 /** From the page to the main process. */
@@ -56,6 +59,8 @@ export type FromCapturePage =
   | { t: 'configured'; Configured: CaptureConfigured }
   | { t: 'frame'; Frame: CaptureFrame }
   | { t: 'stats'; Stats: CaptureStats }
+  /** The screen is still: say when that is over (Linux). */
+  | { t: 'watch' }
   | { t: 'failed'; Error: string };
 
 /** What the page's preload hands it (src/remote-desktop-preload.ts). */
