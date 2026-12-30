@@ -22,6 +22,7 @@ import type {
   ServerRecoveryStatus,
   UpdateChannel,
 } from '@showtrak/protocol/client';
+import { BindFileManagement, ShowFileManagement } from './file-management';
 import {
   GetAdoptionBadgeModel,
   GetAppUpdatePercent,
@@ -215,19 +216,6 @@ function RenderTerminalAllowed(): void {
   setText(byId('TERMINAL_HINT'), TERMINAL_HINTS[TerminalAllowedState ? 'allowed' : 'off']);
 }
 
-let FilesAllowedState = true;
-
-const FILES_HINTS = {
-  allowed:
-    'ShowTrak Server can browse, change, send and fetch the files on this machine, over an encrypted connection only.',
-  off: 'ShowTrak Server cannot reach the files on this machine.',
-} as const;
-
-function RenderFilesAllowed(): void {
-  RenderChoice('data-files-allowed', String(FilesAllowedState));
-  setText(byId('FILE_MANAGEMENT_HINT'), FILES_HINTS[FilesAllowedState ? 'allowed' : 'off']);
-}
-
 // Whether things can be run as administrator here, and the last thing that
 // went wrong installing or removing the helper that allows it.
 let ElevationState: ElevationStatus | null = null;
@@ -281,15 +269,7 @@ function BindAccess(): void {
     } catch {}
     RenderTerminalAllowed();
   });
-  BindChoice('data-files-allowed', async (Value) => {
-    const Next = Value === 'true';
-    if (Next === FilesAllowedState) return;
-    try {
-      const [Err, Saved] = (await window.API.SetFileManagementAllowed(Next)) || [];
-      if (!Err && typeof Saved === 'boolean') FilesAllowedState = Saved;
-    } catch {}
-    RenderFilesAllowed();
-  });
+  BindFileManagement();
   onOnly(byId('BTN_ELEVATION_INSTALL'), 'click', () => {
     void ChangeElevation(() => window.API.InstallAdministratorHelper());
   });
@@ -388,10 +368,9 @@ function BindFactoryReset(): void {
     RenderManualServer();
     UpdateChannelState = 'stable';
     TerminalAllowedState = true;
-    FilesAllowedState = true;
     RenderUpdateChannel();
     RenderTerminalAllowed();
-    RenderFilesAllowed();
+    ShowFileManagement(false);
   });
 }
 
@@ -437,14 +416,13 @@ async function LoadFirstFrame(): Promise<void> {
     ServerRecoveryStatusState = Snapshot.ServerRecoveryStatus || IDLE_RECOVERY_STATUS;
     UpdateChannelState = Snapshot.UpdateChannel === 'beta' ? 'beta' : 'stable';
     TerminalAllowedState = Snapshot.TerminalAllowed !== false;
-    FilesAllowedState = Snapshot.FileManagementAllowed !== false;
     ElevationState = Snapshot.Elevation || null;
     RenderProcessMonitorWarning(Snapshot.ProcessMonitorStatus || UNKNOWN_MONITOR_STATUS);
     RenderAppUpdateStatus(Snapshot.AppUpdateStatus);
   }
   RenderConnection();
   RenderTerminalAllowed();
-  RenderFilesAllowed();
+  ShowFileManagement(!Err && Snapshot?.FileManagementAllowed === true);
   RenderRemoteDesktop(Err ? null : Snapshot?.RemoteDesktop);
   RenderElevation();
   RenderUpdateChannel();

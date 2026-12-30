@@ -132,7 +132,7 @@ test('with File Management off it takes part in nothing, and says so', (t) => {
   assert.equal(H.state.dialled.length, 0);
 });
 
-test('File Management is allowed until switched off, and the choice persists', (t) => {
+test('File Management is off until switched on, and the choice persists', (t) => {
   const Dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-'));
   t.after(() => fs.rmSync(Dir, { recursive: true, force: true }));
   const Said = [];
@@ -142,7 +142,11 @@ test('File Management is allowed until switched off, and the choice persists', (
     '../Broadcast': { Manager: { emit: (Event) => Said.push([Event, Preference.IsAllowed()]) } },
   });
   const File = path.join(Dir, 'FileManagement.json');
-  assert.equal(Preference.IsAllowed(), true);
+  assert.equal(Preference.IsAllowed(), false);
+  for (const Damaged of ['', '{', 'null', '{}', '{"Allowed":"yes"}']) {
+    fs.writeFileSync(File, Damaged);
+    assert.equal(Preference.IsAllowed(), false, Damaged);
+  }
   assert.equal(Preference.SetAllowed(false), false);
   assert.equal(Preference.IsAllowed(), false);
   assert.deepEqual(JSON.parse(fs.readFileSync(File, 'utf8')), { Allowed: false });
@@ -151,10 +155,9 @@ test('File Management is allowed until switched off, and the choice persists', (
     ['FileManagementChanged', false],
     ['FileManagementChanged', true],
   ]);
-  Preference.SetAllowed(false);
   Preference.Reset();
   assert.equal(fs.existsSync(File), false);
-  assert.equal(Preference.IsAllowed(), true, 'a factory reset goes back to allowed');
+  assert.equal(Preference.IsAllowed(), false, 'a factory reset switches it off');
 });
 
 test('files come only to a client whose screen can be controlled, and none leave it', () => {

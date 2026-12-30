@@ -96,6 +96,8 @@ function nameMacApp(contentsPath: string): void {
   );
 }
 
+const FILES_USE = 'This lets ShowTrak Server work with the files on this Mac.';
+
 const config: ForgeConfig = {
   packagerConfig: {
     // Nothing extra to copy, but only with a list here does packager run the hook
@@ -200,6 +202,14 @@ const config: ForgeConfig = {
       // Remote Desktop: what the screen is recorded for, should macOS say.
       NSScreenCaptureUsageDescription:
         'ShowTrak Client records the screen only while your ShowTrak Server is looking at it.',
+      // File Management: shown when macOS asks for each of these, which is when it is
+      // switched on (src/Modules/FileTransfer/folders.ts).
+      NSDesktopFolderUsageDescription: FILES_USE,
+      NSDocumentsFolderUsageDescription: FILES_USE,
+      NSDownloadsFolderUsageDescription: FILES_USE,
+      NSRemovableVolumesUsageDescription: FILES_USE,
+      NSNetworkVolumesUsageDescription: FILES_USE,
+      NSFileProviderDomainUsageDescription: FILES_USE,
     },
     ...(osxSign ? { osxSign } : {}),
     ...(osxNotarize ? { osxNotarize } : {}),

@@ -14,15 +14,15 @@ const Logger = CreateLogger('FileTransfer');
 const PreferencePath = () => path.join(AppDataManager.GetProfileDirectory(), 'FileManagement.json');
 
 export const Preference = {
-  /** On unless switched off. */
+  /** Off until somebody at the machine switches it on. */
   IsAllowed(): boolean {
     try {
       const Raw = JSON.parse(
         ReadTextFileSync(PreferencePath())
       ) as Unverified<FileManagementPreferenceState> | null;
-      return Raw?.Allowed !== false;
+      return Raw?.Allowed === true;
     } catch {
-      return true;
+      return false;
     }
   },
 
@@ -35,7 +35,7 @@ export const Preference = {
     return Allowed;
   },
 
-  /** Back to allowed (factory reset). */
+  /** Back to off (factory reset). */
   Reset(): void {
     try {
       fs.rmSync(PreferencePath(), { force: true });

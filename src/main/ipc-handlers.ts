@@ -34,6 +34,9 @@ import { restartService } from './service-lifecycle';
 
 const Logger = CreateLogger('IPC');
 
+const ProtectedFolders = () =>
+  require('../Modules/FileTransfer/folders') as typeof import('../Modules/FileTransfer/folders');
+
 // The window itself, the overlays it opens and the app's version.
 function registerWindowHandlers(): void {
   // Everything the config window needs to paint its first frame.
@@ -113,7 +116,7 @@ function registerProfileHandlers(): void {
       assertNoArgs('Profile:FactoryReset', args);
       await ProfileManager.ResetProfileToFactoryDefaults();
       UpdateChannel.Reset();
-      // Back to the default (allowed), and nothing left running from before.
+      // Back to the defaults, and nothing left running from before.
       Terminal.CloseAll('disabled');
       Terminal.ResetPreference();
       RemoteDesktop.CloseAll('disabled');
@@ -196,9 +199,31 @@ function registerPreferenceHandlers(): void {
       if (typeof Allowed !== 'boolean') {
         throw new Error('File Management must be either allowed or not.');
       }
-      return [null, FileManagement.SetAllowed(Allowed)];
+      const Saved = FileManagement.SetAllowed(Allowed);
+      // The answer does not wait for somebody to answer macOS.
+      if (Saved && process.platform === 'darwin') {
+        ProtectedFolders().AskForFolders(FileManagement.IsAllowed);
+      }
+      return [null, Saved];
     },
     { errorLog: 'Failed to change the File Management preference' }
+  );
+
+  // Answered once macOS has its answers, which can take as long as somebody likes.
+  Handle('FileManagement:BlockedFolders', async (args) => {
+    assertNoArgs('FileManagement:BlockedFolders', args);
+    if (process.platform !== 'darwin' || !FileManagement.IsAllowed()) return [null, []];
+    return [null, await ProtectedFolders().BlockedFolders(FileManagement.IsAllowed)];
+  });
+
+  Handle(
+    'FileManagement:OpenFolderPage',
+    async (args) => {
+      assertNoArgs('FileManagement:OpenFolderPage', args);
+      if (process.platform === 'darwin') await ProtectedFolders().OpenFolderPage();
+      return [null, true];
+    },
+    { errorLog: 'Could not open System Settings' }
   );
 }
 

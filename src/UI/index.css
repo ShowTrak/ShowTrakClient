@@ -626,6 +626,7 @@ a {
   color: var(--text-strong);
   font-weight: 600;
 }
+#BTN_FILE_MANAGEMENT_SETTINGS,
 .figures + .hint {
   margin-top: 8px;
 }

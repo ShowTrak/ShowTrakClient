@@ -434,6 +434,10 @@ test('preload exposes safe API wrappers and subscriptions', async () => {
   assert.deepEqual(invoked.at(-1), ['Terminal:SetAllowed', [false]]);
   await exposedAPI.SetFileManagementAllowed(false);
   assert.deepEqual(invoked.at(-1), ['FileManagement:SetAllowed', [false]]);
+  await exposedAPI.GetBlockedFolders();
+  assert.deepEqual(invoked.at(-1), ['FileManagement:BlockedFolders', []]);
+  await exposedAPI.OpenFolderPage();
+  assert.deepEqual(invoked.at(-1), ['FileManagement:OpenFolderPage', []]);
   await exposedAPI.GetNetworkUsage();
   assert.deepEqual(invoked.at(-1), ['Network:Usage', []]);
 

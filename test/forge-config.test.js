@@ -190,6 +190,9 @@ test('the packager options survive the load, including the plugin rewrite of asa
   assert.equal(Packager.icon, AppIcon.base);
   assert.equal(Packager.extendInfo.LSUIElement, 1);
   assert.match(Packager.extendInfo.NSLocalNetworkUsageDescription, /local network access/);
+  for (const Of of ['DesktopFolder', 'DocumentsFolder', 'DownloadsFolder', 'RemovableVolumes']) {
+    assert.match(Packager.extendInfo[`NS${Of}UsageDescription`], /files on this Mac/);
+  }
   assert.equal(Packager.osxSign, undefined, 'an unsigned build signs nothing');
   assert.equal(Packager.osxNotarize, undefined);
 

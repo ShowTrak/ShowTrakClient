@@ -7,6 +7,7 @@ const {
   createNoTerminal,
   createNoElevation,
   loadWithMocks,
+  withMocks,
   createSilentLogger,
 } = require('./test-helpers');
 
@@ -390,6 +391,52 @@ test('the config window can switch File Management off, and a factory reset puts
   }
   await Registered.get('Profile:FactoryReset')([]);
   assert.deepEqual(Files.Calls, [['SetAllowed', true], ['Reset']]);
+});
+
+test('macOS is asked for the folders when File Management goes on, and only then', async (t) => {
+  const Platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  t.after(() => Object.defineProperty(process, 'platform', Platform));
+  const pretend = (value) => Object.defineProperty(process, 'platform', { ...Platform, value });
+  let On = false;
+  const Files = createFilePreference({
+    IsAllowed: () => On,
+    SetAllowed: (Allowed) => (On = Allowed),
+  });
+  const Calls = [];
+  const Registered = loadIpcHandlersWithTerminal(createNoTerminal(), {
+    '../Modules/FileTransfer/preference': Files,
+  });
+  // Loaded on first use.
+  const Mocks = {
+    '../Modules/FileTransfer/folders': {
+      AskForFolders: (IsWanted) => Calls.push(['ask', IsWanted()]),
+      BlockedFolders: async () => {
+        Calls.push(['look']);
+        return ['Desktop'];
+      },
+      OpenFolderPage: async () => Calls.push(['open']),
+    },
+  };
+  const call = (Name, ...Args) =>
+    withMocks(Mocks, () => Registered.get(`FileManagement:${Name}`)(Args));
+
+  pretend('darwin');
+  await Registered.get('Loaded')([]);
+  assert.deepEqual(await call('BlockedFolders'), [null, []]);
+  assert.deepEqual(Calls, [], 'nothing is looked into while it is off');
+  assert.deepEqual(await call('SetAllowed', true), [null, true]);
+  assert.deepEqual(await call('BlockedFolders'), [null, ['Desktop']]);
+  await call('OpenFolderPage');
+  await call('SetAllowed', false);
+  assert.deepEqual(Calls.splice(0), [['ask', true], ['look'], ['open']]);
+
+  for (const Other of ['win32', 'linux']) {
+    pretend(Other);
+    await call('SetAllowed', true);
+    assert.deepEqual(await call('BlockedFolders'), [null, []]);
+    await call('OpenFolderPage');
+  }
+  assert.deepEqual(Calls, []);
 });
 
 test('a factory reset ends any terminal session and goes back to the default', async () => {
