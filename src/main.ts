@@ -59,7 +59,7 @@ NetworkUsage.Start();
 
 const Logger = CreateLogger('Main');
 
-import { openConfigureWindow, restoreExistingWindow } from './main/app-window';
+import { openConfigureWindow } from './main/app-window';
 
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
@@ -261,10 +261,12 @@ app.on('quit', () => {
   if (hadShellsAtQuit || Terminal.HasLivingShells()) process.kill(process.pid, 'SIGKILL');
 });
 
-// macOS Dock-icon click. Only relevant to the no-tray fallback, which created a
-// minimized window: restore and focus it. In normal tray mode no window exists
-// (and the Dock is hidden), so this is a no-op and the app stays a pure
-// menu-bar agent.
+// macOS: the app was opened again while it runs (Finder, Launchpad, Spotlight), or
+// its Dock icon was clicked in the no-tray fallback. Both ask for the settings,
+// and it is the only way to them when the menu bar item is hidden, which macOS
+// does without a word behind a notch or in a full menu bar. The other systems
+// start a second copy instead ('second-instance' above).
 app.on('activate', () => {
-  restoreExistingWindow();
+  // No window can be made before the app is ready.
+  if (app.isReady()) openConfigureWindow();
 });

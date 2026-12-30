@@ -42,6 +42,8 @@ class MainClientState {
   // script run, a deployment, the run-on-launch sequence. Each answers the server
   // on the socket it started on.
   busyWork = 0;
+  /** Releases of holds that wait for an answer on the connection (HoldBusyForAnswer). */
+  readonly awaitedAnswers = new Set<() => void>();
 
   // Run-on-launch fires at most once per client process, on the first successful
   // connection. This module-level flag survives reconnects/service restarts (the
@@ -87,6 +89,31 @@ export interface Connection {
   readonly IsCurrent: () => boolean;
   /** Open the connection again on the other transport (Manager.ConnectVia). */
   readonly Reconnect: (Next: Transport) => Promise<void>;
+}
+
+/**
+ * Hold as busy while the server's answer is waited for on this connection. The
+ * answer never comes once the connection is gone, and a change of transport would
+ * wait out the whole of MaxMs for it: AbandonAnswers lets go. `Answered` is for
+ * when it is here, as what is done with it is work to finish, connected or not.
+ */
+export function HoldBusyForAnswer(MaxMs: number): { Release: () => void; Answered: () => void } {
+  const Release = HoldBusy(MaxMs);
+  State.awaitedAnswers.add(Release);
+  const Answered = () => void State.awaitedAnswers.delete(Release);
+  return {
+    Answered,
+    Release: () => {
+      Answered();
+      Release();
+    },
+  };
+}
+
+/** The connection is gone, and with it every answer still waited for. */
+export function AbandonAnswers(): void {
+  for (const Release of State.awaitedAnswers) Release();
+  State.awaitedAnswers.clear();
 }
 
 /** Mark work in progress. Returns the (idempotent) release; MaxMs releases it regardless. */

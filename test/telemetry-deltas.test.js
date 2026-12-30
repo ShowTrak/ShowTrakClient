@@ -474,7 +474,7 @@ test('a collection failure is always reported in full, never as a delta', async 
 
 // --- Hung applications and the focused application -------------------------
 
-const FULL_CAPABILITIES = { Responding: true, Foreground: true };
+const FULL_CAPABILITIES = { Responding: true, Foreground: true, Control: true };
 
 function richSample(processes, foreground, capabilities = FULL_CAPABILITIES) {
   return {
@@ -647,7 +647,11 @@ test('a platform without hung or focus detection sends neither field, and says s
   try {
     await H.Manager.Start(H.socket);
     const [, snapshot] = H.emissions[0];
-    assert.deepEqual(snapshot.Capabilities, { Responding: false, Foreground: false });
+    assert.deepEqual(snapshot.Capabilities, {
+      Responding: false,
+      Foreground: false,
+      Control: true,
+    });
     assert.equal('Foreground' in snapshot, false);
     assert.equal(
       snapshot.Items.some((i) => 'Responding' in i),
@@ -672,7 +676,7 @@ test('losing focus detection mid-session is reported as a capability change', as
     await H.tick();
     const [event, payload] = H.emissions[1];
     assert.equal(event, 'ApplicationDelta');
-    assert.deepEqual(payload.Capabilities, { Responding: false, Foreground: false });
+    assert.deepEqual(payload.Capabilities, { Responding: false, Foreground: false, Control: true });
     assert.equal('Foreground' in payload, false);
     // The item lost its Responding field, which is itself a change.
     assert.deepEqual(payload.Changed, [{ Name: 'QLab', Count: 1 }]);

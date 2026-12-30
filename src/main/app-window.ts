@@ -205,20 +205,6 @@ function openConfigureWindow(tab?: ConfigTab): void {
   }
 }
 
-// macOS Dock-icon click / no-tray fallback: restore and focus an existing
-// window. A no-op when no window exists, which is the normal tray-mode state.
-function restoreExistingWindow(): void {
-  const Window = mainWindow;
-  if (!Window || Window.isDestroyed()) return;
-  try {
-    if (Window.isMinimized()) Window.restore();
-    Window.show();
-    Window.focus();
-  } catch (Err) {
-    Logger.warn('Failed to restore the config window', String(Err));
-  }
-}
-
 // Relax the close guard so quitAndInstall is not intercepted by hide-to-tray.
 function removeCloseGuard(): void {
   if (hasMainWindow()) {
@@ -236,7 +222,6 @@ export {
   isAppQuitRequested,
   openConfigureWindow,
   removeCloseGuard,
-  restoreExistingWindow,
   setAppQuitRequested,
   setDestroyOnDismiss,
 };

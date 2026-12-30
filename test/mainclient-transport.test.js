@@ -353,6 +353,25 @@ test('a script still running holds the switch back until it has finished', async
   assert.equal(H.current().url, `https://${IP}:${PORT}`);
 });
 
+test('scripts asked for on a connection that is gone do not hold the switch back', async (t) => {
+  for (const Gone of ['dropped', 'replaced']) {
+    const H = await boot(t);
+    H.behaviour.holdScripts = true; // the catalog never comes
+    const first = await H.connect({ Deltas: true, ExecutionOutput: true });
+    first.trigger('UpdateScripts', 'req-1');
+    await first.trigger('SecurePolicy', OFFER);
+    await settle(12);
+    assert.equal(first.emitted('SecureHandoff').length, 0, 'it waits while the answer can come');
+
+    if (Gone === 'dropped') await first.trigger('disconnect');
+    else await H.Manager.Init('client-uuid', IP, PORT);
+    const second = await H.connect({ Deltas: true, ExecutionOutput: true, Secure: OFFER });
+    await settle(12);
+    assert.equal(second.emitted('SecureHandoff').length, Gone === 'dropped' ? 1 : 0, Gone);
+    assert.equal(H.current().url, `https://${IP}:${PORT}`, Gone);
+  }
+});
+
 test('if the handoff is never acknowledged the client switches anyway', async (t) => {
   // An announcement is a courtesy to the server, not a condition.
   const H = await boot(t);

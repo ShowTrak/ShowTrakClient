@@ -18,10 +18,11 @@ const DIST = path.join(__dirname, '..', 'dist', 'Modules');
 /**
  * Modules allowed to spawn without lowering: the show's own scripts, and the
  * administrator helper that runs them when they are to run as administrator
- * (starting it, and what it starts).
+ * (starting it, and what it starts). And an application the server starts.
  */
 const NORMAL_PRIORITY = new Set([
   path.join('Modules', 'ScriptManager', 'run.ts'),
+  path.join('Modules', 'ProcessMonitor', 'linux-control.ts'),
   path.join('Modules', 'Elevation', 'start.ts'),
   path.join('Modules', 'Elevation', 'helper-process.ts'),
 ]);

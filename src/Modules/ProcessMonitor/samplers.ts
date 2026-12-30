@@ -1,7 +1,6 @@
 import { execFile } from 'child_process';
 import { LowerChildPriority } from '../Utils/process-priority';
 import { readFile } from 'fs/promises';
-import os from 'os';
 
 import type { RunningApplicationsCapabilities } from '@showtrak/protocol';
 import type { Result } from '../../types/client';
@@ -9,6 +8,9 @@ import { CreateLogger } from '../Logger';
 import { FindOnPath } from '../Utils';
 import { Hosts, JsonRows, RunOneShot, type PowerShellPrelude } from '../PowerShell';
 import { CreateCommandHost } from '../CommandHost';
+import type { ApplicationSource } from './known';
+import { LinuxProcesses, PsArguments, SourceOf, type LinuxProcess } from './linux-programs';
+import { WINDOWS_WINDOW_SHIM } from './windows-shim';
 
 const Logger = CreateLogger('ProcessMonitor');
 
@@ -56,6 +58,10 @@ export interface ApplicationProcess {
    * not read this process this time.
    */
   Responding?: boolean | null;
+  /** True when it has administrator rights this account does not have. */
+  Administrator?: boolean;
+  /** What to open to have it again, where that is known. */
+  Source?: ApplicationSource;
 }
 
 /** Everything one sample of the platform produced. */
@@ -86,171 +92,6 @@ function namesOnly(names: string[]): ApplicationProcess[] {
 const WINDOWS_QUERY =
   'Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName } ' +
   '| Select-Object -ExpandProperty ProcessName';
-
-/**
- * The running-application query, in C#: one EnumWindows pass and one process
- * snapshot, with the JSON built in the shim.
- *
- * It replaced `Get-Process | Where-Object { $_.MainWindowHandle -ne 0 }`, whose
- * cost grows with processes x windows - .NET finds each process's main window
- * with its own full EnumWindows pass - and then ConvertTo-Json on top: tens to
- * hundreds of milliseconds of CPU every three seconds. This walks the windows
- * once and indexes them by process.
- *
- * Which processes are reported is unchanged. A process counts when it owns a
- * main window as .NET's Process.MainWindowHandle defines one: the FIRST visible,
- * unowned top-level window found for it in EnumWindows order. Names come from
- * Process.ProcessName, rows are ordered as Get-Process orders them (name, case
- * insensitively, then id), and nameless processes are skipped, as before.
- *
- * Hung detection deliberately uses IsHungAppWindow rather than Get-Process's
- * `.Responding`. That property is a SendMessageTimeout with a FIVE SECOND
- * timeout per window: a window that has only just stopped pumping messages makes
- * the whole query wait it out, which would blow the host's deadline on the very
- * sample that matters and tear the host down. IsHungAppWindow is the window
- * manager's own verdict (the one that ghosts the window and appends "Not
- * Responding" to its title) and answers immediately.
- *
- * Compiled once per host with Add-Type: ~1s the first time, then a method call.
- * C# 5 for the same reason as the audio shim: Windows PowerShell 5.1 compiles
- * with the .NET Framework compiler.
- */
-export const WINDOWS_WINDOW_SHIM = `
-using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Runtime.InteropServices;
-using System.Text;
-
-namespace ShowTrak
-{
-    public static class ApplicationWindows
-    {
-        delegate bool EnumWindowsProc(IntPtr window, IntPtr parameter);
-
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        static extern bool EnumWindows(EnumWindowsProc callback, IntPtr parameter);
-
-        [DllImport("user32.dll")]
-        static extern IntPtr GetWindow(IntPtr window, uint command);
-
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        static extern bool IsWindowVisible(IntPtr window);
-
-        [DllImport("user32.dll")]
-        static extern IntPtr GetForegroundWindow();
-
-        [DllImport("user32.dll")]
-        static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
-
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        static extern bool IsHungAppWindow(IntPtr window);
-
-        const uint GW_OWNER = 4;
-
-        public static int ForegroundProcessId()
-        {
-            IntPtr window = GetForegroundWindow();
-            if (window == IntPtr.Zero) return 0;
-            uint processId;
-            GetWindowThreadProcessId(window, out processId);
-            return (int)processId;
-        }
-
-        public static bool IsHung(IntPtr window)
-        {
-            return window != IntPtr.Zero && IsHungAppWindow(window);
-        }
-
-        // Process id -> its main window, as Process.MainWindowHandle picks it: the
-        // first visible, unowned top-level window in EnumWindows order.
-        public static Dictionary<int, IntPtr> MainWindows()
-        {
-            Dictionary<int, IntPtr> found = new Dictionary<int, IntPtr>();
-            EnumWindowsProc callback = delegate (IntPtr window, IntPtr parameter)
-            {
-                if (GetWindow(window, GW_OWNER) != IntPtr.Zero) return true;
-                if (!IsWindowVisible(window)) return true;
-                uint processId;
-                GetWindowThreadProcessId(window, out processId);
-                if (processId != 0 && !found.ContainsKey((int)processId)) found[(int)processId] = window;
-                return true;
-            };
-            EnumWindows(callback, IntPtr.Zero);
-            GC.KeepAlive(callback);
-            return found;
-        }
-
-        static string Name(Process process)
-        {
-            try { return process.ProcessName; } catch { return null; }
-        }
-
-        static int CompareProcesses(Process left, Process right)
-        {
-            int byName = String.Compare(Name(left), Name(right), StringComparison.OrdinalIgnoreCase);
-            if (byName != 0) return byName;
-            return left.Id.CompareTo(right.Id);
-        }
-
-        static string Json(string value)
-        {
-            if (value == null) return "null";
-            StringBuilder sb = new StringBuilder("\\"");
-            foreach (char c in value)
-            {
-                if (c == '\\\\') sb.Append("\\\\\\\\");
-                else if (c == '"') sb.Append("\\\\\\"");
-                else if (c < ' ') sb.Append("\\\\u").Append(((int)c).ToString("x4"));
-                else sb.Append(c);
-            }
-            return sb.Append('"').ToString();
-        }
-
-        // {"Processes":[{"Name":..,"Responding":..}],"Foreground":..,"Shim":true}
-        public static string Query()
-        {
-            Dictionary<int, IntPtr> windows = MainWindows();
-            int foregroundId = ForegroundProcessId();
-            string foreground = null;
-            Process[] processes = Process.GetProcesses();
-            Array.Sort(processes, CompareProcesses);
-            StringBuilder rows = new StringBuilder();
-            foreach (Process process in processes)
-            {
-                try
-                {
-                    int id = process.Id;
-                    string name = Name(process);
-                    if (id == foregroundId && foregroundId > 0) foreground = name;
-                    IntPtr window;
-                    if (!windows.TryGetValue(id, out window)) continue;
-                    if (String.IsNullOrEmpty(name)) continue;
-                    string responding;
-                    try { responding = IsHungAppWindow(window) ? "false" : "true"; }
-                    catch { responding = "null"; }
-                    if (rows.Length > 0) rows.Append(',');
-                    rows.Append("{\\"Name\\":").Append(Json(name))
-                        .Append(",\\"Responding\\":").Append(responding).Append('}');
-                }
-                catch { }
-                finally { process.Dispose(); }
-            }
-            if (foreground == null && foregroundId > 0)
-            {
-                // Started between the window walk and the snapshot.
-                try { using (Process owner = Process.GetProcessById(foregroundId)) { foreground = owner.ProcessName; } }
-                catch { foreground = null; }
-            }
-            if (foreground != null && foreground.Length == 0) foreground = null;
-            return "{\\"Processes\\":[" + rows.ToString() + "],\\"Foreground\\":" + Json(foreground) + ",\\"Shim\\":true}";
-        }
-    }
-}
-`;
 
 const WINDOW_SHIM_BASE64 = Buffer.from(WINDOWS_WINDOW_SHIM, 'utf8').toString('base64');
 
@@ -288,6 +129,9 @@ export const WINDOWS_HOST_QUERY = [
   '}',
 ].join(' ');
 
+/** The process of Windows that the windows of all Store apps belong to. */
+export const IsStoreHost = (Name: string): boolean => Name.toLowerCase() === 'applicationframehost';
+
 /**
  * Parse the host query's JSON. Throws on anything that is not the expected
  * object, so a compile error or warning text is never read as "no applications".
@@ -316,9 +160,15 @@ export function ParseWindowsApplications(Text: string): ApplicationSample {
       Processes.push({ Name });
       continue;
     }
+    const AppId = typeof Row.AppId === 'string' ? Row.AppId : null;
+    const Path = typeof Row.Path === 'string' ? Row.Path : null;
     Processes.push({
       Name,
       Responding: typeof Row.Responding === 'boolean' ? Row.Responding : null,
+      ...(Row.Administrator === true ? { Administrator: true } : {}),
+      ...(Path && (AppId || !IsStoreHost(Name))
+        ? { Source: { Path, ...(AppId ? { AppId } : {}) } }
+        : {}),
     });
   }
   if (!Shim) return { Processes, Capabilities: { ...NO_CAPABILITIES } };
@@ -365,7 +215,8 @@ export async function collectWindowsApplications(): Promise<Result<ApplicationSa
 // Names in that listing have spaces replaced with underscores, so the embedded
 // name is only a fallback; the real one is resolved per ASN and cached.
 const ASN_PATTERN = /(ASN:0x[0-9a-f]+-0x[0-9a-f]+)-"([^"]*)"/gi;
-const DISPLAY_NAME_PATTERN = /"LSDisplayName"\s*=\s*"([^"]*)"/i;
+// To the end of the line: lsappinfo prints a quote inside a value as it is.
+const DISPLAY_NAME_PATTERN = /"LSDisplayName"\s*=\s*"(.*)"/i;
 
 /**
  * ASN -> display name. An ASN is unique to one launch of one application, so a
@@ -373,6 +224,9 @@ const DISPLAY_NAME_PATTERN = /"LSDisplayName"\s*=\s*"([^"]*)"/i;
  * applications that are no longer running are dropped after each sample.
  */
 const displayNameCache = new Map<string, string>();
+/** ASN -> its bundle, looked up along with the name; null when lsappinfo has none. */
+const bundleCache = new Map<string, string | null>();
+const BUNDLE_PATTERN = /"LSBundlePath"\s*=\s*"(.+)"/i;
 
 /**
  * One `lsappinfo` kept running for the session (see ../CommandHost): it reads
@@ -423,6 +277,27 @@ async function resolveDisplayName(asn: string, fallback: string): Promise<string
   return resolved;
 }
 
+async function resolveApplication(asn: string, fallback: string): Promise<ApplicationProcess> {
+  const Name = (await resolveDisplayName(asn, fallback)).trim();
+  let bundle = bundleCache.get(asn);
+  if (bundle === undefined) {
+    const [, stdout] = await lsappinfo(['info', '-only', 'bundlepath', asn], (out) =>
+      BUNDLE_PATTERN.test(out)
+    );
+    bundle = BUNDLE_PATTERN.exec(stdout)?.[1] ?? null;
+    bundleCache.set(asn, bundle);
+  }
+  return { Name, ...(bundle ? { Source: { Path: bundle } } : {}) };
+}
+
+/** The applications of that name in the last sample, as lsappinfo knows them. */
+export function MacInstances(Name: string): string[] {
+  const Key = Name.trim().toLowerCase();
+  return [...bundleCache.keys()].filter(
+    (asn) => displayNameCache.get(asn)?.trim().toLowerCase() === Key
+  );
+}
+
 // `lsappinfo front` answers "ASN:0x0-0x491c918:" - the ASN of the frontmost
 // application, in the same form visibleProcessList uses.
 const FRONT_ASN_PATTERN = /(ASN:0x[0-9a-f]+-0x[0-9a-f]+)/i;
@@ -464,18 +339,19 @@ export async function collectMacApplications(): Promise<Result<ApplicationSample
 
   if (!error) {
     const seen = new Set<string>();
-    const pending: Promise<string>[] = [];
+    const pending: Promise<ApplicationProcess>[] = [];
     ASN_PATTERN.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = ASN_PATTERN.exec(String(stdout))) !== null) {
       const asn = match[1] || '';
       if (!asn || seen.has(asn)) continue;
       seen.add(asn);
-      pending.push(resolveDisplayName(asn, match[2] || ''));
+      pending.push(resolveApplication(asn, match[2] || ''));
     }
 
     if (pending.length > 0) {
-      const names = (await Promise.all(pending)).map((name) => name.trim()).filter(Boolean);
+      const applications = (await Promise.all(pending)).filter(({ Name }) => Name);
+      for (const asn of bundleCache.keys()) if (!seen.has(asn)) bundleCache.delete(asn);
       const foreground = await resolveForeground(frontAsn, capabilities);
       // The frontmost application is nearly always in the visible list already;
       // when it is not, keep its name too, so the next sample does not look it
@@ -486,7 +362,7 @@ export async function collectMacApplications(): Promise<Result<ApplicationSample
       for (const asn of displayNameCache.keys()) {
         if (!seen.has(asn)) displayNameCache.delete(asn);
       }
-      return [null, withForeground(namesOnly(names), foreground, capabilities)];
+      return [null, withForeground(applications, foreground, capabilities)];
     }
   }
 
@@ -556,7 +432,7 @@ async function collectMacApplicationsViaSystemEvents(): Promise<Result<string[]>
  */
 let xdotoolPath: string | null | undefined;
 
-function linuxForegroundTool(env: NodeJS.ProcessEnv = process.env): string | null {
+export function linuxForegroundTool(env: NodeJS.ProcessEnv = process.env): string | null {
   if (xdotoolPath !== undefined) return xdotoolPath;
   const wayland =
     !!env.WAYLAND_DISPLAY || String(env.XDG_SESSION_TYPE || '').toLowerCase() === 'wayland';
@@ -595,20 +471,31 @@ async function collectLinuxForeground(): Promise<string | null | undefined> {
   }
 }
 
+/** What each process was started from, by process id: looked up once, when it is first seen. */
+const linuxSources = new Map<number, { Name: string; Source: ApplicationSource | undefined }>();
+
+function withLinuxSources(Running: LinuxProcess[]): ApplicationProcess[] {
+  const pids = new Set(Running.map(({ Pid }) => Pid));
+  for (const pid of linuxSources.keys()) if (!pids.has(pid)) linuxSources.delete(pid);
+  return Running.map((Process) => {
+    const { Pid, Name } = Process;
+    let known = linuxSources.get(Pid);
+    // Another name is another program: one that was only just being started.
+    if (known?.Name !== Name) {
+      known = { Name, Source: SourceOf(Process) };
+      linuxSources.set(Pid, known);
+    }
+    return { Name, ...(known.Source ? { Source: known.Source } : {}) };
+  });
+}
+
 export async function collectLinuxApplications(): Promise<Result<ApplicationSample>> {
-  let username = '';
-  try {
-    username = os.userInfo().username || '';
-  } catch (_error) {
-    // Fall back to process listing without user filtering.
-  }
-  const args = username ? ['-u', username, '-o', 'comm='] : ['-e', '-o', 'comm='];
   const [[error, stdout], foreground] = await Promise.all([
-    execFileAsync('ps', args),
+    execFileAsync('ps', PsArguments()),
     collectLinuxForeground(),
   ]);
   if (error) return [error, null];
-  const processes = namesOnly(splitLines(stdout));
+  const processes = withLinuxSources(LinuxProcesses(stdout));
   if (foreground === undefined) {
     return [null, { Processes: processes, Capabilities: { ...NO_CAPABILITIES } }];
   }
@@ -637,6 +524,8 @@ export async function collectRunningApplications(): Promise<Result<ApplicationSa
  */
 export function disposeSamplers(): void {
   displayNameCache.clear();
+  bundleCache.clear();
+  linuxSources.clear();
   LsAppInfo.Dispose();
 }
 

@@ -10,6 +10,7 @@ import { Manager as AudioMonitor } from '../AudioMonitor';
 import { Manager as PowerMonitor } from '../PowerMonitor';
 import { Manager as TemperatureMonitor } from '../TemperatureMonitor';
 import { Manager as StorageMonitor } from '../StorageMonitor';
+import { Manager as ServiceMonitor } from '../ServiceMonitor';
 import { Manager as ProfileManager } from '../ProfileManager';
 import { Manager as ServerTrust } from '../ServerTrust';
 import { Manager as Terminal } from '../Terminal';
@@ -21,7 +22,7 @@ import { ReadIdentityToken } from '../Utils';
 // Live Terminal (./live-terminal), Remote Desktop (./remote-desktop), its own
 // events (./lifecycle), the scripts (./scripts) and the server's commands
 // (./commands).
-import { Quietly, State, type Connection } from './state';
+import { AbandonAnswers, Quietly, State, type Connection } from './state';
 import {
   clearIntervals,
   CreateConnectionTelemetry,
@@ -114,6 +115,7 @@ export const Manager = {
       'Failed to stop temperature monitor during termination'
     );
     Quietly(() => StorageMonitor.Stop(), 'Failed to stop storage monitor during termination');
+    Quietly(() => ServiceMonitor.Stop(), 'Failed to stop service monitor during termination');
     disposeDisplayIdentity();
     stopUSBWatcher();
     clearUpgradeRetry();
@@ -170,6 +172,7 @@ export const Manager = {
     }
     // One that never got as far as connecting says nothing when it goes.
     State.abandonLaunchSequence?.();
+    AbandonAnswers();
 
     registerUSBListeners();
     registerDisplayListeners();

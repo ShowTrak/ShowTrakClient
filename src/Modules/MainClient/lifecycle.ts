@@ -12,6 +12,7 @@ import { Manager as AudioMonitor } from '../AudioMonitor';
 import { Manager as PowerMonitor } from '../PowerMonitor';
 import { Manager as TemperatureMonitor } from '../TemperatureMonitor';
 import { Manager as StorageMonitor } from '../StorageMonitor';
+import { Manager as ServiceMonitor } from '../ServiceMonitor';
 import { Manager as ServerCapabilities } from '../ServerCapabilities';
 import { Manager as Terminal } from '../Terminal';
 import { Manager as RemoteDesktop } from '../RemoteDesktop';
@@ -23,7 +24,7 @@ import {
   ReportLaunchFailure,
   RunLaunchSequence,
 } from './scripts';
-import { HoldBusy, Quietly, State, type Connection } from './state';
+import { AbandonAnswers, HoldBusy, Quietly, State, type Connection } from './state';
 import { disposeDisplayIdentity, StartTelemetry, type ConnectionTelemetry } from './telemetry';
 import { HandleSecureOffer, NoteTransportFailure } from './transport-switch';
 
@@ -96,6 +97,10 @@ function RegisterConnect(
       State.upgradeBackoffMs = 0;
       State.upgradeNotBefore = 0;
     }
+    // Settles if and when the server says it takes the machine's services: before
+    // the telemetry gets to them, or after.
+    let AcceptServices = (): void => {};
+    const ServicesAccepted = new Promise<void>((Resolve) => (AcceptServices = Resolve));
     // Ask what this server understands before any telemetry goes out. An
     // older server never answers, and everything stays on full lists. The
     // reply also carries the server's encryption offer, if it has one.
@@ -124,6 +129,7 @@ function RegisterConnect(
         State.reportRemoteDesktopAvailability = ReportRemoteDesktop;
         ReportRemoteDesktop();
       }
+      if (Capabilities.Services) AcceptServices();
     });
     State.resyncScripts = CreateScriptResync(Ctx);
     ActiveSocket.emit('GetScripts', async (Scripts) => {
@@ -152,7 +158,8 @@ function RegisterConnect(
     await StartTelemetry(
       ActiveSocket,
       Telemetry,
-      () => IsCurrent() && ActiveSocket.connected && Connects === ThisConnect
+      () => IsCurrent() && ActiveSocket.connected && Connects === ThisConnect,
+      ServicesAccepted
     );
   });
 }
@@ -170,6 +177,7 @@ function RegisterDisconnect(
     ServerCapabilities.Reset();
     // What the launch sequence asked on this connection is not answered any more.
     State.abandonLaunchSequence?.();
+    AbandonAnswers();
     // A shell never outlives the connection it was opened on: with nobody
     // watching it, it is an unattended open door.
     if (State.reportTerminalAvailability === ReportTerminal) {
@@ -205,6 +213,7 @@ function RegisterDisconnect(
     Quietly(() => PowerMonitor.Stop(), 'Failed to stop power monitor on disconnect');
     Quietly(() => TemperatureMonitor.Stop(), 'Failed to stop temperature monitor on disconnect');
     Quietly(() => StorageMonitor.Stop(), 'Failed to stop storage monitor on disconnect');
+    Quietly(() => ServiceMonitor.Stop(), 'Failed to stop service monitor on disconnect');
     disposeDisplayIdentity();
   });
 }

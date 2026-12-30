@@ -203,7 +203,7 @@ async function askFromTray(Options: MessageBoxOptions, Stay?: 'access'): Promise
 // next to its own Install button: installing changes how well the machine
 // itself is protected.
 const ELEVATION_INSTALL_CONSEQUENCE =
-  'With the helper installed, ShowTrak Server can run scripts and Live Terminal sessions as administrator on this machine without anybody being asked, over an encrypted connection only. Any program running as this user account can then also get administrator rights without a password.';
+  'With the helper installed, ShowTrak Server can run scripts and Live Terminal sessions as administrator on this machine, and control its services and applications, without anybody being asked, over an encrypted connection only. Any program running as this user account can then also get administrator rights without a password.';
 
 // Only ever started by somebody choosing the tray item at this machine, never
 // by the app itself: the system's own approval prompt follows, and any failure
@@ -390,12 +390,9 @@ function createTray(): boolean {
     return false;
   }
 
+  // No setTitle: text next to the icon makes the item so wide that macOS hides
+  // it, without a word, on a Mac with a notch or a full menu bar.
   tray.setToolTip(TRAY_TOOLTIP);
-  if (process.platform === 'darwin') {
-    // Keep a visible fallback label in the menu bar in case the icon remains
-    // hidden by OS rendering rules.
-    tray.setTitle('ShowTrak Client');
-  }
   refreshTrayContextMenu();
   tray.setIgnoreDoubleClickEvents(true);
   return true;

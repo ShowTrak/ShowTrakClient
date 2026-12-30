@@ -92,7 +92,7 @@ function loadSamplers({ execFile, commandHost } = {}) {
         setImmediate(() => callback(result[0], result[1]));
       },
     },
-    os: { userInfo: () => ({ username: 'tester' }) },
+    'node:os': { userInfo: () => ({ username: 'tester' }) },
     '../Logger': loggerStub,
   });
   return { ...module, calls, host: fakeHost };
@@ -105,6 +105,8 @@ const VISIBLE_LIST =
 function residentLsAppInfo(command) {
   if (command === 'visibleProcessList') return `${VISIBLE_LIST}\n`;
   if (command === 'front') return 'ASN:0x0-0x654b545:\n';
+  if (command.includes('bundlepath'))
+    return `"LSBundlePath"="/Applications/${command.slice(-7)}.app"\n`;
   if (command.endsWith('654b545')) return '"LSDisplayName"="GitHub Desktop"\n';
   if (command.endsWith('64d04ca')) return '"LSDisplayName"="Code"\n';
   return '"LSDisplayName"="Finder"\n';
@@ -125,10 +127,11 @@ test('macOS sampler asks the resident lsappinfo instead of starting one per call
   assert.equal(sample.Capabilities.Foreground, true);
   assert.deepEqual(calls, [], 'no process is started while the helper answers');
   assert.deepEqual(host.runs.slice(0, 2), ['visibleProcessList', 'front']);
-  assert.equal(host.runs.length, 5, 'the listing, the front query and one lookup per application');
+  assert.equal(host.runs.length, 8, 'the listing, the front query and two lookups per application');
+  assert.deepEqual(sample.Processes[0].Source, { Path: '/Applications/64d04ca.app' });
 
   await collectMacApplications();
-  assert.equal(host.runs.length, 7, 'a repeat sample only lists and asks what is in front');
+  assert.equal(host.runs.length, 10, 'a repeat sample only lists and asks what is in front');
   assert.deepEqual(calls, []);
 });
 
@@ -156,6 +159,7 @@ test('an answer the resident lsappinfo cannot vouch for is asked again the one-s
     calls.map(([command, args]) => [command, args[0]]),
     [
       ['lsappinfo', 'front'],
+      ['lsappinfo', 'info'],
       ['lsappinfo', 'info'],
     ]
   );
@@ -189,6 +193,26 @@ test('macOS sampler resolves real display names, not the underscored listing', a
   );
 });
 
+test('macOS sampler keeps the quotes in a name and in its bundle', async () => {
+  const samplers = loadSamplers({
+    execFile: (file, args) => {
+      if (args[0] === 'visibleProcessList') {
+        return [null, `ASN:0x0-0x707e077-"My_"Quoted"_App":\n`];
+      }
+      if (args[0] === 'front') return [null, 'ASN:0x0-0x707e077:'];
+      return args.includes('bundlepath')
+        ? [null, `"LSBundlePath"="/Applications/My "Quoted" App.app"\n`]
+        : [null, `"LSDisplayName"="My "Quoted" App"\n`];
+    },
+  });
+  const [error, sample] = await samplers.collectMacApplications();
+  assert.equal(error, null);
+  assert.deepEqual(sample.Processes, [
+    { Name: 'My "Quoted" App', Source: { Path: '/Applications/My "Quoted" App.app' } },
+  ]);
+  assert.equal(sample.Foreground, 'My "Quoted" App');
+});
+
 test('macOS sampler resolves each name once, not once per sample', async () => {
   const { collectMacApplications, calls } = loadSamplers({
     execFile: (command, args) =>
@@ -201,8 +225,8 @@ test('macOS sampler resolves each name once, not once per sample', async () => {
   const afterFirst = calls.length;
   assert.equal(
     afterFirst,
-    5,
-    'one listing, one frontmost-application query, plus one lookup per application'
+    8,
+    'one listing, one frontmost-application query, plus two lookups per application'
   );
 
   await collectMacApplications();
@@ -282,7 +306,7 @@ test('Windows sampler falls back to a one-shot spawn when the host is unavailabl
         setImmediate(() => callback(null, 'Safari\r\nCode\r\n'));
       },
     },
-    os: { userInfo: () => ({ username: 'tester' }) },
+    'node:os': { userInfo: () => ({ username: 'tester' }) },
     '../Logger': loggerStub,
   });
 
@@ -304,7 +328,10 @@ test('Windows sampler falls back to a one-shot spawn when the host is unavailabl
 
 test('Linux sampler scopes the listing to the current user', async () => {
   const { collectLinuxApplications, calls } = loadSamplers({
-    execFile: () => [null, 'gnome-shell\nfirefox\n'],
+    execFile: () => [
+      null,
+      '   10     1 gnome-shell\n  200    10 firefox\n  201    10 sh <defunct>\n',
+    ],
   });
   const restoreEnv = withEnv({ DISPLAY: undefined, WAYLAND_DISPLAY: undefined });
   try {
@@ -314,7 +341,7 @@ test('Linux sampler scopes the listing to the current user', async () => {
       sample.Processes.map((p) => p.Name),
       ['gnome-shell', 'firefox']
     );
-    assert.deepEqual(calls[0], ['ps', ['-u', 'tester', '-o', 'comm=']]);
+    assert.deepEqual(calls[0], ['ps', ['-u', 'tester', '-o', 'pid=,ppid=,comm=']]);
   } finally {
     restoreEnv();
   }
@@ -402,7 +429,7 @@ test('Windows sampler reads hung and focus state through the persistent host in 
           setImmediate(() => callback(null, ''));
         },
       },
-      os: { userInfo: () => ({ username: 'tester' }) },
+      'node:os': { userInfo: () => ({ username: 'tester' }) },
       '../Logger': loggerStub,
     }
   );
@@ -457,7 +484,7 @@ test('Windows sampler falls back to one-shot names when the host answers with ga
         setImmediate(() => callback(null, 'QLab\r\n'));
       },
     },
-    os: { userInfo: () => ({ username: 'tester' }) },
+    'node:os': { userInfo: () => ({ username: 'tester' }) },
     '../Logger': loggerStub,
   });
   const pending = collectWindowsApplications();
@@ -490,7 +517,7 @@ test('macOS sampler names the frontmost application through the same name cache'
     'macOS has no public hung-application API, so Responding is never sent'
   );
   const lookups = calls.filter(
-    ([, args]) => args[0] === 'info' && args.includes('ASN:0x0-0x654b545')
+    ([, args]) => args.includes('LSDisplayName') && args.includes('ASN:0x0-0x654b545')
   );
   assert.equal(lookups.length, 1, 'the frontmost application is not looked up twice');
 });
@@ -540,7 +567,7 @@ function loadLinuxSamplers({ execFile, comm = {}, xdotool = '/usr/bin/xdotool' }
         throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
       },
     },
-    os: { userInfo: () => ({ username: 'tester' }) },
+    'node:os': { userInfo: () => ({ username: 'tester' }) },
     '../Utils': {
       FindOnPath: (command) => {
         lookups.push(command);

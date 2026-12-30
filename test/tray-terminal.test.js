@@ -15,6 +15,7 @@ const {
 
 function loadTray({ active, watched = { value: false } }) {
   const Tooltips = [];
+  const Titles = [];
   const Terminal = createNoTerminal({ ActiveCount: () => (active.value ? 1 : 0) });
   const RemoteDesktop = createNoRemoteDesktop({
     ActiveCount: () => (watched.value ? 1 : 0),
@@ -26,7 +27,7 @@ function loadTray({ active, watched = { value: false } }) {
       Tray: function Tray() {
         return {
           setToolTip: (Text) => Tooltips.push(Text),
-          setTitle: () => {},
+          setTitle: (Text) => Titles.push(Text),
           setContextMenu: () => {},
           setIgnoreDoubleClickEvents: () => {},
           destroy: () => {},
@@ -47,7 +48,7 @@ function loadTray({ active, watched = { value: false } }) {
     '../Modules/RemoteDesktop': RemoteDesktop,
     './app-window': { openConfigureWindow: () => {} },
   });
-  return { Tray, Terminal, RemoteDesktop, Tooltips };
+  return { Tray, Terminal, RemoteDesktop, Tooltips, Titles };
 }
 
 const labels = (Template) => Template.map((Item) => Item.label || Item.type);
@@ -115,4 +116,14 @@ test('the tooltip names both, and forgets each as it ends', () => {
     'ShowTrak Client Service - Live Terminal session open',
     'ShowTrak Client Service',
   ]);
+});
+
+test('the macOS menu bar item is only an icon, so it fits beside the notch', (t) => {
+  const Platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  t.after(() => Object.defineProperty(process, 'platform', Platform));
+  Object.defineProperty(process, 'platform', { ...Platform, value: 'darwin' });
+  const { Tray, Tooltips, Titles } = loadTray({ active: { value: false } });
+  assert.equal(Tray.createTray(), true);
+  assert.deepEqual(Titles, []);
+  assert.deepEqual(Tooltips, ['ShowTrak Client Service']);
 });

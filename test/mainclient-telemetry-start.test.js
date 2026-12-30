@@ -17,6 +17,7 @@ const MONITORS = [
   'PowerMonitor',
   'TemperatureMonitor',
   'StorageMonitor',
+  'ServiceMonitor',
 ];
 
 function load() {
@@ -43,7 +44,7 @@ function load() {
     ...Object.fromEntries(MONITORS.map((Name) => [`../${Name}`, monitor(Name)])),
   });
   const Reports = [];
-  const start = (name, stillWanted) =>
+  const start = (name, stillWanted, servicesAccepted = Promise.resolve()) =>
     StartTelemetry(
       { name },
       {
@@ -51,7 +52,8 @@ function load() {
         SysInfo: async () => void Reports.push([name, 'SysInfo']),
         ReportNetworkInterfaces: async () => void Reports.push([name, 'NetworkInterfaces']),
       },
-      stillWanted
+      stillWanted,
+      servicesAccepted
     );
   const next = async () => {
     Waits.shift()();
@@ -101,4 +103,31 @@ test('one that goes while the first monitor starts gets none of the others', asy
   for (let i = 0; i < 4; i++) await next();
   await Done;
   assert.deepEqual(Started, [['ProcessMonitor', 'plain']]);
+});
+
+test('the services wait for a server that takes them, however late it says so', async () => {
+  const { start, next, Started } = load();
+  let Accept;
+  let Current = 'first';
+  const run = async (name) => {
+    const Accepted = new Promise((resolve) => (Accept = resolve));
+    const Done = start(name, () => Current === name, Accepted);
+    for (let i = 0; i < 4; i++) await next();
+    await Done;
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  const services = () => Started.filter(([Name]) => Name === 'ServiceMonitor');
+  // An older server never says it.
+  await run('first');
+  assert.deepEqual(services(), []);
+  Accept();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(services(), [['ServiceMonitor', 'first']]);
+
+  Current = 'second';
+  await run('second');
+  Current = 'third';
+  Accept();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(services().length, 1, 'its connection has gone meanwhile');
 });
