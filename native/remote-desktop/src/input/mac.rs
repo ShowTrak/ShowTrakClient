@@ -147,13 +147,29 @@ impl Mac {
             event.set_integer_value_field(EventField::KEYBOARD_EVENT_AUTOREPEAT, 1);
         }
         // The system marks arrows, F-keys and the keypad as a real keyboard does, and
-        // some shortcuts are not recognised without that. Of the modifiers it says
-        // what is down at the machine itself, which is not what the operator holds.
-        let marks = CGEventFlags::CGEventFlagNumericPad
-            | CGEventFlags::CGEventFlagSecondaryFn
-            | CGEventFlags::CGEventFlagHelp;
-        event.set_flags(self.flags() | (event.get_flags() & marks));
+        // some shortcuts are not recognised without that. It also adds what is down at the
+        // machine itself, a modifier or an arrow, which is not what the operator holds.
+        event.set_flags(self.flags() | (event.get_flags() & marks(keycode)));
         self.post(event);
+    }
+}
+
+/// The marks a key has by itself, whatever else is down: as macOS 26 gives them.
+fn marks(keycode: u16) -> CGEventFlags {
+    let function = CGEventFlags::CGEventFlagSecondaryFn;
+    let keypad = CGEventFlags::CGEventFlagNumericPad;
+    match keycode {
+        // The four arrows.
+        0x7b..=0x7e => function | keypad,
+        // Help, which is Insert on other keyboards.
+        0x72 => function | CGEventFlags::CGEventFlagHelp,
+        // Home, Page Up, Delete, End and Page Down.
+        0x73 | 0x74 | 0x75 | 0x77 | 0x79 => function,
+        // F1 to F19, and Num Lock, which is Clear on a Mac.
+        0x7a | 0x78 | 0x63 | 0x76 | 0x60 | 0x61 | 0x62 | 0x64 | 0x65 | 0x6d | 0x67 | 0x6f
+        | 0x69 | 0x6b | 0x71 | 0x6a | 0x40 | 0x4f | 0x50 | 0x47 => function,
+        0x41 | 0x43 | 0x45 | 0x4b | 0x4c | 0x4e | 0x51..=0x59 | 0x5b | 0x5c => keypad,
+        _ => CGEventFlags::CGEventFlagNull,
     }
 }
 
@@ -479,6 +495,23 @@ mod tests {
             CGEventType::FlagsChanged as u32
         );
         assert_eq!(events[1].get_type() as u32, CGEventType::KeyDown as u32);
+    }
+
+    #[test]
+    fn only_a_key_that_has_marks_is_marked() {
+        let named = |code: &str| marks(crate::keys::find(code).unwrap().mac);
+        let function = CGEventFlags::CGEventFlagSecondaryFn;
+        let keypad = CGEventFlags::CGEventFlagNumericPad;
+        for code in ["KeyA", "Digit1", "Enter", "Space", "Backspace", "Tab"] {
+            assert_eq!(named(code), CGEventFlags::CGEventFlagNull, "{code}");
+        }
+        for code in ["F1", "F5", "F12", "Home", "PageDown", "Delete", "NumLock"] {
+            assert_eq!(named(code), function, "{code}");
+        }
+        for code in ["Numpad0", "Numpad9", "NumpadEnter", "NumpadDecimal"] {
+            assert_eq!(named(code), keypad, "{code}");
+        }
+        assert_eq!(named("ArrowLeft"), function | keypad);
     }
 
     #[test]
