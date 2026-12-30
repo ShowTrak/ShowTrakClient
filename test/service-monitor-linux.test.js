@@ -213,6 +213,9 @@ test("the account's own units, when it has a systemd, and when that stops answer
   for (const Folder of [Units, RuntimeUnits]) {
     Calls.length = 0;
     fs.writeFileSync(path.join(Folder, 'new.service'), '');
+    // Within the same tick of the clock the folder would still have its old time.
+    const Later = new Date(Date.now() + 2000);
+    fs.utimesSync(Folder, Later, Later);
     await own();
     assert.ok(Calls.some(([Scope, Verb]) => Scope === 'user' && Verb === 'list-unit-files'));
     assert.ok(!Calls.some(([Scope, Verb]) => Scope === 'system' && Verb === 'list-unit-files'));
