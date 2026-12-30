@@ -39,7 +39,7 @@ pub fn run<B: Backend>(open: impl FnOnce(Bounds, Stop) -> Result<B, String>) -> 
 }
 
 /// Answers what replayed it, once there is nothing more. None: nothing came at all.
-fn serve<B: Backend>(
+pub(super) fn serve<B: Backend>(
     mut input: impl BufRead + Send + 'static,
     open: impl FnOnce(Bounds, Stop) -> Result<B, String>,
 ) -> Result<Option<Replayer<B>>, String> {

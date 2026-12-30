@@ -318,11 +318,13 @@ impl Clicks {
 #[cfg(test)]
 mod tests {
     //! The events are made for real and read back. None is ever posted.
+    use std::io::{BufReader, Write};
     use std::rc::Rc;
 
     use serde_json::{Value, json};
 
     use super::super::Replayer;
+    use super::super::run::serve;
     use super::*;
 
     const SECOND_SCREEN: Bounds = Bounds {
@@ -361,6 +363,46 @@ mod tests {
 
     fn button(down: bool, x: f64, y: f64) -> Value {
         json!({"t": "b", "b": 0, "d": down, "x": x, "y": y})
+    }
+
+    #[test]
+    fn a_long_text_ends_as_soon_as_the_caller_is_gone() {
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        let caller = std::thread::spawn(move || {
+            let events = json!([
+                {"t": "k", "c": "ControlLeft", "d": true},
+                {"t": "x", "s": "a".repeat(20_000)},
+            ]);
+            let bounds = json!({"x": 0, "y": 0, "width": 800, "height": 600});
+            writeln!(writer, "{}", json!({"t": "init", "bounds": bounds})).unwrap();
+            writeln!(writer, "{}", json!({"t": "input", "events": events})).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            Instant::now()
+        });
+        let posted: Rc<std::cell::RefCell<Vec<(Instant, u32)>>> = Rc::default();
+        let kept = posted.clone();
+        serve(BufReader::new(reader), |bounds, stop| {
+            let post = Box::new(move |event: CGEvent| {
+                let kind = event.get_type() as u32;
+                kept.borrow_mut().push((Instant::now(), kind));
+            });
+            let mut mac = Mac::posting_to(bounds, post)?;
+            mac.stop = stop;
+            Ok(mac)
+        })
+        .unwrap();
+        let gone = caller.join().unwrap();
+        let posted = posted.borrow();
+        let (last, kind) = *posted.last().unwrap();
+        let late = last.saturating_duration_since(gone);
+        println!("{} events, the last {late:?} after the end", posted.len());
+        assert!((3..4_000).contains(&posted.len()));
+        assert!(
+            late < Duration::from_millis(100),
+            "still typing after {late:?}"
+        );
+        // The key that was held is let go of, and that is the last there is.
+        assert_eq!(kind, CGEventType::FlagsChanged as u32);
     }
 
     #[test]
