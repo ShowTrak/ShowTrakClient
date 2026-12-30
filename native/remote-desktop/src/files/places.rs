@@ -74,6 +74,19 @@ mod system {
         None
     }
 
+    /// Whether another disk begins here. An ordinary folder can be among them: Time Machine
+    /// keeps one there for its own use.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn is_mounted(path: &Path) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let disk = |of: &Path| of.metadata().ok().map(|found| found.dev());
+        match (disk(path), path.parent().and_then(disk)) {
+            (Some(own), Some(around)) => own != around,
+            // Not to be told, so not to be hidden either.
+            _ => true,
+        }
+    }
+
     #[cfg(target_os = "macos")]
     pub fn drives() -> Vec<Drive> {
         let root = Path::new("/");
@@ -96,7 +109,7 @@ mod system {
                         path: "/".into(),
                     },
                 );
-            } else if !name.starts_with('.') {
+            } else if !name.starts_with('.') && is_mounted(&path) {
                 drives.push(Drive {
                     kind: kind(&path),
                     name,
@@ -274,7 +287,15 @@ mod system {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::system::parse_mounts;
+    use super::system::{is_mounted, parse_mounts};
+    use std::path::Path;
+
+    #[test]
+    fn a_folder_is_no_drive() {
+        assert!(is_mounted(Path::new("/proc")));
+        assert!(!is_mounted(Path::new("/usr/bin")));
+        assert!(is_mounted(Path::new("/not there at all")));
+    }
 
     #[test]
     fn only_what_somebody_would_call_a_drive() {
