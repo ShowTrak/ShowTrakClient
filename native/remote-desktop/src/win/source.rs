@@ -37,6 +37,8 @@ pub struct Wishes {
     /// Input was replayed: the picture is about to change.
     pub touched: AtomicBool,
     pub preset: Mutex<Option<Preset>>,
+    /// A new limit to the frames a second, or none any more.
+    pub limit: Mutex<Option<Option<f64>>>,
     pub wake: Event,
 }
 
@@ -48,6 +50,7 @@ impl Wishes {
             stop: AtomicBool::new(false),
             touched: AtomicBool::new(false),
             preset: Mutex::new(None),
+            limit: Mutex::new(None),
             wake: Event::new(false),
         })
     }
@@ -225,6 +228,19 @@ impl Source {
             self.pacer.ack(seq, at);
         }
         self.key_wanted |= self.wishes.key.swap(false, Ordering::AcqRel);
+        let limit = self
+            .wishes
+            .limit
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+            .take();
+        if let Some(fps) = limit
+            && self.pacer.set_limit(fps)
+            && self.configured
+        {
+            // Watched more closely again: the picture as it is now, and made crisp.
+            self.settle.changed(Instant::now());
+        }
         let wanted = self
             .wishes
             .preset

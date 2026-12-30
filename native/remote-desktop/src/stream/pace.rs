@@ -17,6 +17,8 @@ const SETTLE: [Duration; 4] = [
 const ON_THE_WAY: f64 = 0.4;
 /// And always this much: frames this small say little about a link.
 const ON_THE_WAY_MIN: f64 = 16.0 * 1024.0;
+/// The least often a picture is sent, however little is asked for.
+const LONGEST: Duration = Duration::from_secs(10);
 /// The best of so many acknowledgements stands for the link.
 const RATES: usize = 8;
 
@@ -32,6 +34,8 @@ struct Travelling {
 /// long its frames took to be acknowledged. One frame may always be on the way.
 pub struct Pacer {
     interval: Duration,
+    /// Never sooner than this after the one before, whatever the interval.
+    limit: Duration,
     window: u32,
     sent: u32,
     acked: u32,
@@ -49,6 +53,7 @@ impl Pacer {
     pub fn new(fps: u32) -> Pacer {
         let mut pacer = Pacer {
             interval: Duration::ZERO,
+            limit: Duration::ZERO,
             window: 0,
             sent: 0,
             acked: 0,
@@ -67,6 +72,19 @@ impl Pacer {
         // 0.4 seconds of frames.
         self.window = (fps * 2).div_ceil(5).max(3);
         self.next = None;
+    }
+
+    /// No more frames a second than this for now, or as many as the rate says.
+    /// Answers whether they come sooner than they did.
+    pub fn set_limit(&mut self, fps: Option<f64>) -> bool {
+        let before = std::mem::replace(
+            &mut self.limit,
+            fps.map_or(Duration::ZERO, |fps| {
+                Duration::try_from_secs_f64(1.0 / fps).map_or(LONGEST, |limit| limit.min(LONGEST))
+            }),
+        );
+        self.next = None;
+        self.limit < before
     }
 
     /// The operator's window has dealt with everything up to this frame.
@@ -127,9 +145,10 @@ impl Pacer {
     /// A frame interval has been used, by a frame or by leaving one out.
     pub fn tick(&mut self, now: Instant) {
         // Keep the beat when a little late; start a new one after a pause.
+        let interval = self.interval.max(self.limit);
         self.next = Some(match self.next {
-            Some(next) if now < next + self.interval => next + self.interval,
-            _ => now + self.interval,
+            Some(next) if now < next + interval => next + interval,
+            _ => now + interval,
         });
     }
 
@@ -274,6 +293,29 @@ mod tests {
         // After a pause there is nothing to catch up with.
         pacer.tick(start + 5000 * MS);
         assert_eq!(pacer.wait(start + 5000 * MS), 50 * MS);
+    }
+
+    #[test]
+    fn a_limit_only_ever_slows_down() {
+        let start = Instant::now();
+        let mut pacer = Pacer::new(20);
+        assert!(!pacer.set_limit(Some(0.5)));
+        pacer.tick(start);
+        assert_eq!(pacer.wait(start), 2000 * MS);
+        // Another preset meanwhile changes nothing about it.
+        pacer.set_rate(30);
+        pacer.tick(start);
+        assert_eq!(pacer.wait(start), 2000 * MS);
+        // Lifted: the picture as it is now is due.
+        assert!(pacer.set_limit(None));
+        assert_eq!(pacer.wait(start), Duration::ZERO);
+        let mut pacer = Pacer::new(4);
+        pacer.set_limit(Some(5.0));
+        pacer.tick(start);
+        assert_eq!(pacer.wait(start), 250 * MS);
+        pacer.set_limit(Some(1e-300));
+        pacer.tick(start);
+        assert_eq!(pacer.wait(start), LONGEST);
     }
 
     #[test]

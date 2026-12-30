@@ -49,6 +49,8 @@ export class Pacer {
   private MaxUnacknowledged = 3;
   private IntervalMs = 0;
   private MinIntervalMs = 0;
+  /** At least this long between two pictures, whatever the preset says (Limit). */
+  private LimitMs = 0;
   private Bitrate = Infinity;
   /** When what has been sent would have gone out at the preset's bandwidth. */
   private PaidUntil = 0;
@@ -85,6 +87,23 @@ export class Pacer {
     this.InEncoder = [];
   }
 
+  /**
+   * No more pictures a second than this for now, or as many as the preset has again
+   * (null). What was held back then goes at once, and settles as after a change.
+   */
+  Limit(Fps: number | null, Now: number): void {
+    const Before = this.LimitMs;
+    this.LimitMs = Fps === null ? 0 : 1000 / Fps;
+    if (this.LimitMs >= Before) return;
+    this.ChangedAt = Now;
+    this.Settled = 0;
+  }
+
+  /** When the next picture may go at the earliest. */
+  private NotBefore(): number {
+    return this.LastAt + Math.max(this.MinIntervalMs, this.LimitMs);
+  }
+
   /** The next frame is to be one that decoding can start from. */
   WantKey(): void {
     this.WantsKey = true;
@@ -92,7 +111,8 @@ export class Pacer {
 
   /** The screen changed. Answers whether the change before it was never sent. */
   NoteChange(Now: number): boolean {
-    const Missed = this.Changed;
+    // One that waits for its turn at a lower rate is not missed: that is the rate.
+    const Missed = this.Changed && (!this.LimitMs || !this.HasRoom());
     this.Changed = true;
     this.ChangedAt = Now;
     this.Settled = 0;
@@ -148,9 +168,13 @@ export class Pacer {
     const SettleDue = SettleAt !== null && Now >= SettleAt;
     if (!this.Changed && !this.WantsKey && !SettleDue) return null;
     if (!this.HasRoom() || Now < this.PaidUntil - AHEAD_MS) return null;
-    if (this.Changed && !this.WantsKey && Now - this.LastAt < this.MinIntervalMs) return null;
+    if ((this.Changed || this.LimitMs) && !this.WantsKey && Now < this.NotBefore()) return null;
     const Key = this.WantsKey;
-    if (!this.Changed && SettleDue) this.Settled += 1;
+    if (!this.Changed && SettleDue) {
+      // At a limited rate several can be due by now: one will do.
+      do this.Settled += 1;
+      while (this.LimitMs && (this.SettleAt() ?? Infinity) <= Now);
+    }
     this.Changed = false;
     this.WantsKey = false;
     this.LastAt = Now;
@@ -163,13 +187,10 @@ export class Pacer {
    */
   WaitMs(Now: number): number | null {
     if (!this.HasRoom()) return null;
-    const Due = this.WantsKey
-      ? Now
-      : this.Changed
-        ? this.LastAt + this.MinIntervalMs
-        : this.SettleAt();
+    const Due = this.WantsKey ? Now : this.Changed ? this.NotBefore() : this.SettleAt();
     if (Due === null) return null;
-    return Math.max(1, Due - Now, this.PaidUntil - AHEAD_MS - Now);
+    const Limited = this.LimitMs && !this.WantsKey ? this.NotBefore() - Now : 0;
+    return Math.max(1, Due - Now, Limited, this.PaidUntil - AHEAD_MS - Now);
   }
 
   NoteSubmitted(Timestamp: number, Key = false): void {

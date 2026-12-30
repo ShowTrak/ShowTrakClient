@@ -63,6 +63,14 @@ impl Listener for Operator {
                     .unwrap_or_else(|held| held.into_inner()) = Some(preset);
                 self.wishes.wake.set();
             }
+            FromServer::Rate(fps) => {
+                *self
+                    .wishes
+                    .limit
+                    .lock()
+                    .unwrap_or_else(|held| held.into_inner()) = Some(fps);
+                self.wishes.wake.set();
+            }
             FromServer::KeyFrame => {
                 self.wishes.key.store(true, Ordering::Release);
                 self.wishes.wake.set();

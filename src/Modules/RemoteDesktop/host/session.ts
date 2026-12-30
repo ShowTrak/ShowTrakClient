@@ -93,6 +93,8 @@ export class HostSession {
   private Ended = false;
   private PageReady = false;
   private Preset: RemoteDesktopPreset;
+  /** No more pictures a second than this for now, or as many as the preset has. */
+  private Rate: number | null = null;
   /** What the page last said it makes, also from before the server was there. */
   private Configured: CaptureConfigured | null = null;
   private LastSent = 0;
@@ -217,7 +219,7 @@ export class HostSession {
   }
 
   private OnServer(Message: Record<string, unknown>): void {
-    const { type, seq, preset } = Message;
+    const { type, seq, preset, fps } = Message;
     if (type === 'ack') {
       if (typeof seq !== 'number' || !(seq > this.Acknowledged)) return;
       // Never more than was sent: that would let later frames through unasked.
@@ -227,6 +229,11 @@ export class HostSession {
       if (!IsPreset(preset) || preset === this.Preset) return;
       this.Preset = preset;
       if (this.PageReady) this.ShowSettings();
+    } else if (type === 'rate') {
+      const Known = fps === null || (typeof fps === 'number' && fps > 0);
+      if (!Known || fps === this.Rate) return;
+      this.Rate = fps;
+      if (this.PageReady) this.Picture.Send({ t: 'rate', Fps: fps });
     } else if (type === 'keyframe') {
       this.Picture.Send({ t: 'keyframe' });
     } else if (type === 'control') {
@@ -272,6 +279,7 @@ export class HostSession {
       this.PageReady = true;
       // Not only once the server is there: starting to capture takes as long.
       this.ShowSettings();
+      if (this.Rate !== null) this.Picture.Send({ t: 'rate', Fps: this.Rate });
       this.ShowOpen();
     } else if (Message.t === 'configured') {
       this.Configured = Message.Configured;

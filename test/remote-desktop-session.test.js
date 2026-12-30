@@ -167,6 +167,8 @@ test('what the server asks for reaches the picture and the control', async (t) =
   await H.connected();
   H.say({ type: 'preset', preset: 'low' });
   H.say({ type: 'preset', preset: 'everything' });
+  for (const fps of [0.5, 0.5, 0, 'fast', null]) H.say({ type: 'rate', fps });
+  H.say({ type: 'rate' });
   H.say({ type: 'keyframe' });
   H.say({ type: 'control', on: true });
   H.say({ type: 'input', events: [{ t: 'm', x: 0, y: 0 }] });
@@ -181,8 +183,8 @@ test('what the server asks for reaches the picture and the control', async (t) =
     ['Set', false],
   ]);
   assert.deepEqual(
-    H.Page.sent.map((Message) => Message.Settings?.Width ?? Message.t),
-    [1920, 'open', 1280, 'keyframe']
+    H.Page.sent.map((Message) => Message.Settings?.Width ?? Message.Fps ?? Message.t),
+    [1920, 'open', 1280, 0.5, 'rate', 'keyframe']
   );
   H.Session.AllowControl(false);
   assert.deepEqual(H.Control.calls.at(-1), ['Allow', false]);

@@ -48,6 +48,8 @@ export type ToCapturePage =
   /** The last frame drawn, and the last one that has left this machine's queue. */
   | { t: 'progress'; Acknowledged: number; Written: number }
   | { t: 'keyframe' }
+  /** No more pictures a second than this for now; null: as the settings say. */
+  | { t: 'rate'; Fps: number | null }
   /** Answers to `watch`: the next change is announced, and there it is. */
   | { t: 'watching' }
   | { t: 'changed' }

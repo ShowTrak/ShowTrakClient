@@ -22,6 +22,8 @@ pub fn frame(seq: u32, micros: u64, key: bool, data: &[u8]) -> Vec<u8> {
 pub enum FromServer {
     Ack(u32),
     Preset(Preset),
+    /// At most this many frames a second for now, or as many as the preset has.
+    Rate(Option<f64>),
     KeyFrame,
     Control(bool),
     /// The events, still to be checked one by one.
@@ -36,6 +38,10 @@ pub fn parse(text: &str) -> Option<FromServer> {
     Some(match message.get("type")?.as_str()? {
         "ack" => FromServer::Ack(u32::try_from(message.get("seq")?.as_u64()?).ok()?),
         "preset" => FromServer::Preset(Preset::find(message.get("preset")?.as_str()?)?),
+        "rate" => FromServer::Rate(match message.get("fps")? {
+            Value::Null => None,
+            fps => Some(fps.as_f64().filter(|fps| *fps > 0.0)?),
+        }),
         "keyframe" => FromServer::KeyFrame,
         "control" => FromServer::Control(message.get("on")?.as_bool()?),
         "input" => FromServer::Input(message.get_mut("events")?.take()),
@@ -131,6 +137,14 @@ mod tests {
             parse(r#"{"type":"preset","preset":"low"}"#),
             Some(FromServer::Preset(preset)) if preset.fps == 10
         ));
+        assert_eq!(
+            parse(r#"{"type":"rate","fps":0.5}"#),
+            Some(FromServer::Rate(Some(0.5)))
+        );
+        assert_eq!(
+            parse(r#"{"type":"rate","fps":null}"#),
+            Some(FromServer::Rate(None))
+        );
     }
 
     #[test]
@@ -145,6 +159,9 @@ mod tests {
             r#"{"type":"ack","seq":4294967296}"#,
             r#"{"type":"preset","preset":"auto"}"#,
             r#"{"type":"control","on":"yes"}"#,
+            r#"{"type":"rate"}"#,
+            r#"{"type":"rate","fps":0}"#,
+            r#"{"type":"rate","fps":"5"}"#,
             r#"{"type":"input"}"#,
         ] {
             assert_eq!(parse(text), None, "{text}");

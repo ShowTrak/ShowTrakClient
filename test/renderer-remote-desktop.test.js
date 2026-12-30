@@ -122,6 +122,41 @@ test('between regular changes at a low rate nothing is sent twice', () => {
   assert.equal(H.sent.length, 16);
 });
 
+test('held to a lower rate it sends the newest picture in turn, and at once when that ends', () => {
+  const H = run();
+  H.pass(1000, 50);
+  H.sent.length = 0;
+  const From = H.now;
+  H.Pace.Limit(0.5, H.now);
+  H.pass(10_000, 50);
+  assert.ok(H.sent.length >= 4 && H.sent.length <= 6, `${H.sent.length} in ten seconds`);
+  assert.ok(H.sent.slice(1).every((Frame, Index) => Frame.At - H.sent[Index].At >= 2000));
+  assert.ok(H.sent[0].At - From <= 2000);
+  // Waiting for its turn is not being behind: the server would lower the quality.
+  assert.equal(H.Pace.NoteChange(H.now), false);
+  const Wait = H.Pace.WaitMs(H.now);
+  assert.ok(Wait > 1 && Wait <= 2000, `asks to be woken in ${Wait} ms`);
+  const Before = H.sent.length;
+  H.Pace.Limit(null, H.now);
+  H.pump();
+  assert.equal(H.sent.length, Before + 1);
+});
+
+test('at a lower rate a picture that stopped changing is still sent once more', () => {
+  const H = run();
+  H.pass(3000);
+  H.Pace.Limit(0.5, H.now);
+  H.sent.length = 0;
+  H.Pace.NoteChange(H.now);
+  H.pass(10_000);
+  assert.equal(H.sent.length, 2);
+  assert.equal(H.Pace.WaitMs(H.now), null, 'no timer is left running');
+  // Looked at again: it is made crisp.
+  H.Pace.Limit(null, H.now);
+  H.pass(5000);
+  assert.equal(H.sent.length, 2 + SETTLE_AT_MS.length);
+});
+
 test('a window that does not keep up gets fewer pictures, never late ones', () => {
   const H = run({ Max: 3 });
   H.acknowledge = false;

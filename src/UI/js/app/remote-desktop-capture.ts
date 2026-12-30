@@ -49,6 +49,8 @@ const NEW_SIZE_MS = 500;
 const LEFT_OUT_MS = 100;
 let Stopped = false;
 let LastTimestamp = 0;
+/** No more pictures a second than this for now, if anything. */
+let Limit: number | null = null;
 /**
  * Before the first frame the capture runs at least this fast, whatever the preset
  * says: some systems take one or two of its intervals to deliver a picture.
@@ -151,7 +153,7 @@ function OnChunk(Chunk: EncodedVideoChunk): void {
   Count({ Sent: 1, EncodeMs: performance.now() - At });
   if (!Started) {
     Started = true;
-    if (Settings && Settings.Fps < START_FPS) SetRate(Settings);
+    if (Settings && (Limit !== null || Settings.Fps < START_FPS)) SetRate(Settings);
   }
   Pump();
 }
@@ -288,7 +290,9 @@ function Pump(): void {
 // ---- Capture --------------------------------------------------------------------
 
 function ConstraintsFor(For: CaptureSettings, Wanted = For.Fps): MediaTrackConstraints {
-  const Fps = Started ? Wanted : Math.max(Wanted, START_FPS);
+  // Looking less often than that saves nothing more, and a change would be seen late.
+  const Most = Limit === null ? Wanted : Math.min(Wanted, Math.max(Limit, REST_FPS));
+  const Fps = Started ? Most : Math.max(Wanted, START_FPS);
   return {
     width: { max: For.Width },
     height: { max: For.Height },
@@ -374,6 +378,17 @@ async function ReadPictures(Captured: MediaStreamTrack): Promise<void> {
   }
 }
 
+/** Somebody is watching less closely, or again: the capture and the compressor follow. */
+function SetLimit(Fps: number | null): void {
+  if (Fps === Limit || Stopped) return;
+  Limit = Fps;
+  Pace.Limit(Fps, performance.now());
+  if (!Started || !Track || !Settings) return;
+  // At its full rate again, and at rest again when there is still nothing to see.
+  Resting.Reset(performance.now());
+  SetRate(Settings);
+}
+
 // ---- The main process -----------------------------------------------------------
 
 function OnMessage(Message: ToCapturePage): void {
@@ -382,6 +397,7 @@ function OnMessage(Message: ToCapturePage): void {
   else {
     if (Message.t === 'open') Open = true;
     else if (Message.t === 'keyframe') Pace.WantKey();
+    else if (Message.t === 'rate') SetLimit(Message.Fps);
     else if (Message.t === 'watching') TakeRest(Resting.NoteWatching());
     else if (Message.t === 'changed') TakeRest(Resting.NoteAnnounced(performance.now()));
     else Pace.NoteProgress(Message.Acknowledged, Message.Written, performance.now());
