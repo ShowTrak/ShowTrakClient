@@ -23,6 +23,8 @@ import { sendRecoveryStatus } from './recovery-status';
 
 const Logger = CreateLogger('ServiceLifecycle');
 
+type Profile = Awaited<ReturnType<typeof ProfileManager.GetProfile>>;
+
 // Unadopted discovery retry. One 12s mDNS search is not enough for an
 // unattended client: if the server is booting, on the far side of a flapping
 // switch, or simply started after this machine, the client used to give up for
@@ -173,7 +175,10 @@ async function restartService(reason: string): Promise<void> {
     }
     await AdoptionClientManager.Terminate();
     await MainClientManager.Terminate();
-    await Main();
+    const Search = await begin();
+    // Not waited for: with no server in reach it takes its time, and whoever asked for
+    // this (a factory reset, an address by hand) is done. Another restart disowns it.
+    Search?.().catch((Err) => Logger.error('Searching for a server failed', Err));
   } finally {
     isReinitializing = false;
   }
@@ -211,6 +216,12 @@ async function BootWithStoredSettings(): Promise<void> {
 }
 
 async function Main(): Promise<void> {
+  const Search = await begin();
+  await Search?.();
+}
+
+/** Connect to the server this client knows. Without one, answers the search for it. */
+async function begin(): Promise<(() => Promise<void>) | undefined> {
   if (serviceStopped) return;
   const Generation = invalidateBoot();
   const Profile = await ProfileManager.GetProfile();
@@ -243,31 +254,36 @@ async function Main(): Promise<void> {
       Message: 'Searching for ShowTrak Server for adoption…',
     });
 
-    // A client that belonged to a server before goes back to that one if it can.
-    const Candidate = await discoverSingleServer(12000, {
-      PreferredServerIdentity: Profile.ServerIdentityLock,
-    });
-    // The service was restarted or stopped while we searched; whatever replaced
-    // this boot owns what happens next.
-    if (Generation !== bootGeneration) return;
-    const Found = Candidate && Candidate.IP && Candidate.Port ? Candidate : null;
-    if (Found) lastFoundServer = Found;
-    if (!lastFoundServer) {
-      scheduleDiscoveryRetry(Generation);
-      return;
-    }
-
-    discoveryRetryAttempts = 0;
-    // Straight after a search that found nothing, the next one can wait a little.
-    const NotBefore = Found ? 0 : Date.now() + DISCOVERY_RETRY_MAX_MS;
-    await AdoptionClientManager.Init(Profile.UUID, lastFoundServer.IP, lastFoundServer.Port, {
-      ServerIdentity: lastFoundServer.ServerIdentity || null,
-      OnUnreachable: () => {
-        if (Date.now() < NotBefore) return;
-        searchAgain(Generation).catch((Err) => Logger.error('Searching again failed', Err));
-      },
-    });
+    return () => searchForServer(Generation, Profile);
   }
+}
+
+/** Look for a server on the network, and wait at the one that is found for adoption. */
+async function searchForServer(Generation: number, Profile: Profile): Promise<void> {
+  // A client that belonged to a server before goes back to that one if it can.
+  const Candidate = await discoverSingleServer(12000, {
+    PreferredServerIdentity: Profile.ServerIdentityLock,
+  });
+  // The service was restarted or stopped while we searched; whatever replaced
+  // this boot owns what happens next.
+  if (Generation !== bootGeneration) return;
+  const Found = Candidate && Candidate.IP && Candidate.Port ? Candidate : null;
+  if (Found) lastFoundServer = Found;
+  if (!lastFoundServer) {
+    scheduleDiscoveryRetry(Generation);
+    return;
+  }
+
+  discoveryRetryAttempts = 0;
+  // Straight after a search that found nothing, the next one can wait a little.
+  const NotBefore = Found ? 0 : Date.now() + DISCOVERY_RETRY_MAX_MS;
+  await AdoptionClientManager.Init(Profile.UUID, lastFoundServer.IP, lastFoundServer.Port, {
+    ServerIdentity: lastFoundServer.ServerIdentity || null,
+    OnUnreachable: () => {
+      if (Date.now() < NotBefore) return;
+      searchAgain(Generation).catch((Err) => Logger.error('Searching again failed', Err));
+    },
+  });
 }
 
 export {

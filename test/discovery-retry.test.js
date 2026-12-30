@@ -297,6 +297,27 @@ test('a search still in flight from an older boot is ignored when it returns', a
   assert.ok(!H.messages().some((M) => /Retrying/.test(M)), 'scheduled a retry after stop');
 });
 
+test('a restart is over before the search it starts, and an address given meanwhile is used', async () => {
+  let release;
+  const H = createHarness({ results: [() => new Promise((resolve) => (release = resolve))] });
+
+  // What a factory reset waits for before its dialog closes.
+  await H.restartService('factory-reset');
+  assert.equal(H.searches.length, 1);
+  assert.equal(H.isServiceReinitializing(), false);
+
+  H.setProfile({
+    UUID: 'client-uuid',
+    Adopted: false,
+    ManualServer: { Host: '10.0.0.5', Port: 3000 },
+  });
+  await H.restartService('manual-server-set');
+  release(CANDIDATE);
+  await flush();
+  const Addresses = H.adoptionInits.map(([, Address]) => Address);
+  assert.deepEqual(Addresses, ['10.0.0.5'], 'and what the first search finds is not');
+});
+
 test('a manually configured endpoint is used without any discovery', async () => {
   const H = createHarness({
     profile: {
