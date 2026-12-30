@@ -298,3 +298,34 @@ test('a program run as another account is not pointed at the folders of whoever 
   Windows.Helper.Handle(pipe({ Env: { ...Theirs, ...Kept } }));
   assert.equal(Windows.Children[0].Options.env.TMPDIR, Theirs.TMPDIR);
 });
+
+// --- Programs that are spoken to --------------------------------------------
+
+test('only a program that listens is spoken to, and it hears when that is over', () => {
+  const { Helper, Children } = load();
+  Helper.Handle(pipe({ ID: 1 }));
+  Helper.Handle(pipe({ ID: 2, Listens: true }));
+  for (const ID of [1, 2]) {
+    Helper.Handle({ T: 'input', ID, Data: 'list\n' });
+    Helper.Handle({ T: 'input', ID, Data: 7 });
+    Helper.Handle({ T: 'end', ID });
+  }
+  assert.deepEqual(
+    Children.map(({ stdin }) => [stdin.written, stdin.ended]),
+    [
+      [[], false],
+      [['list\n'], true],
+    ]
+  );
+});
+
+test('a program that listens is told to end when the client goes', () => {
+  const { Helper, Children } = load();
+  Helper.Handle(pipe({ ID: 1 }));
+  Helper.Handle(pipe({ ID: 2, Listens: true }));
+  Helper.Disconnect();
+  assert.deepEqual(
+    Children.map(({ stdin }) => stdin.ended),
+    [false, true]
+  );
+});

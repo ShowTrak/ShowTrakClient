@@ -8,11 +8,14 @@ The part of Remote Desktop that Electron cannot be, as one small program:
 - **macOS and Linux (X11):** only the mouse and keyboard. Electron does the picture. On
   Linux it also says when a still screen changes, so that the picture can rest.
 
+It is also what the Files tab works with on every system: listing, copying, moving and
+deleting files (`src/files`).
+
 It is started for a session and ends with it. Nothing of it runs in between, and it
 never shows anything on the screen.
 
-The messages are described in `docs/remote-desktop.md` of ShowTrak-Protocol. This file
-is about the program itself.
+The messages are described in `docs/remote-desktop.md` of ShowTrak-Protocol, those of
+`files` below. This file is about the program itself.
 
 ## Commands
 
@@ -20,6 +23,7 @@ is about the program itself.
 | ------------------------------------------------------- | ------------ | -------------------------------------------------- |
 | `input`                                                 | macOS, Linux | Replays input from standard input                  |
 | `watch`                                                 | Linux        | Says when something changes on a monitor           |
+| `files`                                                 | all          | Lists and changes files, until its input ends      |
 | `session`                                               | Windows      | One session, as the signed-in user                 |
 | `session --service`                                     | Windows      | The same, run by the desktop service               |
 | `service status`                                        | Windows      | One JSON line. Needs no rights                     |
@@ -30,6 +34,13 @@ is about the program itself.
 | `version`                                               | all          | Prints the version                                 |
 
 `service run` and `service worker` are for the service itself.
+
+`files` reads one JSON object a line, `{"id": 1, "op": "list", "path": "/show"}`, and
+answers each with `{"id": 1, "ok": ...}` or `{"id": 1, "error": {"code", "message"}}`, in
+whatever order they are done. `copy`, `move` and `delete` also say `progress` on the way.
+`{"op": "cancel", "id": 1}` stops one. The operations are `drives`, `list`, `exists`,
+`writable`, `reach`, `make`, `rename`, `copy`, `move` and `delete`; `src/files/mod.rs` has
+their fields. It has exactly the rights of whoever starts it.
 
 Exit codes: 0 it did what it was asked (a session that failed says so in its `exit`
 line), 1 it failed, 2 wrong arguments, 5 it needs an administrator. Standard error is

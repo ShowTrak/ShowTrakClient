@@ -25,7 +25,12 @@ function createFakeChild(Pid) {
   Child.killed = [];
   Child.kill = (Signal) => Child.killed.push(Signal);
   // There for the taking, so that leaving it alone is a choice.
-  Child.stdin = { written: [], write: (Data) => Child.stdin.written.push(Data) };
+  Child.stdin = Object.assign(new EventEmitter(), {
+    written: [],
+    ended: false,
+    write: (Data) => Child.stdin.written.push(Data),
+    end: () => (Child.stdin.ended = true),
+  });
   return Child;
 }
 

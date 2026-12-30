@@ -219,8 +219,8 @@ let FilesAllowedState = true;
 
 const FILES_HINTS = {
   allowed:
-    'ShowTrak Server can send files to this machine while Remote Control is on, over an encrypted connection only.',
-  off: 'ShowTrak Server cannot send files to this machine.',
+    'ShowTrak Server can browse, change, send and fetch the files on this machine, over an encrypted connection only.',
+  off: 'ShowTrak Server cannot reach the files on this machine.',
 } as const;
 
 function RenderFilesAllowed(): void {

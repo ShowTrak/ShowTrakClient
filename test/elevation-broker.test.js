@@ -311,3 +311,22 @@ test('a terminal the helper cannot open fails to start, with the reason', async 
   assert.deepEqual(Ends, []);
   assert.deepEqual(Helpers[0].Ptys, []);
 });
+
+// --- A program that is spoken to ---------------------------------------------------
+
+test('a program that listens hears all of it in order, also what was said before it ran', async (t) => {
+  const { Broker } = createHarness(t);
+  const Child = Broker.SpawnPipe({
+    ...program('process.stdin.pipe(process.stdout);'),
+    Listens: true,
+  });
+  Child.Say('one ');
+  Child.Say('é 🎵 ');
+  const Watching = watch(Child);
+  await new Promise((Done) => Child.once('spawn', Done));
+  Child.Say('three');
+  Child.EndInput();
+  const Seen = await Watching.ended();
+  assert.equal(Seen.out(), 'one é 🎵 three');
+  assert.deepEqual(Seen.Events.at(-1), ['close', 0, null]);
+});

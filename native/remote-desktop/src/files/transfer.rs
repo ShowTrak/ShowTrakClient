@@ -148,7 +148,7 @@ impl Run<'_> {
             }
         }
         if self.wish.moves && !self.wish.always_copies {
-            match fs::rename(from, to) {
+            match put(from, to) {
                 Ok(()) => return Ok(Ok(())),
                 Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {}
                 // Windows says so with folders, and no more than that.
@@ -216,14 +216,18 @@ impl Run<'_> {
         // One that is replaced stays until the other is all there.
         let part = if is_there(to) {
             let name = to.file_name().unwrap_or_default().to_string_lossy();
-            to.with_file_name(format!(".{name}.{}.showtrak", std::process::id()))
+            // Left out of what is listed, as long as it goes on (see list.rs).
+            to.with_file_name(format!(
+                ".ShowTrak {}.{name}.incomplete",
+                std::process::id()
+            ))
         } else {
             to.to_owned()
         };
         let done = self.pace.done.bytes;
         let copied = system::copy(from, info, &part, &mut |bytes| self.pace.more(0, bytes));
         let copied = match copied {
-            Ok(()) if part != to => fs::rename(&part, to).map_err(Problem::from),
+            Ok(()) if part != to => put(&part, to).map_err(Problem::from),
             other => other,
         };
         if copied.is_err() {
@@ -238,6 +242,21 @@ impl Run<'_> {
     }
 }
 
+/// Give it its place, and take that of a file that is there. On Windows a file that is
+/// read-only would be in the way: replacing it is what was asked for.
+fn put(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    if let Ok(there) = to.symlink_metadata() {
+        let mut rights = there.permissions();
+        if there.is_file() && rights.readonly() {
+            #[allow(clippy::permissions_set_readonly_false)]
+            rights.set_readonly(false);
+            fs::set_permissions(to, rights)?;
+        }
+    }
+    fs::rename(from, to)
+}
+
 fn copy_link(from: &Path, to: &Path) -> Result<(), Problem> {
     let target = fs::read_link(from)?;
     if is_there(to) {
@@ -246,10 +265,18 @@ fn copy_link(from: &Path, to: &Path) -> Result<(), Problem> {
     #[cfg(unix)]
     std::os::unix::fs::symlink(target, to)?;
     #[cfg(windows)]
-    if from.is_dir() {
-        std::os::windows::fs::symlink_dir(target, to)?;
-    } else {
-        std::os::windows::fs::symlink_file(target, to)?;
+    {
+        use std::os::windows::fs::{symlink_dir, symlink_file};
+        let made = if from.is_dir() {
+            symlink_dir(target, to)
+        } else {
+            symlink_file(target, to)
+        };
+        // ERROR_PRIVILEGE_NOT_HELD
+        made.map_err(|error| match error.raw_os_error() {
+            Some(1314) => Problem::failed("Windows lets only an administrator copy a link"),
+            _ => error.into(),
+        })?;
     }
     Ok(())
 }

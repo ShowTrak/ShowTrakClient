@@ -156,9 +156,19 @@ Files and folders streamed to or from ShowTrak Server, on a connection of their 
 contract, the rules a receiver holds to and how to use it for something new are in
 `docs/file-transfer.md` in ShowTrak-Protocol, which also has the code that does the work.
 `src/Modules/FileTransfer/` decides which purposes this client takes part in (`purposes.ts`)
-and what is done with files that arrived (`when-done.ts`). The first purpose is Remote Desktop:
-files dropped on this machine's screen in ShowTrak Server. Above them all is File Management
-in the config window (`preference.ts`): switched off, nothing is taken for any purpose.
+and what is done with files that arrived (`when-done.ts`). There are two: files dropped on
+this machine's screen in Remote Desktop, and those sent and fetched in the Files tab. Above
+them all is File Management in the config window (`preference.ts`): switched off, nothing is
+taken for any purpose.
+
+## Files
+
+The Files tab of ShowTrak Server: looking through the drives of this machine, and copying,
+moving, renaming and deleting there (`docs/file-browser.md` in ShowTrak-Protocol).
+`src/Modules/Files/` answers what the server asks. The work itself is done by
+`showtrak-desktop files` (`native/remote-desktop`), which runs only while it is asked
+something: as this user, and through the administrator helper where this user may not
+(`reach.ts`).
 
 ## Repository Layout
 

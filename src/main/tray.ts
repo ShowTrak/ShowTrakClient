@@ -203,7 +203,7 @@ async function askFromTray(Options: MessageBoxOptions, Stay?: 'access'): Promise
 // next to its own Install button: installing changes how well the machine
 // itself is protected.
 const ELEVATION_INSTALL_CONSEQUENCE =
-  'With the helper installed, ShowTrak Server can run scripts and Live Terminal sessions as administrator on this machine, and control its services and applications, without anybody being asked, over an encrypted connection only. Any program running as this user account can then also get administrator rights without a password.';
+  'With the helper installed, ShowTrak Server can run scripts and Live Terminal sessions as administrator on this machine, control its services and applications, and reach every file, without anybody being asked, over an encrypted connection only. Any program running as this user account can then also get administrator rights without a password.';
 
 // Only ever started by somebody choosing the tray item at this machine, never
 // by the app itself: the system's own approval prompt follows, and any failure

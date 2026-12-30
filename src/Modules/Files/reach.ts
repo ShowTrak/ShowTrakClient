@@ -3,6 +3,7 @@
 import { spawn } from 'child_process';
 import { Manager as Elevation } from '../Elevation';
 import { FindProgram } from '../RemoteDesktop/program';
+import { LowerChildPriority } from '../Utils/process-priority';
 import { FileAgent, FileRefused, type AgentProcess } from './agent';
 
 function Program(): string {
@@ -16,6 +17,8 @@ function StartOwn(): AgentProcess {
     stdio: ['pipe', 'pipe', 'ignore'],
     windowsHide: true,
   });
+  // Copying is never worth a stutter in whatever this machine is playing.
+  LowerChildPriority(Child);
   // It may end while something is on its way to it. Its end is said by itself.
   Child.stdin.on('error', () => {});
   return Object.assign(Child, {
