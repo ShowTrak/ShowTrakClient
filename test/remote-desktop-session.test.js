@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const https = require('node:https');
+const net = require('node:net');
 const path = require('node:path');
 const { WebSocketServer } = require('ws');
 
@@ -25,7 +26,8 @@ async function until(Check, What) {
   }
 }
 
-async function start(t, { certificate = IDENTITY.Certificate, Limits, refuse = null } = {}) {
+async function start(t, Options = {}) {
+  const { certificate = IDENTITY.Certificate, Limits, refuse = null, port = null } = Options;
   const Server = https.createServer({ key: IDENTITY.PrivateKey, cert: IDENTITY.Certificate });
   const Peers = new WebSocketServer({ noServer: true });
   const S = { said: [], frames: [], pings: 0, peer: null, headers: null, code: null };
@@ -49,7 +51,7 @@ async function start(t, { certificate = IDENTITY.Certificate, Limits, refuse = n
   const Session = new HostSession({
     Start: {
       t: 'start',
-      url: `wss://127.0.0.1:${Server.address().port}/remote-desktop/stream`,
+      url: `wss://127.0.0.1:${port ?? Server.address().port}/remote-desktop/stream`,
       token: TOKEN,
       certificate,
       bounds: { x: 0, y: 0, width: 1920, height: 1080 },
@@ -227,6 +229,24 @@ test('a refused token is said to be a refusal', async (t) => {
   const H = await start(t, { refuse: 401 });
   await H.ended();
   assert.match(H.exit()[0].error, /refused.*401/);
+});
+
+test('a server that takes the connection and never answers is given up on in time', async (t) => {
+  // It never says a word, not even that it speaks TLS.
+  const Mute = net.createServer(() => {});
+  const Held = [];
+  Mute.on('connection', (Connection) => Held.push(Connection.on('error', () => {})));
+  await new Promise((Resolve) => Mute.listen(0, '127.0.0.1', Resolve));
+  t.after(() => {
+    for (const Connection of Held) Connection.destroy();
+    Mute.close();
+  });
+  const Since = Date.now();
+  const H = await start(t, { Limits: { ConnectMs: 300 }, port: Mute.address().port });
+  await H.ended();
+  assert.ok(Date.now() - Since < 550, 'once, not for each step of connecting');
+  assert.deepEqual(H.exit(), [{ t: 'exit', reason: 'failed', error: 'The server did not answer' }]);
+  assert.equal(H.Page.closed, 1, 'and nothing is captured any more');
 });
 
 test('a server that goes quiet is given up on, and one that answers is not', async (t) => {

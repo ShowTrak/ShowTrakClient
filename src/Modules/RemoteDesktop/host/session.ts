@@ -99,6 +99,7 @@ export class HostSession {
   private Acknowledged = 0;
   private Written = 0;
   private HeardAt = Date.now();
+  private readonly Connecting: NodeJS.Timeout;
   private Silence: NodeJS.Timeout | null = null;
   private FirstPicture: NodeJS.Timeout | null = null;
 
@@ -111,11 +112,16 @@ export class HostSession {
       ...PinnedTls(Start.certificate),
       headers: { Authorization: `Bearer ${Start.token}` },
       perMessageDeflate: false,
-      handshakeTimeout: this.Limits.ConnectMs,
       maxPayload: MAX_TEXT_BYTES,
       followRedirects: false,
     });
     this.Listen();
+    // Not `handshakeTimeout`: that one starts again once there is a connection, and
+    // the screen is being captured all this time.
+    this.Connecting = setTimeout(
+      () => this.End('failed', 'The server did not answer'),
+      this.Limits.ConnectMs
+    );
     this.Control = Options.OpenControl((On, Reason) =>
       this.Say({ type: 'control', on: On, reason: Reason })
     );
@@ -130,6 +136,7 @@ export class HostSession {
   End(Reason: string, Why: string | null = null): void {
     if (this.Ended) return;
     this.Ended = true;
+    clearTimeout(this.Connecting);
     if (this.Silence) clearInterval(this.Silence);
     if (this.FirstPicture) clearTimeout(this.FirstPicture);
     this.Control.End();
@@ -191,6 +198,7 @@ export class HostSession {
 
   private OnOpen(): void {
     if (this.Ended) return;
+    clearTimeout(this.Connecting);
     this.HeardAt = Date.now();
     this.Options.Tell({ t: 'connected' });
     this.ShowOpen();
