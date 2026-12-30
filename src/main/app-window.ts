@@ -54,6 +54,14 @@ function setDestroyOnDismiss(value: boolean): void {
   destroyOnDismiss = value;
 }
 
+// Whether this app has finished starting, and can answer what the window asks.
+let started = false;
+
+/** From now on opening the app again opens the window. */
+function markStarted(): void {
+  started = true;
+}
+
 /** Put the window away: destroyed in tray mode, hidden otherwise. */
 function dismissMainWindow(): void {
   const Window = mainWindow;
@@ -205,6 +213,18 @@ function openConfigureWindow(tab?: ConfigTab): void {
   }
 }
 
+/**
+ * The app was opened again while it runs. Not before it has started: the window
+ * asks for all it shows once, and got no answer yet. It then said "Pending
+ * Adoption" on an adopted client and left the setup of Remote Desktop where it was
+ * (3.32.1-beta10), since that is how macOS starts an app after its own
+ * "Quit & Reopen". Nobody has asked for a window by then: the setup opens its own.
+ */
+function reopenConfigureWindow(): void {
+  if (started) openConfigureWindow();
+  else Logger.log('Opened again while starting; the config window stays closed');
+}
+
 // Relax the close guard so quitAndInstall is not intercepted by hide-to-tray.
 function removeCloseGuard(): void {
   if (hasMainWindow()) {
@@ -220,8 +240,10 @@ export {
   getWindowIconPath,
   hasMainWindow,
   isAppQuitRequested,
+  markStarted,
   openConfigureWindow,
   removeCloseGuard,
+  reopenConfigureWindow,
   setAppQuitRequested,
   setDestroyOnDismiss,
 };

@@ -194,6 +194,19 @@ test('the window opens on the tab asked for, and an open one only changes tab', 
   assert.equal(H.windows.length, 1);
 });
 
+test('opened again while it starts, the app opens no window; after that it does', () => {
+  // macOS starts an app like that after "Quit & Reopen". A window made then asked for
+  // its state before anything could answer, and showed an adopted client as pending.
+  const H = load();
+  H.reopenConfigureWindow();
+  assert.equal(H.windows.length, 0);
+  H.markStarted();
+  H.reopenConfigureWindow();
+  H.reopenConfigureWindow();
+  assert.equal(H.windows.length, 1);
+  assert.equal(H.windows[0].visible, true);
+});
+
 test('a quitting app closes the window normally', () => {
   const H = load();
   H.setDestroyOnDismiss(true);

@@ -59,7 +59,7 @@ NetworkUsage.Start();
 
 const Logger = CreateLogger('Main');
 
-import { openConfigureWindow } from './main/app-window';
+import { markStarted, openConfigureWindow, reopenConfigureWindow } from './main/app-window';
 
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
@@ -75,7 +75,7 @@ if (!gotTheLock) {
   app.on('second-instance', () => {
     Logger.log('Second instance launch detected; opening config window on the primary instance');
     try {
-      openConfigureWindow();
+      reopenConfigureWindow();
     } catch (Err) {
       Logger.warn('Failed to open config window for second-instance launch', String(Err));
     }
@@ -171,6 +171,7 @@ app.whenReady().then(async () => {
   }
 
   registerIpcHandlers();
+  markStarted();
 
   // The one time a window opens by itself: somebody at this machine was turning on
   // Remote Desktop a moment ago, and macOS had this app restart for it.
@@ -274,7 +275,4 @@ app.on('quit', () => {
 // and it is the only way to them when the menu bar item is hidden, which macOS
 // does without a word behind a notch or in a full menu bar. The other systems
 // start a second copy instead ('second-instance' above).
-app.on('activate', () => {
-  // No window can be made before the app is ready.
-  if (app.isReady()) openConfigureWindow();
-});
+app.on('activate', () => reopenConfigureWindow());
