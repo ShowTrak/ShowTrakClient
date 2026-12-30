@@ -285,6 +285,16 @@ const config: ForgeConfig = {
       };
       const removed = trimElectronLocales(buildPath);
       console.log(`[forge] Removed ${removed} unused Chromium locale pack(s)`);
+
+      // On macOS, tell this app from every other one on the same Electron, or a
+      // Local Network refusal of one takes the network from the others too. See
+      // shared/scripts/mac-program-ids.js.
+      const { setMacProgramIds } = require('./shared/scripts/mac-program-ids') as {
+        setMacProgramIds: (buildPath: string, seed: string) => number;
+      };
+      const { name, version } = require('./package.json') as { name: string; version: string };
+      const programs = setMacProgramIds(buildPath, `${name} ${version}`);
+      if (programs) console.log(`[forge] Gave ${programs} program(s) an ID of their own`);
     },
     // 3.16.1 shipped a Windows build whose @showtrak/protocol was an unusable
     // link (see derefSymlinks above) and nothing caught it until the app failed

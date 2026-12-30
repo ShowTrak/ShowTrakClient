@@ -333,6 +333,25 @@ test('packageAfterExtract trims the locale packs, keeping English', async () => 
   assert.deepEqual(Logged, ['[forge] Removed 4 unused Chromium locale pack(s)']);
 });
 
+test('packageAfterExtract gives the macOS program an ID of its own', async () => {
+  const Config = await forgeConfig();
+  const Build = tempDir('showtrak-forge-extract-id-');
+  // A Mach-O program: its header, then the one load command that holds the ID.
+  const Program = Buffer.alloc(56);
+  Program.writeUInt32LE(0xfeedfacf, 0);
+  Program.writeUInt32LE(1, 16);
+  Program.writeUInt32LE(0x1b, 32);
+  Program.writeUInt32LE(24, 36);
+  const File = path.join(Build, 'Electron.app', 'Contents', 'MacOS', 'Electron');
+  touch(File, Program);
+  await captureLog(() =>
+    Config.hooks.packageAfterExtract(Config, Build, '45.0.0', 'darwin', 'arm64')
+  );
+  const Changed = fs.readFileSync(File);
+  assert.notDeepEqual(Changed.subarray(40), Program.subarray(40));
+  assert.deepEqual(Changed.subarray(0, 40), Program.subarray(0, 40));
+});
+
 test('packageAfterExtract fails the build rather than ship Electron without en-US', async () => {
   const { hooks } = await forgeConfig();
   const Build = tempDir('showtrak-forge-extract-bad-');
