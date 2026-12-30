@@ -57,14 +57,70 @@ fn spans(from: u32, to: u32) -> Vec<Span> {
         .collect()
 }
 
+/// The same with room for `N` weights, zero where there are fewer: all of them in one
+/// piece of memory, and every one the same work.
+struct Even<const N: usize> {
+    first: u32,
+    weights: [u16; N],
+}
+
+/// What is left of `spans` when none of them takes more than `N` out of `from`.
+fn even<const N: usize>(spans: &[Span], from: u32) -> Vec<Even<N>> {
+    let place = |span: &Span| {
+        // At the edge the empty places are in front.
+        let first = span.first.min(from - N as u32);
+        let skip = (span.first - first) as usize;
+        let mut weights = [0; N];
+        weights[skip..skip + span.weights.len()].copy_from_slice(&span.weights);
+        Even { first, weights }
+    };
+    spans.iter().map(place).collect()
+}
+
+/// The columns, by how many pixels one is made of: that decides how much of a line can
+/// be done at once.
+enum Columns {
+    /// The size stays the same.
+    Same,
+    Two(Vec<Even<2>>),
+    Four(Vec<Even<4>>),
+    Any(Vec<Span>),
+}
+
+impl Columns {
+    fn new(from: u32, to: u32) -> Columns {
+        let spans = spans(from, to);
+        match spans.iter().map(|span| span.weights.len()).max() {
+            Some(..=2) if from >= 2 => Columns::Two(even(&spans, from)),
+            Some(..=4) if from >= 4 => Columns::Four(even(&spans, from)),
+            _ => Columns::Any(spans),
+        }
+    }
+
+    /// The first pixel of the source this takes, and the one behind the last.
+    fn reach(&self, left: usize, right: usize) -> (usize, usize) {
+        let (first, last, most) = match self {
+            Columns::Same => (left as u32, right as u32 - 1, 1),
+            Columns::Two(all) => (all[left].first, all[right - 1].first, 2),
+            Columns::Four(all) => (all[left].first, all[right - 1].first, 4),
+            Columns::Any(all) => {
+                let last = &all[right - 1];
+                (all[left].first, last.first, last.weights.len())
+            }
+        };
+        (first as usize, last as usize + most)
+    }
+}
+
 pub struct Converter {
     source: (u32, u32),
     target: (u32, u32),
+    columns: Columns,
     /// Empty when the size stays the same.
-    columns: Vec<Span>,
     rows: Vec<Span>,
     sums: Vec<u16>,
-    squeezed: Vec<u8>,
+    /// One added up line, a pixel in each: see `apart`.
+    squeezed: Vec<u64>,
     lines: [Vec<u8>; 2],
 }
 
@@ -76,9 +132,9 @@ impl Converter {
             source,
             target,
             columns: if same {
-                Vec::new()
+                Columns::Same
             } else {
-                spans(source.0, target.0)
+                Columns::new(source.0, target.0)
             },
             rows: if same {
                 Vec::new()
@@ -94,6 +150,23 @@ impl Converter {
     /// Convert the part of the source that changed. `picture` is the whole source,
     /// BGRA, `stride` bytes per line.
     pub fn convert(&mut self, picture: &[u8], stride: usize, changed: Area, out: &mut Nv12) {
+        #[cfg(target_arch = "x86_64")]
+        if is_x86_feature_detected!("avx2") {
+            return unsafe { self.convert_wide(picture, stride, changed, out) };
+        }
+        self.convert_lines(picture, stride, changed, out);
+    }
+
+    /// The same, compiled for processors that take 32 bytes at a time. Most do, but
+    /// Windows 10 also runs on ones that do not.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fn convert_wide(&mut self, picture: &[u8], stride: usize, changed: Area, out: &mut Nv12) {
+        self.convert_lines(picture, stride, changed, out);
+    }
+
+    #[inline(always)]
+    fn convert_lines(&mut self, picture: &[u8], stride: usize, changed: Area, out: &mut Nv12) {
         let area = self.target_area(changed);
         if area.is_empty() {
             return;
@@ -105,7 +178,7 @@ impl Converter {
             let mut lines = std::mem::take(&mut self.lines);
             for (at, line) in lines.iter_mut().enumerate() {
                 let y = row + at as u32;
-                let bgra: &[u8] = if self.columns.is_empty() {
+                let bgra: &[u8] = if self.rows.is_empty() {
                     let start = y as usize * stride;
                     &picture[start + left * 4..start + right * 4]
                 } else {
@@ -117,7 +190,7 @@ impl Converter {
             }
             let start = row as usize / 2 * width;
             let chroma = &mut chroma[start + left..start + right];
-            if self.columns.is_empty() {
+            if self.rows.is_empty() {
                 let line = |y: usize| &picture[y * stride + left * 4..y * stride + right * 4];
                 chroma_line(line(row as usize), line(row as usize + 1), chroma);
             } else {
@@ -158,6 +231,7 @@ impl Converter {
 
     /// One output line in BGRA: the lines it covers added up first, which is where
     /// most of the work is and what the processor does many bytes of at a time.
+    #[inline(always)]
     fn scale_line(
         &mut self,
         picture: &[u8],
@@ -166,12 +240,8 @@ impl Converter {
         (left, right): (usize, usize),
         out: &mut Vec<u8>,
     ) {
-        let columns = &self.columns[left..right];
-        let (Some(start), Some(end)) = (columns.first(), columns.last()) else {
-            return;
-        };
-        let from = start.first as usize * 4;
-        let to = (end.first as usize + end.weights.len()) * 4;
+        let (first, last) = self.columns.reach(left, right);
+        let (from, to) = (first * 4, last * 4);
         let row = &self.rows[y as usize];
         self.sums.clear();
         self.sums.resize(to - from, 128);
@@ -181,34 +251,67 @@ impl Converter {
         }
         self.squeezed.clear();
         self.squeezed
-            .extend(self.sums.iter().map(|sum| (sum >> 8) as u8));
+            .extend(self.sums.as_chunks::<4>().0.iter().map(apart));
         out.clear();
-        for column in columns {
-            let first = column.first as usize * 4 - from;
-            let mut pixel = [128u32; 3];
-            let covered = self.squeezed[first..].as_chunks::<4>().0.iter();
-            for (source, weight) in covered.zip(&column.weights) {
-                for channel in 0..3 {
-                    pixel[channel] += u32::from(source[channel]) * u32::from(*weight);
+        out.resize((right - left) * 4, 0);
+        let line = &self.squeezed[..];
+        match &self.columns {
+            Columns::Same => {}
+            Columns::Two(all) => squeeze(line, first, &all[left..right], out),
+            Columns::Four(all) => squeeze(line, first, &all[left..right], out),
+            Columns::Any(all) => {
+                let pixels = out.as_chunks_mut::<4>().0;
+                for (column, out) in all[left..right].iter().zip(pixels) {
+                    let covered = &line[column.first as usize - first..];
+                    *out = mix(covered.iter().zip(&column.weights));
                 }
             }
-            out.extend_from_slice(&[
-                (pixel[0] >> 8) as u8,
-                (pixel[1] >> 8) as u8,
-                (pixel[2] >> 8) as u8,
-                0,
-            ]);
+        }
+    }
+}
+
+const LOW_BYTES: u64 = 0x00ff_00ff_00ff_00ff;
+
+/// The upper halves of a pixel's four sums, each with 16 bits to itself: a pixel then
+/// takes one multiplication instead of four.
+#[inline(always)]
+fn apart(sums: &[u16; 4]) -> u64 {
+    let [blue, green, red, rest] = sums.map(u64::from);
+    ((blue | green << 16 | red << 32 | rest << 48) >> 8) & LOW_BYTES
+}
+
+/// Pixels added up by their weights, which come to 256: no sum reaches the next one.
+#[inline(always)]
+fn mix<'a>(covered: impl Iterator<Item = (&'a u64, &'a u16)>) -> [u8; 4] {
+    let mut sums = 0x0080_0080_0080_0080;
+    for (pixel, weight) in covered {
+        sums += pixel * u64::from(*weight);
+    }
+    let whole = (sums >> 8) & LOW_BYTES;
+    let pairs = whole | whole >> 8;
+    ((pairs & 0xffff) as u32 | (pairs >> 16) as u32 & 0xffff_0000).to_le_bytes()
+}
+
+/// The second half of scaling a line. `line` starts at pixel `first` of the source.
+#[inline(always)]
+fn squeeze<const N: usize>(line: &[u64], first: usize, columns: &[Even<N>], out: &mut [u8]) {
+    for (column, out) in columns.iter().zip(out.as_chunks_mut::<4>().0) {
+        let at = column.first as usize - first;
+        if let Some(covered) = line.get(at..).and_then(|line| line.first_chunk::<N>()) {
+            *out = mix(covered.iter().zip(&column.weights));
         }
     }
 }
 
 /// 255 * 256 plus the rounding still fits.
+#[inline(always)]
 fn add_line(sums: &mut [u16], line: &[u8], weight: u16) {
     for (sum, value) in sums.iter_mut().zip(line) {
         *sum = sum.wrapping_add(u16::from(*value) * weight);
     }
 }
 
+#[inline(always)]
 fn luma_line(bgra: &[u8], out: &mut [u8]) {
     for (pixel, luma) in bgra.as_chunks::<4>().0.iter().zip(out) {
         let sum = u16::from(pixel[0]) * 16 + u16::from(pixel[1]) * 157 + u16::from(pixel[2]) * 47;
@@ -217,6 +320,7 @@ fn luma_line(bgra: &[u8], out: &mut [u8]) {
 }
 
 /// Two lines above each other, two pixels at a time, become one blue and one red.
+#[inline(always)]
 fn chroma_line(upper: &[u8], lower: &[u8], out: &mut [u8]) {
     let pairs = upper
         .as_chunks::<8>()
@@ -342,6 +446,49 @@ mod tests {
                 out.data == convert(&after, from, to).data,
                 "{from:?} {to:?}"
             );
+        }
+    }
+
+    /// Two, up to four and many pixels to one have ways of their own, and a processor
+    /// that takes 32 bytes at a time as well. What comes out has to be the plain sum.
+    #[test]
+    fn every_way_gives_the_same_picture() {
+        for (from, to) in [
+            ((64, 40), (64, 40)),
+            ((64, 40), (62, 38)),
+            ((64, 40), (32, 20)),
+            ((66, 42), (48, 30)),
+            ((64, 40), (24, 16)),
+            ((66, 42), (8, 6)),
+            ((4, 4), (2, 2)),
+        ] {
+            let picture = noise(from);
+            let across = from.0 as usize * 4;
+            let mut plain = Nv12::new(to.0, to.1);
+            let mut converter = Converter::new(from, to);
+            converter.convert_lines(&picture, across, whole(from), &mut plain);
+            assert!(
+                plain.data == convert(&picture, from, to).data,
+                "{from:?} {to:?}"
+            );
+            if from == to {
+                continue;
+            }
+            let mut line = Vec::new();
+            converter.scale_line(&picture, across, 1, (0, to.0 as usize), &mut line);
+            let row = &spans(from.1, to.1)[1];
+            for (column, pixel) in spans(from.0, to.0).iter().zip(line.as_chunks::<4>().0) {
+                for channel in 0..3 {
+                    let down = |x: usize| {
+                        let sum = row.weights.iter().zip(row.first as usize..);
+                        let at = |y: usize| u32::from(picture[y * across + x * 4 + channel]);
+                        (sum.map(|(w, y)| at(y) * u32::from(*w)).sum::<u32>() + 128) >> 8
+                    };
+                    let sum = column.weights.iter().zip(column.first as usize..);
+                    let sum = sum.map(|(w, x)| down(x) * u32::from(*w)).sum::<u32>() + 128;
+                    assert_eq!(u32::from(pixel[channel]), sum >> 8, "{from:?} {to:?}");
+                }
+            }
         }
     }
 
