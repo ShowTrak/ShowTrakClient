@@ -152,4 +152,43 @@ function stageNodePty(BuildPath, Platform, Arch) {
   return Found;
 }
 
-module.exports = { findBinary, makeHelpersExecutable, stageNodePty };
+/** Where the finished app has its resources: inside the bundle on macOS. */
+function resourcesOf(OutputPath, Platform) {
+  if (Platform !== 'darwin') return path.join(OutputPath, 'resources');
+  const Bundle = fs.readdirSync(OutputPath).find((Name) => Name.endsWith('.app'));
+  if (!Bundle) throw new Error(`Packaging aborted: there is no app in ${OutputPath}.`);
+  return path.join(OutputPath, Bundle, 'Contents', 'Resources');
+}
+
+/**
+ * Fail unless the finished app has node-pty next to its archive, whole. What was
+ * staged can still end up inside the archive, where no program can be started:
+ * the pattern in forge.config.ts (`asar.unpack`) misses a build folder with a dot
+ * folder above it, and what is left is a terminal that never opens. Answers the
+ * folder with the binaries.
+ */
+function checkPackagedNodePty(OutputPath, Platform, Arch) {
+  const Resources = resourcesOf(OutputPath, Platform);
+  const Directory = path.join(Resources, 'app.asar.unpacked', 'node_modules', 'node-pty');
+  const Missing = (File) =>
+    new Error(
+      `Packaging aborted: ${File} is missing from the finished app, so no terminal would open. ` +
+        'Is there a folder whose name starts with a dot above the build folder (TMPDIR)?'
+    );
+  // The app only looks here when this is here (src/Modules/Terminal/pty-loader.ts).
+  const Manifest = path.join(Directory, 'package.json');
+  if (!fs.existsSync(Manifest)) throw Missing(Manifest);
+  const Found = findBinary(Directory, Platform, Arch);
+  if (!Found) throw Missing(path.join(Directory, '**', binaryName(Platform)));
+  if (Platform === 'darwin') {
+    const Helper = path.join(Found, 'spawn-helper');
+    const Stat = fs.statSync(Helper, { throwIfNoEntry: false });
+    if (!Stat?.isFile()) throw Missing(Helper);
+    if ((Stat.mode & 0o111) !== 0o111) {
+      throw new Error(`Packaging aborted: ${Helper} cannot be run, so no terminal would open.`);
+    }
+  }
+  return Found;
+}
+
+module.exports = { checkPackagedNodePty, findBinary, makeHelpersExecutable, stageNodePty };

@@ -193,9 +193,12 @@ test('the packager options survive the load, including the plugin rewrite of asa
   assert.equal(Packager.osxSign, undefined, 'an unsigned build signs nothing');
   assert.equal(Packager.osxNotarize, undefined);
 
-  assert.deepEqual(Object.keys(Config.hooks).sort(), ['packageAfterCopy', 'packageAfterExtract']);
-  assert.equal(typeof Config.hooks.packageAfterCopy, 'function');
-  assert.equal(typeof Config.hooks.packageAfterExtract, 'function');
+  assert.deepEqual(Object.keys(Config.hooks).sort(), [
+    'packageAfterCopy',
+    'packageAfterExtract',
+    'postPackage',
+  ]);
+  for (const Hook of Object.values(Config.hooks)) assert.equal(typeof Hook, 'function');
 });
 
 test('the ignore list keeps the runtime and drops sources, tooling and tests', async () => {
@@ -548,4 +551,20 @@ test('macOS shows the app under its own name, not that of its executable', async
   assert.equal(fs.readFileSync(Plist, 'utf8'), names('ShowTrak Client'));
   fs.writeFileSync(Plist, '<dict></dict>');
   await assert.rejects(Hook({ buildPath: Dir, platform: 'darwin' }), /does not name the app/);
+});
+
+// ===========================================================================
+// postPackage: what must be next to the archive really is
+// ===========================================================================
+
+test('postPackage refuses a finished app without node-pty next to its archive', async () => {
+  const { hooks } = await forgeConfig();
+  const Output = tempDir('showtrak-forge-packaged-');
+  touch(path.join(Output, 'resources', 'app.asar'));
+  const Packaged = { platform: 'linux', arch: 'x64', outputPaths: [Output] };
+  await assert.rejects(hooks.postPackage(null, Packaged), /Packaging aborted: .*node-pty/);
+  const Pty = path.join(Output, 'resources', 'app.asar.unpacked', 'node_modules', 'node-pty');
+  touch(path.join(Pty, 'package.json'));
+  touch(path.join(Pty, 'build', 'Release', 'pty.node'));
+  await hooks.postPackage(null, Packaged);
 });

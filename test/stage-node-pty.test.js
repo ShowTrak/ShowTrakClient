@@ -7,7 +7,12 @@ const path = require('node:path');
 // Covers scripts/stage-node-pty.js: what the packaged app keeps of node-pty,
 // and the check that stops a client shipping without its terminal binary.
 
-const { findBinary, makeHelpersExecutable, stageNodePty } = require('../scripts/stage-node-pty');
+const {
+  checkPackagedNodePty,
+  findBinary,
+  makeHelpersExecutable,
+  stageNodePty,
+} = require('../scripts/stage-node-pty');
 
 // Why the tests that set the spawn helper's executable bit are skipped on Windows.
 const NO_EXECUTABLE_BIT =
@@ -213,4 +218,51 @@ test('the installed node-pty has a binary this script would ship for macOS and W
       `${Platform}-${Arch}`
     );
   }
+});
+
+// A finished app: what is not next to the archive is inside it, and not in here.
+function finished(t, Platform, Files) {
+  const Output = fs.mkdtempSync(path.join(os.tmpdir(), 'showtrak-packaged-pty-'));
+  t.after(() => fs.rmSync(Output, { recursive: true, force: true }));
+  const Resources =
+    Platform === 'darwin'
+      ? path.join(Output, 'ShowTrak Client.app', 'Contents', 'Resources')
+      : path.join(Output, 'resources');
+  touch(path.join(Resources, 'app.asar'));
+  const Pty = path.join(Resources, 'app.asar.unpacked', 'node_modules', 'node-pty');
+  for (const [File, Mode] of Files) touch(path.join(Pty, File), Mode);
+  return { Output, Pty };
+}
+
+test('a finished app with everything next to its archive passes', (t) => {
+  const Linux = finished(t, 'linux', [['package.json'], ['build/Release/pty.node']]);
+  assert.equal(
+    checkPackagedNodePty(Linux.Output, 'linux', 'x64'),
+    path.join(Linux.Pty, 'build', 'Release')
+  );
+  const Windows = finished(t, 'win32', [['package.json'], ['prebuilds/win32-x64/conpty.node']]);
+  checkPackagedNodePty(Windows.Output, 'win32', 'x64');
+});
+
+test(
+  'a finished macOS app needs the spawn helper, and one that can be run',
+  { skip: NO_EXECUTABLE_BIT },
+  (t) => {
+    const Binary = 'prebuilds/darwin-arm64/pty.node';
+    const Helper = 'prebuilds/darwin-arm64/spawn-helper';
+    const Check = (Files) =>
+      checkPackagedNodePty(finished(t, 'darwin', Files).Output, 'darwin', 'arm64');
+    Check([['package.json'], [Binary], [Helper, 0o755]]);
+    assert.throws(() => Check([['package.json'], [Binary]]), /spawn-helper is missing/);
+    assert.throws(
+      () => Check([['package.json'], [Binary], [Helper, 0o644]]),
+      /spawn-helper cannot be run/
+    );
+  }
+);
+
+test('a finished app with only the binary next to its archive is refused', (t) => {
+  // What a build below a dot folder comes to: another rule unpacks every `.node` file.
+  const { Output } = finished(t, 'darwin', [['prebuilds/darwin-arm64/pty.node']]);
+  assert.throws(() => checkPackagedNodePty(Output, 'darwin', 'arm64'), /package\.json is missing/);
 });

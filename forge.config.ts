@@ -326,6 +326,13 @@ const config: ForgeConfig = {
       const desktopProgram = stageNative(path.dirname(buildPath), platform, arch);
       console.log(`[forge] showtrak-desktop staged for ${platform}-${arch} (${desktopProgram})`);
     },
+    // The archive is made after that, and node-pty has to be next to it.
+    postPackage: async (_forgeConfig, { platform, arch, outputPaths }) => {
+      const { checkPackagedNodePty } = require('./scripts/stage-node-pty') as {
+        checkPackagedNodePty: (outputPath: string, platform: string, arch: string) => string;
+      };
+      for (const outputPath of outputPaths) checkPackagedNodePty(outputPath, platform, arch);
+    },
   },
 };
 
