@@ -299,3 +299,32 @@ test('a capture that fails ends the session with what it said', async (t) => {
   assert.equal(H.S.said.at(-1).type, 'bye');
   assert.match(H.exit()[0].error, /the system stopped it/);
 });
+
+test('the client hears what the connection has carried, while it grows and at the end', async (t) => {
+  const H = await start(t, { Limits: { TrafficEveryMs: 20 } });
+  await H.connected();
+  const told = () => H.Told.filter((Entry) => Entry.t === 'traffic');
+  await until(() => told().length > 0, 'the first words');
+  H.Page.say({ t: 'ready' });
+  const Data = new Uint8Array(300_000);
+  H.Page.say({ t: 'frame', Frame: { Seq: 1, Key: true, Timestamp: 1, Data } });
+  await until(() => told().at(-1).sent > 300_000, 'the picture');
+  H.say({ type: 'rate', fps: 5, padding: 'x'.repeat(50_000) });
+  await until(() => told().at(-1).received > 50_000, 'what the server says');
+
+  // Nothing more goes over it, so nothing more is said.
+  const Count = told().length;
+  await new Promise((Resolve) => setTimeout(Resolve, 100));
+  assert.equal(told().length, Count);
+
+  H.Page.say({ t: 'frame', Frame: { Seq: 2, Key: false, Timestamp: 2, Data } });
+  H.Session.End('closed');
+  await H.ended();
+  assert.ok(told().at(-1).sent > 600_000, 'the last of it is not lost');
+  assert.equal(H.Told.at(-1).t, 'exit');
+  const Totals = told().map((Entry) => Entry.sent);
+  assert.deepEqual(
+    Totals,
+    [...Totals].sort((A, B) => A - B)
+  );
+});

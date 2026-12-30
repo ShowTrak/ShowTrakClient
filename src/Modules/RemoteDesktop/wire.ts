@@ -41,7 +41,11 @@ export type ToSource =
   | { t: 'stop'; reason?: string };
 
 /** From the source of the pictures to the client. */
-export type FromSource = { t: 'connected' } | { t: 'exit'; reason?: unknown; error?: unknown };
+export type FromSource =
+  | { t: 'connected' }
+  /** What its connection has carried so far, in bytes. Once a second while that grows. */
+  | { t: 'traffic'; received: number; sent: number }
+  | { t: 'exit'; reason?: unknown; error?: unknown };
 
 /** From the capture host to the native program that says when the screen changes. */
 export type ToWatch = { t: 'watch'; bounds: Bounds };

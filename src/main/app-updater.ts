@@ -321,7 +321,7 @@ function bindElectronUpdaterHandlers(Updater: import('electron-updater').AppUpda
       total: p && p.total ? p.total : null,
     });
     // Fetched by Chromium, so the Network tab only hears of it from here.
-    NetworkUsage.AddReceived(p && p.delta ? p.delta : 0);
+    NetworkUsage.Add({ Received: p && p.delta ? p.delta : 0 });
     sendAppUpdateStatus({ state: 'downloading', percent: p && p.percent ? p.percent : 0 });
   });
   Updater.on('update-downloaded', async (info) => {

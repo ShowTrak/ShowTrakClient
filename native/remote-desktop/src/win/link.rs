@@ -23,8 +23,10 @@ use windows::Win32::Networking::WinSock::{
 };
 
 use super::system::{Event, wait_any};
+use crate::lines;
 use crate::stream::pinned;
 use crate::stream::request::Start;
+use crate::stream::traffic::Traffic;
 
 const CONNECT: Duration = Duration::from_secs(5);
 const HANDSHAKE: Duration = Duration::from_secs(10);
@@ -38,6 +40,7 @@ const MAX_MESSAGE: usize = 256 * 1024;
 struct Tls {
     session: ClientConnection,
     socket: TcpStream,
+    traffic: Traffic,
 }
 
 impl Read for Tls {
@@ -52,7 +55,10 @@ impl Read for Tls {
             }
             match self.session.reader().read(buffer) {
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-                other => return other,
+                other => {
+                    self.traffic.received += *other.as_ref().unwrap_or(&0) as u64;
+                    return other;
+                }
             }
             if self.session.read_tls(&mut self.socket)? == 0 {
                 return Err(io::ErrorKind::UnexpectedEof.into());
@@ -66,11 +72,12 @@ impl Read for Tls {
 
 impl Write for Tls {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        let taken = self.session.writer().write(buffer)?;
+        let mut taken = self.session.writer().write(buffer)?;
         if taken == 0 {
             self.flush()?;
-            return self.session.writer().write(buffer);
+            taken = self.session.writer().write(buffer)?;
         }
+        self.traffic.sent += taken as u64;
         Ok(taken)
     }
 
@@ -107,7 +114,11 @@ fn secure(start: &Start, certificate: Vec<u8>) -> Result<Tls, String> {
     let _ = socket.set_nodelay(true);
     let _ = socket.set_read_timeout(Some(HANDSHAKE));
     let _ = socket.set_write_timeout(Some(HANDSHAKE));
-    let mut tls = Tls { session, socket };
+    let mut tls = Tls {
+        session,
+        socket,
+        traffic: Traffic::default(),
+    };
     // On its own, before the token is sent: who is this?
     tls.flush().map_err(|error| {
         let pinned = error
@@ -299,6 +310,9 @@ impl Connection {
             Err(error) => lost(&error),
         };
         self.farewell(outbox, &end, &ready);
+        if let Some(line) = self.0.get_mut().traffic.last() {
+            lines::say(&line);
+        }
         end
     }
 
@@ -344,6 +358,13 @@ impl Connection {
                 settled(self.0.send(Message::Ping(Default::default())))?;
             }
             let mut next = (pinged + PING_EVERY).min(heard + SILENCE);
+            let traffic = &mut self.0.get_mut().traffic;
+            if let Some(line) = traffic.line(now) {
+                lines::say(&line);
+            }
+            if let Some(due) = traffic.due() {
+                next = next.min(due);
+            }
             if let Some(soon) = listener.unfinished() {
                 next = next.min(now + soon);
             }

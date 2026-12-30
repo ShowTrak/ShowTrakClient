@@ -73,6 +73,8 @@ export interface SourceOptions {
   Start: StartMessage;
   /** Called once, when the process has gone or was never started. */
   OnEnded: (End: SourceEnd) => void;
+  /** Bytes its connection has carried since this was last called. */
+  OnTraffic?: (Traffic: { Received: number; Sent: number }) => void;
   Log: (Message: string) => void;
   /** How long it has to end by itself once told to. */
   StopLimitMs?: number;
@@ -90,6 +92,21 @@ function ReadEnd(Message: { reason?: unknown; error?: unknown }): SourceEnd {
   return {
     Reason: typeof reason === 'string' && REASON.test(reason) ? reason : 'failed',
     Error: typeof error === 'string' && error ? error.slice(0, MAX_ERROR_CHARS) : null,
+  };
+}
+
+/** Turns the running totals a source reports into what is new since the last ones. */
+function CountTraffic(OnTraffic: NonNullable<SourceOptions['OnTraffic']>) {
+  let Received = 0;
+  let Sent = 0;
+  return (Message: { received?: unknown; sent?: unknown }): void => {
+    const { received, sent } = Message;
+    if (!Number.isSafeInteger(received) || !Number.isSafeInteger(sent)) return;
+    const In = Math.max(Received, received as number);
+    const Out = Math.max(Sent, sent as number);
+    OnTraffic({ Received: In - Received, Sent: Out - Sent });
+    Received = In;
+    Sent = Out;
   };
 }
 
@@ -158,9 +175,11 @@ export function StartSource(Options: SourceOptions): Source {
   });
   // It can be gone before what was last said to it has arrived.
   Child.stdin?.on('error', () => {});
+  const Count = CountTraffic(Options.OnTraffic ?? (() => {}));
   Child.stdout?.on(
     'data',
     CreateLineReader((Message) => {
+      if (Message.t === 'traffic') Count(Message as { received?: unknown; sent?: unknown });
       if (Message.t !== 'exit') return;
       Said = ReadEnd(Message as { reason?: unknown; error?: unknown });
     })

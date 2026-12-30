@@ -183,3 +183,18 @@ test("Chromium's own chatter stays out of the log, the capture host's words do n
   // The native program has nothing but its own words, so all of them are kept.
   assert.deepEqual(Logged, ['[123:ERROR:gpu.cc] something', 'input: gone']);
 });
+
+test('the totals it reports come out as what is new, and nonsense as nothing', async (t) => {
+  const Traffic = [];
+  const H = start(
+    t,
+    `for (const [received, sent] of [[10, 1000], [10, 4000], ['9', 5000], [5, -1], [30, 4500]])
+       say({ t: 'traffic', received, sent });
+     say({ t: 'exit', reason: 'closed' });`,
+    { OnTraffic: (New) => Traffic.push(New) }
+  );
+  await H.Ended;
+  const total = (Way) => Traffic.reduce((Sum, New) => Sum + New[Way], 0);
+  assert.deepEqual([total('Received'), total('Sent')], [30, 4500]);
+  assert.ok(Traffic.every((New) => New.Received >= 0 && New.Sent >= 0));
+});

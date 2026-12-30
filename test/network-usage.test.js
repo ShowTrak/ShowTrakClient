@@ -2,10 +2,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
+const https = require('node:https');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { on, once } = require('node:events');
+const { AcceptFileStream, DialFileStream } = require('@showtrak/protocol/file-transfer');
+const { createSelfSigned } = require('./helpers/self-signed');
 
 // What ShowTrak Client counts as its own traffic (src/Modules/NetworkUsage),
 // against real connections: the counts are Node's, and which connections are
@@ -79,6 +82,42 @@ test('fetch and http are counted, whoever opened the connection', async (t) => {
   assert.ok(Got.Received > 20_000 && Got.Received < 21_000, String(Got.Received));
 });
 
+test('the encrypted connection of a file transfer is counted, both ways', async (t) => {
+  const Bytes = 5_000_000;
+  const { PrivateKey: key, Certificate: cert } = createSelfSigned();
+  const Server = https.createServer({ key, cert });
+  Server.on('upgrade', (_Request, Socket, Head) => {
+    const Stream = AcceptFileStream(Socket, Head);
+    Stream.on('error', () => {});
+    let Got = 0;
+    // Sends back twice what it is sent.
+    Stream.on('data', (Data) => {
+      Got += Data.length;
+      if (Got === Bytes) Stream.write(Buffer.alloc(Bytes * 2));
+    });
+  });
+  const { port: Port } = await listen(t, Server, 0, '127.0.0.1');
+  const Usage = await moved(async () => {
+    const Tls = { rejectUnauthorized: false };
+    const Stream = await DialFileStream({
+      Address: '127.0.0.1',
+      Port,
+      Token: 'ab'.repeat(32),
+      Tls,
+    });
+    Stream.write(Buffer.alloc(Bytes));
+    let Got = 0;
+    for await (const [Data] of on(Stream, 'data')) {
+      Got += Data.length;
+      if (Got === Bytes * 2) break;
+    }
+    Stream.destroy();
+  });
+  const near = (Value, Wanted) => Value >= Wanted && Value < Wanted * 1.02;
+  assert.ok(near(Usage.Sent, Bytes), String(Usage.Sent));
+  assert.ok(near(Usage.Received, Bytes * 2), String(Usage.Received));
+});
+
 test('a pipe on this machine is not network traffic', async (t) => {
   const Folder = fs.mkdtempSync(path.join(os.tmpdir(), 'st-usage-'));
   t.after(() => fs.rmSync(Folder, { recursive: true, force: true }));
@@ -114,10 +153,13 @@ test('a connection cut off with data still queued: the total neither drops nor s
   assert.deepEqual(await moved(() => exchange(Next)), { Received: 3000, Sent: 1000 });
 });
 
-test('an app update downloaded by Chromium is added, and nonsense is not', async () => {
-  assert.deepEqual(await moved(() => Manager.AddReceived(4096)), { Received: 4096, Sent: 0 });
+test('what another process carried is added, and nonsense is not', async () => {
+  assert.deepEqual(await moved(() => Manager.Add({ Received: 4096 })), { Received: 4096, Sent: 0 });
+  const Both = { Received: 10, Sent: 20 };
+  assert.deepEqual(await moved(() => Manager.Add(Both)), Both);
   for (const Bad of [0, -5, Number.NaN, Infinity]) {
-    assert.deepEqual(await moved(() => Manager.AddReceived(Bad)), { Received: 0, Sent: 0 });
+    const Nothing = await moved(() => Manager.Add({ Received: Bad, Sent: Bad }));
+    assert.deepEqual(Nothing, { Received: 0, Sent: 0 });
   }
 });
 

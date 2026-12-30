@@ -43,6 +43,7 @@ import { Manager as AppDataManager } from '../AppData';
 import { Manager as BroadcastManager } from '../Broadcast';
 import { FindDisplay, SessionIDOf } from '../DisplayMonitor/screen-number';
 import { CreateLogger } from '../Logger';
+import { Manager as NetworkUsage } from '../NetworkUsage';
 import { Manager as ServerTrust } from '../ServerTrust';
 import { ErrorMessage, type Unverified } from '../Utils';
 import { ReadTextFileSync, ReplaceFileSync } from '../Utils/held-files';
@@ -174,7 +175,14 @@ function Launch(Start: StartMessage, OnEnded: (End: SourceEnd) => void): Source 
     NoSandbox: process.argv.includes('--no-sandbox'),
   });
   if (!Command) throw new Error('The program that shows the screen is missing');
-  return StartSource({ Command, Start, OnEnded, Log: (Message) => Logger.log(Message) });
+  return StartSource({
+    Command,
+    Start,
+    OnEnded,
+    // Its connection is its own: the config window's Network tab would not see it.
+    OnTraffic: (Traffic) => NetworkUsage.Add(Traffic),
+    Log: (Message) => Logger.log(Message),
+  });
 }
 
 async function ChangeService(Step: () => Promise<void>): Promise<RemoteDesktopStatus> {

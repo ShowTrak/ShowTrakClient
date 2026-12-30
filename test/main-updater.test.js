@@ -73,7 +73,7 @@ function buildMocks({
     },
     'electron-updater': electronUpdaterMock,
     '../Modules/Logger': { CreateLogger: () => silentLogger },
-    '../Modules/NetworkUsage': { Manager: { AddReceived: (bytes) => downloads.push(bytes) } },
+    '../Modules/NetworkUsage': { Manager: { Add: ({ Received }) => downloads.push(Received) } },
     '../Modules/UpdateChannel': { Manager: { Get: () => channel } },
     '../Modules/Config': { Config: { Application: { Version: version, Name: 'ShowTrak Client' } } },
     './renderer-bus': {

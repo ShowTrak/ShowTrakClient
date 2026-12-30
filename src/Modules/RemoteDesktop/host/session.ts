@@ -5,6 +5,7 @@
 //
 // It ends once, for whichever reason comes first: the server, the client, the
 // connection, or the pictures.
+import type { Socket as Connection } from 'net';
 import WebSocket from 'ws';
 
 import type {
@@ -39,6 +40,8 @@ export interface Limits {
   SilenceMs: number;
   /** For the last words to leave. */
   GoodbyeMs: number;
+  /** How often the client hears what the connection has carried. */
+  TrafficEveryMs: number;
 }
 
 const LIMITS: Limits = {
@@ -47,6 +50,7 @@ const LIMITS: Limits = {
   PingEveryMs: 5_000,
   SilenceMs: 15_000,
   GoodbyeMs: 700,
+  TrafficEveryMs: 1_000,
 };
 
 /** Where the pictures come from: a page that is told things and answers. */
@@ -104,6 +108,9 @@ export class HostSession {
   private readonly Connecting: NodeJS.Timeout;
   private Silence: NodeJS.Timeout | null = null;
   private FirstPicture: NodeJS.Timeout | null = null;
+  private Connection: Connection | null = null;
+  private Traffic: NodeJS.Timeout | null = null;
+  private Told = { received: 0, sent: 0 };
 
   constructor(Options: SessionOptions) {
     const { Start } = Options;
@@ -141,6 +148,7 @@ export class HostSession {
     clearTimeout(this.Connecting);
     if (this.Silence) clearInterval(this.Silence);
     if (this.FirstPicture) clearTimeout(this.FirstPicture);
+    if (this.Traffic) clearInterval(this.Traffic);
     const LetGo = this.Control.End();
     this.Picture.Close();
     let Finished = false;
@@ -148,6 +156,7 @@ export class HostSession {
       if (Finished) return;
       Finished = true;
       clearTimeout(Goodbye);
+      this.TellTraffic();
       this.Socket.terminate();
       this.Options.Tell({ t: 'exit', reason: Reason, error: Why });
       // Not before: with this process gone, nobody could stop that one any more.
@@ -167,6 +176,16 @@ export class HostSession {
     if (this.Socket.readyState === WebSocket.OPEN) this.Socket.send(JSON.stringify(Message));
   }
 
+  /** What the connection has carried, if that is more than was last told. */
+  private TellTraffic(): void {
+    if (!this.Connection) return;
+    const received = Math.max(this.Told.received, this.Connection.bytesRead);
+    const sent = Math.max(this.Told.sent, this.Connection.bytesWritten);
+    if (received === this.Told.received && sent === this.Told.sent) return;
+    this.Told = { received, sent };
+    this.Options.Tell({ t: 'traffic', received, sent });
+  }
+
   // --- The connection ------------------------------------------------------------
 
   private Listen(): void {
@@ -176,6 +195,7 @@ export class HostSession {
     };
     Socket.on('ping', Heard);
     Socket.on('pong', Heard);
+    Socket.on('upgrade', (Response) => (this.Connection = Response.socket));
     Socket.on('open', () => this.OnOpen());
     Socket.on('message', (Data, IsBinary) => {
       Heard();
@@ -204,6 +224,7 @@ export class HostSession {
     clearTimeout(this.Connecting);
     this.HeardAt = Date.now();
     this.Options.Tell({ t: 'connected' });
+    this.Traffic = setInterval(() => this.TellTraffic(), this.Limits.TrafficEveryMs);
     this.ShowOpen();
     this.FirstPicture = setTimeout(
       () => this.End('failed', 'The screen gave no picture'),
