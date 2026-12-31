@@ -18,7 +18,7 @@
     "package": "electron-forge package",
     "publish": "node scripts/publish-release.js",
     "lint": "eslint",
-    "pretest": "npm run build && npm run build:test-renderer",
+    "pretest": "install-electron && npm run build && npm run build:test-renderer",
     "test": "node scripts/run-tests.js",
     "pretest:coverage": "npm run build && npm run build:test-renderer",
     "test:coverage": "c8 --all --include=dist/Modules/**/*.js --include=dist/*.js --include=dist/main/**/*.js --include=dist-test/UI/js/app/**/*.js --reporter=text --reporter=text-summary --reporter=lcov node scripts/run-tests.js",

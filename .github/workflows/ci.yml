@@ -56,7 +56,7 @@ jobs:
       # The tests themselves run in the `test` job below, on every platform. This
       # job only builds what the coverage run needs: dist/ and dist-test/.
       - name: Build
-        run: npm run build && npm run build:test-renderer
+        run: npx --no install-electron && npm run build && npm run build:test-renderer
 
       # Reported, never enforced. There is deliberately no coverage threshold
       # here - the number is published so a drop is visible in the PR, not used
