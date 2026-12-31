@@ -207,7 +207,10 @@ test('main process recovery re-discovers server and updates saved endpoint', asy
     },
   });
 
-  await waitForTick(50);
+  // However long the machine takes, up to five seconds: a fixed wait was too short on a busy one.
+  for (let i = 0; i < 500 && !(initCalls.length >= 2 && profileUpdates.length); i++) {
+    await waitForTick(10);
+  }
 
   assert.equal(initCalls.length >= 2, true);
   assert.deepEqual(initCalls[0], ['client-uuid', '10.0.0.10', 3000]);
