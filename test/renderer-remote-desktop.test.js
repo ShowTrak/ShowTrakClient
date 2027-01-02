@@ -5,14 +5,16 @@ const path = require('node:path');
 // Covers the plain parts of Remote Desktop's pages: what the Access tab shows
 // (lib/remote-desktop-model.ts), when the capture page compresses a picture
 // (lib/remote-desktop-pacer.ts), when it looks at the screen less often
-// (lib/remote-desktop-rest.ts), and which pictures it compares
-// (lib/remote-desktop-compare.ts).
+// (lib/remote-desktop-rest.ts), which pictures it compares
+// (lib/remote-desktop-compare.ts), and when it compresses them as a film
+// (lib/remote-desktop-content.ts).
 
 const LIB = path.join(__dirname, '..', 'dist-test', 'UI', 'js', 'app', 'lib');
 const { GetRemoteDesktopModel } = require(path.join(LIB, 'remote-desktop-model.js'));
 const { Pacer, SamePixels, SETTLE_AT_MS } = require(path.join(LIB, 'remote-desktop-pacer.js'));
 const { Comparing, FILM_AFTER, LOOK_EVERY } = require(path.join(LIB, 'remote-desktop-compare.js'));
 const { Rest, STILL_MS } = require(path.join(LIB, 'remote-desktop-rest.js'));
+const { Content, ...Film } = require(path.join(LIB, 'remote-desktop-content.js'));
 
 // ---- The Access tab ---------------------------------------------------------------
 
@@ -381,4 +383,74 @@ test('typing and a slow animation are compared all the time', () => {
   const Compared = new Comparing();
   const Pictures = Array.from({ length: 200 }, (_, Index) => Index % 5 === 0);
   assert.ok(looks(Compared, Pictures).every((Look) => Look === 'compare'));
+});
+
+// ---- Text or a film ---------------------------------------------------------------
+
+/** One at 3 Mbit/s and 20 pictures a second: 18 750 bytes for each. */
+const shown = (Bitrate = 3_000_000) => {
+  const Of = new Content();
+  Of.Configure(Bitrate, 20);
+  return Of;
+};
+/** How many pictures of this size it takes for a film, up to a minute of them. */
+const picturesUntilFilm = (Of, Bytes) => {
+  for (let Count = 1; Count <= 1200; Count += 1)
+    if (Of.NoteOutput(Bytes(Count), false)) return Count;
+  return null;
+};
+
+test('a film is one when picture after picture needs all there is for it', () => {
+  const Of = shown();
+  assert.equal(Of.Hint, 'text');
+  assert.equal(
+    picturesUntilFilm(Of, () => 18_000),
+    Film.FILM_AFTER
+  );
+  assert.equal(Of.Hint, 'motion');
+  assert.equal(Of.NoteOutput(18_000, false), false, 'said once');
+});
+
+test('a film with a picture now and then that repeats is still one', () => {
+  const Took = picturesUntilFilm(shown(), (Count) => (Count % 5 ? 18_000 : 200));
+  assert.ok(Took && Took < 20 * 5, String(Took));
+});
+
+test('a page that scrolls is not, nor is a whole new picture now and then', () => {
+  assert.equal(
+    picturesUntilFilm(shown(), () => 9_000),
+    null
+  );
+  assert.equal(
+    picturesUntilFilm(shown(), (Count) => (Count % 10 ? 500 : 60_000)),
+    null
+  );
+  const Of = shown();
+  for (let Count = 0; Count < 100; Count += 1) assert.equal(Of.NoteOutput(60_000, true), false);
+});
+
+test('once the screen is still it is text again', () => {
+  const Of = shown();
+  picturesUntilFilm(Of, () => 18_000);
+  assert.equal(Of.NoteSame(1000), false);
+  Of.NoteChange();
+  assert.equal(Of.NoteSame(1900), false);
+  assert.equal(Of.NoteSame(1900 + Film.STILL_MS - 1), false, 'it moved since');
+  assert.equal(Of.NoteSame(1900 + Film.STILL_MS), true);
+  assert.equal(Of.Hint, 'text');
+  assert.equal(Of.NoteSame(9000), false, 'said once');
+});
+
+test('on a slow link it stays text, also when a film was playing before', () => {
+  const Of = shown(Film.FILM_FROM_BPS - 1);
+  assert.equal(
+    picturesUntilFilm(Of, () => 1_000_000),
+    null
+  );
+  const Before = shown();
+  picturesUntilFilm(Before, () => 18_000);
+  Before.Configure(8_000_000, 30);
+  assert.equal(Before.Hint, 'motion', 'a better preset changes nothing about what is shown');
+  Before.Configure(800_000, 10);
+  assert.equal(Before.Hint, 'text');
 });

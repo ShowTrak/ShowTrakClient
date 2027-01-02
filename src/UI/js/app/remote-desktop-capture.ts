@@ -1,6 +1,7 @@
 /**
  * @fileoverview
- * The hidden page of the Remote Desktop capture host (macOS, Linux on X11):
+ * The hidden page of the Remote Desktop capture host (Linux on X11, and macOS where
+ * the native program is missing):
  * captures one monitor and compresses it, and hands each frame to the main
  * process, which holds the connection to the server.
  *
@@ -16,11 +17,13 @@
 import type { CaptureSettings, ToCapturePage } from '../../types/remote-desktop-capture';
 import { Pacer, SamePixels } from './lib/remote-desktop-pacer';
 import { Comparing } from './lib/remote-desktop-compare';
+import { Content } from './lib/remote-desktop-content';
 import { Rest, REST_FPS, type RestStep } from './lib/remote-desktop-rest';
 
 const API = window.RemoteDesktopCaptureAPI!;
 const Pace = new Pacer();
 const Resting = new Rest();
+const Shown = new Content();
 const IsMac = navigator.userAgent.includes('Macintosh');
 
 let Settings: CaptureSettings | null = null;
@@ -48,6 +51,8 @@ const NEW_SIZE_MS = 500;
 /** A hardware encoder has had a frame this long: time to ask whether it is coming. */
 const LEFT_OUT_MS = 100;
 let Stopped = false;
+/** What was last said about the stream (SayConfigured). */
+let Said = '';
 let LastTimestamp = 0;
 /** No more pictures a second than this for now, if anything. */
 let Limit: number | null = null;
@@ -113,8 +118,7 @@ function ConfigFor(For: CaptureSettings, Acceleration: HardwareAcceleration): Vi
     // A ceiling that is kept: the variable mode puts quality before it.
     bitrateMode: 'constant',
     latencyMode: 'realtime',
-    // Text and flat colour, not film.
-    contentHint: 'text',
+    contentHint: Shown.Hint,
     hardwareAcceleration: Acceleration,
     // Annex B: every key frame then carries what decoding needs to start.
     avc: { format: 'annexb' },
@@ -151,6 +155,7 @@ function OnChunk(Chunk: EncodedVideoChunk): void {
     Frame: { Seq, Key: Chunk.type === 'key', Timestamp: Chunk.timestamp, Data },
   });
   Count({ Sent: 1, EncodeMs: performance.now() - At });
+  if (!Hardware && Shown.NoteOutput(Data.byteLength, Chunk.type === 'key')) Reconfigure();
   if (!Started) {
     Started = true;
     if (Settings && (Limit !== null || Settings.Fps < START_FPS)) SetRate(Settings);
@@ -202,6 +207,11 @@ function OnEncoderError(Err: DOMException): void {
   if (Settings) void Apply(Settings);
 }
 
+/** The same settings, with what has changed beside them. */
+function Reconfigure(): void {
+  if (Settings) void Apply({ ...Settings });
+}
+
 /** Set the encoder for these settings, and say so before its first frame. */
 async function Apply(Next: CaptureSettings): Promise<void> {
   Settings = Next;
@@ -216,6 +226,7 @@ async function Apply(Next: CaptureSettings): Promise<void> {
       Resting.Reset(performance.now());
       const Capturing = CaptureAs(Wanted);
       Capturing.catch(() => {});
+      Shown.Configure(Wanted.Bitrate, Wanted.Fps);
       const Config = await PickConfig(Wanted);
       if (Encoder?.state === 'configured') await Encoder.flush().catch(() => {});
       Encoder ??= new VideoEncoder({ output: OnChunk, error: OnEncoderError });
@@ -226,16 +237,7 @@ async function Apply(Next: CaptureSettings): Promise<void> {
       SubmittedAt.clear();
       Pace.Configure(Wanted.MaxUnacknowledged, Wanted.Fps, Wanted.Bitrate);
       NewSizeUntil = performance.now() + NEW_SIZE_MS;
-      API.Send({
-        t: 'configured',
-        Configured: {
-          Codec: Wanted.Codec,
-          Width: Wanted.Width,
-          Height: Wanted.Height,
-          Encoder: EncoderName(),
-          Hardware,
-        },
-      });
+      SayConfigured(Wanted);
       Done = Wanted;
     }
   } catch (Err) {
@@ -243,6 +245,15 @@ async function Apply(Next: CaptureSettings): Promise<void> {
   }
   Changing = false;
   Pump();
+}
+
+/** What is sent from here on, if that is not what was said last. */
+function SayConfigured({ Codec, Width, Height }: CaptureSettings): void {
+  const Configured = { Codec, Width, Height, Encoder: EncoderName(), Hardware };
+  const Words = JSON.stringify(Configured);
+  if (Words === Said) return;
+  Said = Words;
+  API.Send({ t: 'configured', Configured });
 }
 
 function EncoderName(): string {
@@ -363,9 +374,16 @@ async function ReadPictures(Captured: MediaStreamTrack): Promise<void> {
       }
       if (Stopped || (Same && Latest)) {
         Picture.close();
-        TakeRest(Resting.NoteSame(performance.now()));
+        const Now = performance.now();
+        TakeRest(Resting.NoteSame(Now));
+        if (Shown.NoteSame(Now)) {
+          // Once more from the start, and made crisp.
+          Pace.NoteChange(Now);
+          Reconfigure();
+        }
         continue;
       }
+      Shown.NoteChange();
       TakeRest(Resting.NoteChange(performance.now()));
       if (Look !== 'skip') [Seen, Spare] = [Spare, Seen];
       Latest?.close();
@@ -392,8 +410,11 @@ function SetLimit(Fps: number | null): void {
 // ---- The main process -----------------------------------------------------------
 
 function OnMessage(Message: ToCapturePage): void {
-  if (Message.t === 'settings') void Apply(Message.Settings);
-  else if (Message.t === 'stop') Stop();
+  if (Message.t === 'settings') {
+    // Another preset is always answered, also when nothing it says is another.
+    Said = '';
+    void Apply(Message.Settings);
+  } else if (Message.t === 'stop') Stop();
   else {
     if (Message.t === 'open') Open = true;
     else if (Message.t === 'keyframe') Pace.WantKey();
