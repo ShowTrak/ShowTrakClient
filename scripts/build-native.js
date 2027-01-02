@@ -145,6 +145,13 @@ function placePrograms(Source, Directory, Platform, Arch) {
         `Packaging aborted: ${From} is ${Found ? `for ${Found}` : 'not a program'}, not for ${Platform}-${Arch}.`
       );
     }
+    // Built for a macOS too old to have all it uses: it would look for the rest beside
+    // itself, where nothing is, and not start (native/remote-desktop/.cargo/config.toml).
+    if (Platform === 'darwin' && fs.readFileSync(File).includes('@rpath/')) {
+      throw new Error(
+        `Packaging aborted: ${From} needs a library that is not part of macOS, so it would not start.`
+      );
+    }
     return File;
   });
   fs.writeFileSync(path.join(Directory, VERSION_NOTE), `${JSON.stringify(versionNote())}\n`);

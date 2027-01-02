@@ -102,6 +102,14 @@ pub fn text(units: &[u16]) -> String {
 }
 
 impl Card {
+    /// Whether this is the one that was opened.
+    pub fn is(&self, adapter: &IDXGIAdapter1) -> bool {
+        unsafe { adapter.GetDesc1() }.is_ok_and(|desc| {
+            (desc.AdapterLuid.LowPart, desc.AdapterLuid.HighPart)
+                == (self.luid.LowPart, self.luid.HighPart)
+        })
+    }
+
     pub fn open(adapter: &IDXGIAdapter1) -> Result<Card, String> {
         let create = system_function!("d3d11.dll", "D3D11CreateDevice", CreateDevice)?;
         let desc = unsafe { adapter.GetDesc1() }.map_err(failed("cannot read a graphics card"))?;
@@ -368,6 +376,11 @@ impl Duplication {
             });
         }
         Ok(true)
+    }
+
+    /// Whether the last answer of `next` was a picture, which is kept until the next call.
+    pub fn held(&self) -> bool {
+        self.held
     }
 
     fn release(&mut self) {

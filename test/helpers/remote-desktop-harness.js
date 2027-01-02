@@ -60,6 +60,7 @@ function loadRemoteDesktop(t, { machine = {}, mocks = {}, startSource = null } =
   const Logged = [];
   const Sources = [];
   const Captures = [];
+  const Programs = [];
   const Watchers = new Set();
   const StartSource =
     startSource ??
@@ -109,6 +110,18 @@ function loadRemoteDesktop(t, { machine = {}, mocks = {}, startSource = null } =
       }),
       StartSource,
     },
+    './still-program': {
+      CreateStillProgram: () => {
+        const Program = { asked: [], ended: 0, End: () => (Program.ended += 1) };
+        // Null is what it answers where it cannot: unless a test says so, here.
+        Program.Take = async (Ask) => {
+          Program.asked.push(Ask);
+          return World.Program ? World.Program(Ask) : null;
+        };
+        Programs.push(Program);
+        return Program;
+      },
+    },
     electron: {
       desktopCapturer: {
         getSources: async (Options) => {
@@ -143,6 +156,7 @@ function loadRemoteDesktop(t, { machine = {}, mocks = {}, startSource = null } =
     Logged,
     Sources,
     Captures,
+    Programs,
     Exits,
     Sink: { Exit: (...Args) => Exits.push(Args) },
     /** Electron saying that something about the monitors changed. */

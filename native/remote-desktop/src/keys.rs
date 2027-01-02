@@ -44,6 +44,12 @@ pub enum Modifier {
     Meta,
 }
 
+/// Every key there is.
+#[cfg(target_os = "macos")]
+pub fn all() -> impl Iterator<Item = &'static Key> {
+    KEYS.iter()
+}
+
 pub fn find(code: &str) -> Option<&'static Key> {
     // Chromium calls the Windows and Command keys Meta; Firefox once said OS.
     let code = match code {

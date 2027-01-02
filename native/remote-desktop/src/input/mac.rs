@@ -37,6 +37,50 @@ const LAST_EVENTS: Duration = Duration::from_millis(50);
 unsafe extern "C" {
     /// Whether events may be posted. Only reads, unlike `CGRequestPostEventAccess`.
     safe fn CGPreflightPostEventAccess() -> bool;
+    safe fn CGEventSourceKeyState(state: CGEventSourceStateID, key: u16) -> bool;
+    safe fn CGEventSourceButtonState(state: CGEventSourceStateID, button: u32) -> bool;
+}
+
+/// Whether macOS lets this press keys and move the pointer. Only reads.
+pub fn is_allowed() -> bool {
+    CGPreflightPostEventAccess()
+}
+
+/// `release`: let go of everything that is down, for after a session that was cut off
+/// before it could do so itself. What somebody at the machine holds down at that moment
+/// goes up as well, which beats a Command key that is stuck.
+pub fn release() -> Result<(), String> {
+    let nowhere = Bounds {
+        x: 0.0,
+        y: 0.0,
+        width: 1.0,
+        height: 1.0,
+    };
+    let mut mac = Mac::open(nowhere, Stop::default())?;
+    // Where the pointer is: letting go of a button must not move it.
+    mac.at = CGEvent::new(mac.source.clone())
+        .ok()
+        .map(|event| event.location());
+    let now = CGEventSourceStateID::HIDSystemState;
+    let buttons = [
+        (Button::Left, 0),
+        (Button::Right, 1),
+        (Button::Middle, 2),
+        (Button::Back, 3),
+        (Button::Forward, 4),
+    ];
+    for (button, _) in buttons
+        .into_iter()
+        .filter(|(_, number)| CGEventSourceButtonState(now, *number))
+    {
+        mac.button(button, false);
+    }
+    // Caps Lock is on or off, not up or down.
+    let keys = keys::all().filter(|key| key.mac != keys::NONE && key.code != "CapsLock");
+    for key in keys.filter(|key| CGEventSourceKeyState(now, key.mac)) {
+        mac.keyboard(key.mac, false, false);
+    }
+    Ok(())
 }
 
 pub struct Mac {
@@ -58,7 +102,7 @@ pub struct Mac {
 
 impl Mac {
     pub fn open(bounds: Bounds, stop: Stop) -> Result<Mac, String> {
-        if !CGPreflightPostEventAccess() {
+        if !is_allowed() {
             return Err("macOS does not allow input: Accessibility has not been given".into());
         }
         let post = Box::new(|event: CGEvent| event.post(CGEventTapLocation::HID));

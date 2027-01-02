@@ -130,14 +130,17 @@ The contract with the server is `docs/remote-desktop.md` in ShowTrak-Protocol.
   It is loaded at start, so it stays light: anything a session needs is loaded when one opens.
   `test/remote-desktop-idle.test.js` fails when that slips.
 - The pictures come from a process of their own, which connects to the server by itself and
-  ends with the session. On macOS and Linux (X11) that is this same app started with
-  `--remote-desktop-host` (`src/remote-desktop-host-main.ts`, `src/Modules/RemoteDesktop/host/`).
-  On Windows it is the native program.
+  ends with the session. On Windows and macOS that is the native program. On Linux (X11) it is
+  this same app started with `--remote-desktop-host` (`src/remote-desktop-host-main.ts`,
+  `src/Modules/RemoteDesktop/host/`), and so it is on a Mac without the native program.
 - `native/remote-desktop/` is that program, `showtrak-desktop`, written in Rust. It replays
-  mouse and keyboard on every system. On Windows it captures the screen as well, and can be
-  installed as a service to reach the lock screen and administrator prompts. On Linux it also
-  says when a still screen changes, so the capture can rest until then
+  mouse and keyboard on every system. On Windows and macOS it captures the screen as well. On
+  Windows it can be installed as a service to reach the lock screen and administrator prompts.
+  On Linux it also says when a still screen changes, so the capture can rest until then
   (`src/UI/js/app/lib/remote-desktop-rest.ts`); without it the capture just never rests.
+- The small pictures of the server's Multiview window come from `showtrak-desktop stills`
+  (`still-program.ts`), which captures nothing while nothing on the screen has changed.
+  Wherever the program is missing or cannot, Electron takes them (`still.ts`).
 - It starts switched off on macOS and Windows (`DEFAULT_MODES` in `availability.ts`), where
   somebody has to approve something at the machine first. The config window leads them through
   that, one step at a time (`src/UI/js/app/remote-desktop-setup.ts`). macOS can have the app

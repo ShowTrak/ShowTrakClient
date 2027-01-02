@@ -55,8 +55,10 @@ test('which program is started, per system', () => {
   });
   assert.deepEqual(CommandFor({ ...Options, UseService: true }).Args, ['session', '--service']);
   assert.equal(CommandFor({ ...Options, Program: null }), null);
-  for (const Platform of ['darwin', 'linux']) {
-    assert.deepEqual(CommandFor({ ...Options, Platform }), {
+  assert.deepEqual(CommandFor({ ...Options, Platform: 'darwin' }), CommandFor(Options));
+  // Linux, and a Mac without the program: this app once more.
+  for (const Other of [{ Platform: 'linux' }, { Platform: 'darwin', Program: null }]) {
+    assert.deepEqual(CommandFor({ ...Options, ...Other }), {
       File: '/app/showtrak-client',
       Args: ['--remote-desktop-host'],
     });

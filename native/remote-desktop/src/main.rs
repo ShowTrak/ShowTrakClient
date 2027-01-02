@@ -8,11 +8,15 @@
 // nothing may ever show on the screen. Pipes work the same either way.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(target_os = "linux")]
+mod damage;
 mod files;
 mod input;
 mod keys;
 mod lines;
-#[cfg(any(windows, test))]
+#[cfg(target_os = "macos")]
+mod mac;
+mod stills;
 mod stream;
 #[cfg(target_os = "linux")]
 mod watch;
@@ -20,12 +24,12 @@ mod watch;
 mod win;
 
 #[cfg(target_os = "linux")]
-const USAGE: &str = "usage: showtrak-desktop input | watch | files | version";
-#[cfg(not(any(windows, target_os = "linux")))]
-const USAGE: &str = "usage: showtrak-desktop input | files | version";
+const USAGE: &str = "usage: showtrak-desktop input | watch | stills | files | version";
+#[cfg(target_os = "macos")]
+const USAGE: &str = "usage: showtrak-desktop session | release | input | stills | files | version";
 #[cfg(windows)]
 const USAGE: &str =
-    "usage: showtrak-desktop session [--service] | release | probe | files | version
+    "usage: showtrak-desktop session [--service] | release | stills | probe | files | version
        showtrak-desktop service status | uninstall
        showtrak-desktop service install --certificate-file <pem> --user <sid>";
 
@@ -60,8 +64,13 @@ fn main() {
         ["input"] => input::run::run(input::x11::X11::open),
         #[cfg(target_os = "linux")]
         ["watch"] => watch::main(),
+        ["stills"] => stills::main(),
         #[cfg(target_os = "macos")]
         ["input"] => input::run::run(input::mac::Mac::open),
+        #[cfg(target_os = "macos")]
+        ["session"] => mac::session::main(),
+        #[cfg(target_os = "macos")]
+        ["release"] => input::mac::release(),
         #[cfg(windows)]
         ["session"] => win::session::main(false),
         #[cfg(windows)]

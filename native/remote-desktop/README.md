@@ -2,17 +2,20 @@
 
 The part of Remote Desktop that Electron cannot be, as one small program:
 
-- **Windows:** the whole picture source. It captures the screen, compresses it, sends
-  it to ShowTrak Server and replays the mouse and keyboard that come back. An optional
-  service does the same on UAC prompts and the lock screen.
-- **macOS and Linux (X11):** only the mouse and keyboard. Electron does the picture. On
-  Linux it also says when a still screen changes, so that the picture can rest.
+- **Windows and macOS:** the whole picture source. It captures the screen, compresses it,
+  sends it to ShowTrak Server and replays the mouse and keyboard that come back. On Windows
+  an optional service does the same on UAC prompts and the lock screen.
+- **Linux (X11):** only the mouse and keyboard. Electron does the picture. It also says when
+  a still screen changes, so that the picture can rest.
+
+On every system it takes the small pictures of the server's Multiview window as well.
 
 It is also what the Files tab works with on every system: listing, copying, moving and
 deleting files (`src/files`).
 
-It is started for a session and ends with it. Nothing of it runs in between, and it
-never shows anything on the screen.
+It is started for a session and ends with it. For small pictures it is started with the
+first one, and ends a minute and a half after the last. Nothing of it runs in between, and
+it never shows anything on the screen.
 
 The crate has a second program, for Windows only: [`showtrak-reader`](#showtrak-reader),
 which does run all the time.
@@ -22,19 +25,20 @@ The messages are described in `docs/remote-desktop.md` of ShowTrak-Protocol, tho
 
 ## Commands
 
-| Command                                                 | System       | What it does                                       |
-| ------------------------------------------------------- | ------------ | -------------------------------------------------- |
-| `input`                                                 | macOS, Linux | Replays input from standard input                  |
-| `watch`                                                 | Linux        | Says when something changes on a monitor           |
-| `files`                                                 | all          | Lists and changes files, until its input ends      |
-| `session`                                               | Windows      | One session, as the signed-in user                 |
-| `session --service`                                     | Windows      | The same, run by the desktop service               |
-| `service status`                                        | Windows      | One JSON line. Needs no rights                     |
-| `service install --certificate-file <pem> --user <sid>` | Windows      | Needs an administrator. Also updates an old one    |
-| `service uninstall`                                     | Windows      | Needs an administrator, or the user it is for      |
-| `release`                                               | Windows      | Lets go of every key and button that is down       |
-| `probe`                                                 | Windows      | Lists monitors, cards and encoders, and times them |
-| `version`                                               | all          | Prints the version                                 |
+| Command                                                 | System         | What it does                                       |
+| ------------------------------------------------------- | -------------- | -------------------------------------------------- |
+| `input`                                                 | macOS, Linux   | Replays input from standard input                  |
+| `watch`                                                 | Linux          | Says when something changes on a monitor           |
+| `stills`                                                | all            | Takes small pictures, until its input ends         |
+| `files`                                                 | all            | Lists and changes files, until its input ends      |
+| `session`                                               | Windows, macOS | One session, as the signed-in user                 |
+| `session --service`                                     | Windows        | The same, run by the desktop service               |
+| `service status`                                        | Windows        | One JSON line. Needs no rights                     |
+| `service install --certificate-file <pem> --user <sid>` | Windows        | Needs an administrator. Also updates an old one    |
+| `service uninstall`                                     | Windows        | Needs an administrator, or the user it is for      |
+| `release`                                               | Windows, macOS | Lets go of every key and button that is down       |
+| `probe`                                                 | Windows        | Lists monitors, cards and encoders, and times them |
+| `version`                                               | all            | Prints the version                                 |
 
 `service run` and `service worker` are for the service itself.
 
@@ -133,10 +137,18 @@ The colour conversion shaders are compiled ahead, so that Windows' shader compil
 not needed on the client. After changing `src/win/shaders/convert.hlsl`, run
 `compile.ps1` beside it on any Windows machine and keep the three `.cso` files.
 
-## How a Windows session works
+## How a session works
 
 Three threads: one reads standard input, one owns the connection and replays input, one
-captures and compresses. Input never waits for the picture.
+captures and compresses. Input never waits for the picture. That, the connection and the
+pace are the same on Windows and macOS (`src/stream`). What differs is where a picture comes
+from and what compresses it (`src/win`, `src/mac`).
+
+- **Pace:** a frame is only sent while the operator keeps up, and a last sharp one is
+  sent when the picture comes to rest. What is under way is counted in bytes too: no
+  more than the connection has carried in 400 ms, so that a slow one does not fill up.
+
+### On Windows
 
 - **Capture** is Desktop Duplication, which waits quietly while nothing changes. Where
   Windows refuses that, it is GDI, which has to look 5 times a second at rest and 33
@@ -146,9 +158,6 @@ captures and compresses. Input never waits for the picture.
 - **Compression** is H.264 through Media Foundation: the card's encoder first, then
   Microsoft's own on the processor. Media Foundation is only loaded for a session, so
   the program also starts on an N edition of Windows, which may lack it.
-- **Pace:** a frame is only sent while the operator keeps up, and a last sharp one is
-  sent when the picture comes to rest. What is under way is counted in bytes too: no
-  more than the connection has carried in 400 ms, so that a slow one does not fill up.
 - **Priority** is below normal, for the graphics card too. The show goes first.
 
 A plain session cannot see UAC prompts or the lock screen (`state` with
@@ -159,6 +168,46 @@ Windows ignores a replayed Win+L, so the program locks the machine itself.
 
 Notepad on Windows 11 loses keys that come faster than it draws, so text for it is put
 in as a whole, over what is selected. Everywhere else text is typed.
+
+### On macOS
+
+- **Capture** is ScreenCaptureKit. It scales the picture to the preset's size itself, on the
+  graphics card, and brings nothing while nothing is drawn.
+- **Compression** is H.264 through VideoToolbox, in its mode for live pictures. That mode
+  always uses the hardware, so there is nothing to ask it about that.
+- Changing the size or the pace of an open capture always brings a picture, also of a screen
+  on which nothing moves. So a new preset, and a window that is shown again, never wait.
+
+macOS decides by app who may look at the screen and press keys. It counts what this program
+does as done by ShowTrak Client, which started it. Started from a terminal, it is the
+terminal that needs both permissions.
+
+## How small pictures are taken
+
+A wall of screens asks for a picture of every client many times a minute, and most of those
+screens have not changed since. So `stills` keeps the monitor open, and the first thing it
+does for each request is ask the system whether anything was drawn. When nothing was, it
+says so and captures nothing. Moving the mouse does not count: it is not in the picture.
+
+- **Windows:** Desktop Duplication knows. The picture is halved on the graphics card until
+  it is nearly small enough, and only that is read back. Where there is no card it is read
+  as it is. One frame is held between two requests, because Windows then does not copy
+  every change for us meanwhile.
+- **Linux:** the DAMAGE extension knows, and the picture comes through memory shared with
+  the X server. Some drivers put a picture on the screen without telling the X server, so a
+  still screen is looked at every 5 seconds all the same.
+- **macOS:** a capture is kept open at the size that is asked for, as in a session, and
+  brings a picture only when something was drawn. macOS looks about twice as often as
+  somebody asks. Taking one picture at a time costs it about ten times as much. When the
+  monitor is gone the program ends, and the Client starts it again for the next picture.
+
+It is asked with
+`{"t":"still","id":1,"bounds":{...},"width":832,"height":468,"quality":60,"since":null}`, where
+`width` and `height` are the most it may measure, and `bounds` the monitor in pixels. The
+answer is `{"t":"picture","id":1,"tag":"...","width":832,"height":468,"jpeg":"<base64>"}`. With
+`since` the `tag` of an earlier one, `jpeg` is left out when it still looks the same. What
+cannot be done is answered with `{"t":"failed","id":1,"error":"..."}`, and the Client has
+Electron take the picture for the next 10 seconds (`src/Modules/RemoteDesktop/still-program.ts`).
 
 ## The desktop service
 
@@ -200,8 +249,9 @@ given. Both come from folders the user can write to.
 
 ## Known limits
 
-- macOS and Linux: if the program itself is killed, keys that were held down stay down
-  until they are pressed again. Every other ending releases them.
+- Linux: if the program itself is killed, keys that were held down stay down until they are
+  pressed again. Every other ending releases them. On Windows and macOS the Client runs
+  `release` after that.
 - The service shows the session at the machine's own screen. After switching to another
   user, a running session says that the screen is not visible.
 - X11 only: under Wayland the input reaches XWayland programs at most.

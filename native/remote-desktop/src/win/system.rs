@@ -1,9 +1,14 @@
 //! Small things every other Windows module needs.
 
 use std::ffi::c_void;
+use std::net::TcpStream;
+use std::os::windows::io::AsRawSocket;
 use std::time::Duration;
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE, LPARAM, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::Networking::WinSock::{
+    FD_CLOSE, FD_READ, FD_WRITE, SOCKET, WSAEVENT, WSAEventSelect,
+};
 use windows::Win32::System::Console::{
     ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE,
 };
@@ -16,7 +21,8 @@ use windows::Win32::System::LibraryLoader::{
 use windows::Win32::System::Threading::{
     BELOW_NORMAL_PRIORITY_CLASS, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW,
     CreateWaitableTimerExW, GetCurrentProcess, GetCurrentThreadId, SetEvent, SetPriorityClass,
-    SetWaitableTimer, TIMER_ALL_ACCESS, WaitForMultipleObjects, WaitForSingleObject,
+    SetWaitableTimer, TIMER_ALL_ACCESS, TerminateProcess, WaitForMultipleObjects,
+    WaitForSingleObject,
 };
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
@@ -57,6 +63,16 @@ pub fn step_back() {
     unsafe {
         let _ = SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
     }
+}
+
+/// Be gone at once. Leaving politely would run the clean-up of every graphics driver
+/// loaded, and one that hangs would leave a process behind.
+pub fn leave() -> ! {
+    super::timing::report();
+    unsafe {
+        let _ = TerminateProcess(GetCurrentProcess(), 0);
+    }
+    std::process::exit(0)
 }
 
 /// A function from a system library, looked up when it is needed: some editions of
@@ -129,6 +145,34 @@ impl Event {
 
     pub fn handle(&self) -> HANDLE {
         self.0.0
+    }
+}
+
+impl Default for Event {
+    /// One that is over once somebody has been woken.
+    fn default() -> Event {
+        Event::new(false)
+    }
+}
+
+/// Says when a socket has something to say or has room again.
+pub struct Watch(Event);
+
+impl Watch {
+    /// Also makes the socket non-blocking.
+    pub fn new(socket: &TcpStream) -> Option<Watch> {
+        let ready = Event::default();
+        let raw = SOCKET(socket.as_raw_socket() as usize);
+        let events = (FD_READ | FD_WRITE | FD_CLOSE) as i32;
+        let event = WSAEVENT(ready.handle().0 as isize);
+        (unsafe { WSAEventSelect(raw, Some(event), events) } == 0).then_some(Watch(ready))
+    }
+
+    /// False when the time is up. Windows says by itself when a full socket has room.
+    pub fn wait(&self, or: Option<&Event>, _full: bool, longest: Duration) -> bool {
+        let mut handles = vec![self.0.handle()];
+        handles.extend(or.map(Event::handle));
+        wait_any(&handles, Some(longest)).is_some()
     }
 }
 

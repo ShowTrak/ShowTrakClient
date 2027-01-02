@@ -96,3 +96,11 @@ test('a real program is recognised for what it is', () => {
   const Universal = fs.readFileSync(process.execPath).readUInt32BE(0) === 0xcafebabe;
   assert.equal(identify(process.execPath), Universal ? null : Known);
 });
+
+test('or with one for macOS that looks for a library beside itself', (t) => {
+  const Library = Buffer.from('@rpath/libswiftCoreMedia.dylib\0');
+  const Resources = setup(t, {
+    'darwin-x64': Buffer.concat([fakeProgram('darwin-x64'), Library]),
+  });
+  assert.throws(() => stageNative(Resources, 'darwin', 'x64'), /not part of macOS/);
+});

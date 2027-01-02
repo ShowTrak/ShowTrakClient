@@ -17,6 +17,7 @@ const MODULE = path.join(DIST, 'Modules', 'RemoteDesktop');
 const HEAVY = [
   path.join(MODULE, 'source.js'),
   path.join(MODULE, 'still.js'),
+  path.join(MODULE, 'still-program.js'),
   path.join(MODULE, 'service.js'),
   path.join(MODULE, 'setup.js'),
   path.join(MODULE, 'host'),

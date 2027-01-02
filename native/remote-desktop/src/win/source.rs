@@ -1,22 +1,22 @@
 //! The picture: follows the monitor, captures when something changed and somebody is
 //! ready for it, compresses it and hands it to the connection.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use super::capture::Capture;
 use super::desktop::{Follower, Showing};
 use super::dxgi::{self, Card, Trouble};
 use super::encoder::Encoder;
 use super::gdi::Monitor;
-use super::link::{End, Outbox};
 use super::mf::MediaFoundation;
-use super::system::{Alarm, Event};
+use super::system::Alarm;
 use super::timing;
 use crate::input::Bounds;
+use crate::stream::link::{End, Outbox};
+use crate::stream::live::{Clock, Progress, Wishes};
 use crate::stream::message;
-use crate::stream::pace::{Pacer, Settle};
 use crate::stream::preset::Preset;
 
 /// The longest the capture sleeps without looking whether anybody wants something.
@@ -27,75 +27,6 @@ const CHECK: Duration = Duration::from_millis(500);
 const RETRY: Duration = Duration::from_millis(200);
 /// Changing the resolution takes a monitor away for a moment.
 const GRACE: Duration = Duration::from_secs(4);
-
-/// What the connection's thread tells the capture.
-pub struct Wishes {
-    /// Acknowledged frames, with when that was heard.
-    pub acks: Mutex<Vec<(u32, Instant)>>,
-    pub key: AtomicBool,
-    pub stop: AtomicBool,
-    /// Input was replayed: the picture is about to change.
-    pub touched: AtomicBool,
-    pub preset: Mutex<Option<Preset>>,
-    /// A new limit to the frames a second, or none any more.
-    pub limit: Mutex<Option<Option<f64>>>,
-    pub wake: Event,
-}
-
-impl Wishes {
-    pub fn new() -> Arc<Wishes> {
-        Arc::new(Wishes {
-            acks: Mutex::new(Vec::new()),
-            key: AtomicBool::new(false),
-            stop: AtomicBool::new(false),
-            touched: AtomicBool::new(false),
-            preset: Mutex::new(None),
-            limit: Mutex::new(None),
-            wake: Event::new(false),
-        })
-    }
-}
-
-/// Microseconds on this machine's clock that never jump.
-struct Clock {
-    started: Instant,
-    offset: u64,
-}
-
-impl Clock {
-    fn new() -> Clock {
-        let since = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        Clock {
-            started: Instant::now(),
-            offset: since.as_micros() as u64,
-        }
-    }
-
-    /// Since the start: encoders are happier with small numbers.
-    fn micros(&self) -> u64 {
-        self.started.elapsed().as_micros() as u64
-    }
-}
-
-struct Stats {
-    since: Instant,
-    sent: u32,
-    skipped: u32,
-    busy: Duration,
-}
-
-impl Stats {
-    fn new() -> Stats {
-        Stats {
-            since: Instant::now(),
-            sent: 0,
-            skipped: 0,
-            busy: Duration::ZERO,
-        }
-    }
-}
 
 /// Which way of capturing to use the next time the screen is opened.
 #[derive(Clone, Copy, PartialEq)]
@@ -118,16 +49,12 @@ pub struct Source {
     hardware: bool,
     encoder: Option<(Encoder, Key)>,
     configured: bool,
-    preset: Preset,
-    pacer: Pacer,
+    progress: Progress,
     alarm: Alarm,
-    settle: Settle,
     showing: Option<Showing>,
     outranked: bool,
-    stats: Stats,
     clock: Clock,
     checked: Instant,
-    key_wanted: bool,
 }
 
 /// What an encoder was made for. Anything else needs another one.
@@ -160,22 +87,18 @@ impl Source {
             hardware: true,
             encoder: None,
             configured: false,
-            preset,
-            pacer: Pacer::new(preset.fps),
+            progress: Progress::new(preset),
             alarm: Alarm::new(),
-            settle: Settle::default(),
             showing: None,
             outranked: false,
-            stats: Stats::new(),
             clock: Clock::new(),
             checked: Instant::now(),
-            key_wanted: true,
         })
     }
 
     /// Runs until the session is over (`Ok`) or cannot go on.
     pub fn run(&mut self) -> Result<(), End> {
-        while !self.stopped() {
+        while !self.wishes.stopped() {
             self.read_wishes();
             let showing = self.look();
             if !showing.visible {
@@ -192,10 +115,6 @@ impl Source {
             }
         }
         Ok(())
-    }
-
-    fn stopped(&self) -> bool {
-        self.wishes.stop.load(Ordering::Acquire)
     }
 
     /// Follow the desktop, and say so when it changed.
@@ -217,44 +136,7 @@ impl Source {
 
     /// True when a new preset came in, which takes a new picture size.
     fn read_wishes(&mut self) -> bool {
-        let acks = std::mem::take(
-            &mut *self
-                .wishes
-                .acks
-                .lock()
-                .unwrap_or_else(|held| held.into_inner()),
-        );
-        for (seq, at) in acks {
-            self.pacer.ack(seq, at);
-        }
-        self.key_wanted |= self.wishes.key.swap(false, Ordering::AcqRel);
-        let limit = self
-            .wishes
-            .limit
-            .lock()
-            .unwrap_or_else(|held| held.into_inner())
-            .take();
-        if let Some(fps) = limit
-            && self.pacer.set_limit(fps)
-            && self.configured
-        {
-            // Watched more closely again: the picture as it is now, and made crisp.
-            self.settle.changed(Instant::now());
-        }
-        let wanted = self
-            .wishes
-            .preset
-            .lock()
-            .unwrap_or_else(|held| held.into_inner())
-            .take();
-        match wanted {
-            Some(preset) if preset != self.preset => {
-                self.preset = preset;
-                self.pacer.set_rate(preset.fps);
-                true
-            }
-            _ => false,
-        }
+        self.progress.read(&self.wishes, self.configured).preset
     }
 
     /// Where the monitor is now. `None`: it is away, maybe not for long.
@@ -285,7 +167,7 @@ impl Source {
             return Ok(None);
         };
         let size = monitor.size();
-        let target = self.preset.fit(size.0, size.1);
+        let target = self.progress.preset.fit(size.0, size.1);
         if self.way == Way::Duplication {
             match self.duplicate(monitor, target) {
                 Ok(capture) => {
@@ -350,7 +232,7 @@ impl Source {
             .as_ref()
             .filter(|card| !card.software && self.hardware && self.way == Way::Duplication);
         let key = Key {
-            preset: self.preset,
+            preset: self.progress.preset,
             screen,
             on_card: card.is_some(),
         };
@@ -361,13 +243,13 @@ impl Source {
         }
         // The old one first: some cards only have room for so many.
         self.encoder = None;
-        let target = self.preset.fit(screen.0, screen.1);
-        let encoder = Encoder::open(self.mf, card, target, &self.preset)
+        let target = self.progress.preset.fit(screen.0, screen.1);
+        let encoder = Encoder::open(self.mf, card, target, &self.progress.preset)
             .map_err(|error| End::failed(format!("The picture cannot be compressed: {error}.")))?;
         let hardware = encoder.hardware;
         self.encoder = Some((encoder, key));
         self.configured = false;
-        self.key_wanted = true;
+        self.progress.key_wanted = true;
         Ok(hardware)
     }
 
@@ -377,18 +259,18 @@ impl Source {
         // Conversion on a real card is worth it even when the encoder is not on it.
         let convert_on_card = self.card.as_ref().is_some_and(|card| !card.software);
         let mut shown = false;
-        while !self.stopped() {
+        while !self.wishes.stopped() {
             if self.read_wishes() {
                 return Ok(());
             }
-            self.report();
+            self.progress.stats.report(&self.outbox);
             let now = Instant::now();
-            let wait = self.pacer.wait(now);
-            if self.pacer.blocked(self.outbox.unsent()) {
+            let wait = self.progress.pacer.wait(now);
+            if self.progress.pacer.blocked(self.outbox.unsent()) {
                 if wait.is_zero() {
                     // Only a picture that was changing is missed.
-                    self.stats.skipped += u32::from(self.settle.next().is_some());
-                    self.pacer.tick(now);
+                    self.progress.stats.skipped += u32::from(self.progress.settle.next().is_some());
+                    self.progress.pacer.tick(now);
                 }
                 let wait = wait.max(Duration::from_millis(1));
                 self.alarm.wait(&self.wishes.wake, wait);
@@ -405,6 +287,7 @@ impl Source {
                 }
             }
             let due = self
+                .progress
                 .settle
                 .next()
                 .map_or(GLANCE, |next| next.saturating_duration_since(now));
@@ -417,12 +300,12 @@ impl Source {
             };
             let started = Instant::now();
             if changed {
-                self.settle.changed(started);
+                self.progress.settle.changed(started);
                 shown = true;
-            } else if !shown || !(self.settle.take(started) || self.key_wanted) {
+            } else if !shown || !(self.progress.settle.take(started) || self.progress.key_wanted) {
                 continue;
             }
-            self.pacer.tick(started);
+            self.progress.pacer.tick(started);
             if let Err(trouble) = self.send(&mut capture, on_card, started) {
                 return self.stumble(trouble);
             }
@@ -477,7 +360,7 @@ impl Source {
         };
         let encoded = {
             let _timed = timing::span("encode");
-            encoder.encode(frame, micros, self.key_wanted)
+            encoder.encode(frame, micros, self.progress.key_wanted)
         };
         let encoded = match encoded {
             Ok(encoded) => encoded,
@@ -501,30 +384,19 @@ impl Source {
                 eprintln!("{} with {}", capture.describe(), encoder.name);
                 self.configured = true;
             }
-            self.key_wanted &= !picture.unit.key;
+            self.progress.key_wanted &= !picture.unit.key;
             timing::queued(picture.unit.data.len());
             self.outbox.frame(message::frame(
-                self.pacer.number(picture.unit.data.len(), Instant::now()),
+                self.progress
+                    .pacer
+                    .number(picture.unit.data.len(), Instant::now()),
                 self.clock.offset + picture.micros,
                 picture.unit.key,
                 &picture.unit.data,
             ));
-            self.stats.sent += 1;
+            self.progress.stats.sent += 1;
         }
-        self.stats.busy += started.elapsed();
+        self.progress.stats.busy += started.elapsed();
         Ok(())
-    }
-
-    /// Once a second while there is anything to tell.
-    fn report(&mut self) {
-        if self.stats.since.elapsed() < Duration::from_secs(1) {
-            return;
-        }
-        let stats = std::mem::replace(&mut self.stats, Stats::new());
-        if stats.sent + stats.skipped > 0 {
-            let busy = stats.busy.as_secs_f64() * 1000.0 / f64::from(stats.sent.max(1));
-            self.outbox
-                .say(&message::stats(stats.sent, stats.skipped, busy));
-        }
     }
 }

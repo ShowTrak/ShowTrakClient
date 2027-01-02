@@ -9,8 +9,12 @@ use std::io::{BufRead, BufReader};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
+#[cfg(target_os = "macos")]
+use std::{sync::mpsc::Sender, thread::JoinHandle};
 
 use serde_json::Value;
+#[cfg(target_os = "macos")]
+use serde_json::json;
 
 use super::{Backend, Bounds, Replayer};
 use crate::lines;
@@ -56,6 +60,65 @@ pub(super) fn serve<B: Backend>(
     // The caller is gone or finished: nothing may stay held down.
     replayer.release();
     Ok(Some(replayer))
+}
+
+/// The same for a session that is in this program: replays on a thread of its own what
+/// it is handed. Lets go of everything when it is dropped, and is gone after that.
+#[cfg(target_os = "macos")]
+pub struct Hand {
+    lines: Option<Sender<Value>>,
+    stop: Stop,
+    thread: Option<JoinHandle<()>>,
+}
+
+#[cfg(target_os = "macos")]
+impl Hand {
+    pub fn open<B: Backend>(
+        bounds: Bounds,
+        open: impl FnOnce(Bounds, Stop) -> Result<B, String> + Send + 'static,
+    ) -> Result<Hand, String> {
+        let (lines, read) = channel();
+        let (opened, ready) = channel();
+        let stop = Stop::default();
+        let stop_there = stop.clone();
+        let thread = std::thread::spawn(move || {
+            // Made where it is used: it is not for handing around.
+            let mut replayer = match open(bounds, stop_there.clone()) {
+                Ok(backend) => Replayer::new(backend),
+                Err(error) => {
+                    let _ = opened.send(Err(error));
+                    return;
+                }
+            };
+            let _ = opened.send(Ok(()));
+            replay(&read, &mut replayer, &stop_there);
+            replayer.release();
+        });
+        ready.recv().map_err(|_| "it did not start")??;
+        Ok(Hand {
+            lines: Some(lines),
+            stop,
+            thread: Some(thread),
+        })
+    }
+
+    pub fn replay(&self, events: Value) {
+        if let Some(lines) = &self.lines {
+            let _ = lines.send(json!({ "t": "input", "events": events }));
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Hand {
+    fn drop(&mut self) {
+        // For good: what is being typed ends here, and so does the thread.
+        self.stop.raise();
+        self.lines = None;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 fn read(mut input: impl BufRead + Send + 'static, stop: Stop) -> Receiver<Value> {

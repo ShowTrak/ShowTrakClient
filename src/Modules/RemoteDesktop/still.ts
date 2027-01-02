@@ -1,6 +1,7 @@
 // One small picture of one monitor, for a tile on the server's wall of screens.
 //
-// Taken in the client's own main process, with no window and no other process,
+// The native program takes it (./still-program). This is how Electron does, for
+// where the program cannot. Taken in the client's own main process, with no window,
 // and only when the server asks: nothing here keeps a timer or a subscription.
 // Whether it may be taken at all is decided before this is called (./index), and
 // has to be: on macOS, asking for a picture without the permission would put a
@@ -46,16 +47,27 @@ export function PickSource(Sources: StillSource[], DisplayID: string): StillSour
   return Only && !Only.display_id ? Only : null;
 }
 
+/** What is asked for, held to what makes sense. */
+export function ReadSize(Request: Unverified<RemoteDesktopStillRequest>): {
+  Width: number;
+  Height: number;
+  Quality: number;
+} {
+  return {
+    Width: Within(Request.MaxWidth, MIN_SIDE, MAX_SIDE, 480),
+    Height: Within(Request.MaxHeight, MIN_SIDE, MAX_SIDE, 270),
+    Quality: Within(Request.Quality, 1, 100, 60),
+  };
+}
+
 export async function TakeStill(
   Request: Unverified<RemoteDesktopStillRequest>,
   DisplayID: string,
   Capture: GetSources
 ): Promise<RemoteDesktopStillResult> {
-  const Size = {
-    width: Within(Request.MaxWidth, MIN_SIDE, MAX_SIDE, 480),
-    height: Within(Request.MaxHeight, MIN_SIDE, MAX_SIDE, 270),
-  };
-  const Quality = Within(Request.Quality, 1, 100, 60);
+  const Most = ReadSize(Request);
+  const { Quality } = Most;
+  const Size = { width: Most.Width, height: Most.Height };
   const Sources = await Capture({ types: ['screen'], thumbnailSize: Size });
   const Source = PickSource(Sources, DisplayID);
   if (!Source || Source.thumbnail.isEmpty()) {

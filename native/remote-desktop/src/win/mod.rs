@@ -6,7 +6,6 @@ pub mod dxgi;
 pub mod encoder;
 pub mod gdi;
 pub mod gpu;
-pub mod link;
 pub mod mf;
 pub mod probe;
 pub mod service;

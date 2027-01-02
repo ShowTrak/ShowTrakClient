@@ -20,9 +20,10 @@ use super::pipe::{Pipe, Read};
 use super::{PIPE, Record, ServiceHandle, open, query};
 use crate::input::windows::release_everything;
 use crate::lines;
+use crate::stream::link::{self, End};
 use crate::stream::request::{self, Start};
-use crate::win::link::{self, End};
-use crate::win::session::{finish, read_start, run};
+use crate::stream::session::{finish, read_start};
+use crate::win::session::run;
 use crate::win::system::{Owned, failed};
 
 /// Starting the service, also when it was just about to stop.

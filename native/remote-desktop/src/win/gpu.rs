@@ -391,7 +391,7 @@ impl Gpu {
     }
 }
 
-fn view(
+pub fn view(
     device: &ID3D11Device,
     texture: &ID3D11Texture2D,
 ) -> Result<ID3D11ShaderResourceView, String> {

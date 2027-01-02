@@ -36,14 +36,15 @@ export interface CommandOptions {
 
 /** What to start for a session on this system. */
 export function CommandFor(Options: CommandOptions): SourceCommand | null {
-  if (Options.Platform === 'win32') {
-    if (!Options.Program) return null;
+  // On Linux the program only replays input.
+  if (Options.Platform !== 'linux' && Options.Program) {
     return {
       File: Options.Program,
       Args: ['session', ...(Options.UseService ? ['--service'] : [])],
       AfterCrash: ['release'],
     };
   }
+  if (Options.Platform === 'win32') return null;
   return {
     File: Options.ExecPath,
     Args: [

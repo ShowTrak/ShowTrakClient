@@ -391,6 +391,56 @@ test('stills are taken one at a time, and one switched off while waiting is not 
   assert.equal(Captures.length, 1);
 });
 
+test('the native program takes the still where it can, and Electron captures nothing then', async (t) => {
+  const { Manager, World, Captures, Programs, Sink } = loadRemoteDesktop(t);
+  const Taken = { Hash: 'n1', Image: Buffer.from('jpeg'), Width: 832, Height: 468 };
+  World.Program = () => Taken;
+  const Asked = { Display: { ScreenNumber: 2 }, MaxWidth: 832, MaxHeight: 9999, Since: 'n0' };
+  assert.deepEqual(await Manager.Still(Asked, true), { Ok: true, ...Taken });
+  assert.deepEqual(Programs[0].asked, [
+    { Bounds: World.Displays[1].bounds, Width: 832, Height: 1920, Quality: 60, Since: 'n0' },
+  ]);
+  assert.deepEqual(Captures, []);
+  // A session that makes way for another is no reason to stop, the connection is.
+  Manager.Open(request(), ENDPOINT, Sink);
+  assert.equal(Programs[0].ended, 0);
+  Manager.CloseAll('client-disconnected');
+  assert.equal(Programs[0].ended, 1);
+  assert.equal(Programs.length, 1);
+});
+
+test('switched off while the program is taking one, Electron does not take it instead', async (t) => {
+  const { Manager, World, Captures, Programs } = loadRemoteDesktop(t);
+  World.Program = () => {
+    Manager.SetMode('off');
+    return null;
+  };
+  assert.match(
+    (await Manager.Still({ Display: { ScreenNumber: 1 } }, true)).Error,
+    /is off on this/
+  );
+  assert.equal(Programs[0].ended, 1);
+  assert.deepEqual(Captures, []);
+});
+
+test('without the permission macOS is not asked for a still in any way', async (t) => {
+  const { Manager, World, Captures, Programs } = loadRemoteDesktop(t, {
+    machine: {
+      Platform: 'darwin',
+      Display: null,
+      Permissions: { ScreenRecording: true, Accessibility: true },
+    },
+  });
+  World.Program = () => ({ Hash: 'n1', Image: null, Width: 832, Height: 468 });
+  Manager.SetMode('view');
+  const Asked = { Display: { ScreenNumber: 1 } };
+  assert.equal((await Manager.Still(Asked, true)).Hash, 'n1');
+  World.Machine.Permissions = { ScreenRecording: false, Accessibility: true };
+  assert.equal((await Manager.Still(Asked, true)).Ok, false);
+  assert.equal(Programs[0].asked.length, 1);
+  assert.deepEqual(Captures, []);
+});
+
 // ---- The Windows desktop service --------------------------------------------------
 
 const windows = { Platform: 'win32', Display: null, Service: 'available' };

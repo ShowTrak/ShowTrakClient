@@ -81,12 +81,9 @@ pub fn state(secure: bool, visible: bool, elevated: bool) -> Value {
     })
 }
 
-pub fn control(on: bool, refused: bool) -> Value {
-    json!({
-        "type": "control",
-        "on": on,
-        "reason": if refused { Some("view-only") } else { None },
-    })
+/// `refused`: why there is no control, as `RemoteDesktopControlBlock` names it.
+pub fn control(on: bool, refused: Option<&str>) -> Value {
+    json!({ "type": "control", "on": on, "reason": refused })
 }
 
 pub fn stats(sent: u32, skipped: u32, encode_ms: f64) -> Value {

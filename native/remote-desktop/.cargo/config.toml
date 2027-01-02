@@ -5,3 +5,8 @@ rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADF
 
 [target.x86_64-pc-windows-gnu]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# The oldest macOS the Client runs on. Rust's own default is far older, and for that the
+# linker looks for a part of CoreMedia beside the program: it then does not start at all.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "13.0"

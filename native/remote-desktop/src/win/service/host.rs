@@ -30,9 +30,9 @@ use super::install::{self, Permissions};
 use super::pipe::{Pipe, Read, accept};
 use super::{NAME, PIPE, Record, worker};
 use crate::lines;
+use crate::stream::link;
 use crate::stream::request::Start;
-use crate::win::link;
-use crate::win::session::sentence;
+use crate::stream::session::sentence;
 use crate::win::system::{Event, Owned, failed, system_function};
 
 /// Nobody came: whoever started it is gone.

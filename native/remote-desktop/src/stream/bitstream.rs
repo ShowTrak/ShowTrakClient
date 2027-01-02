@@ -84,6 +84,25 @@ impl Assembler {
     }
 }
 
+/// The same units with start codes in front instead of their length, which is how
+/// VideoToolbox writes it: in so many bytes, the largest first. `None` when it is cut
+/// short.
+#[cfg(any(target_os = "macos", test))]
+pub fn from_lengths(mut data: &[u8], prefix: usize) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(data.len() + 16);
+    while !data.is_empty() {
+        let (length, rest) = data.split_at_checked(prefix)?;
+        let length = length
+            .iter()
+            .fold(0, |length, byte| length << 8 | usize::from(*byte));
+        let (nal, rest) = rest.split_at_checked(length)?;
+        out.extend_from_slice(&[0, 0, 0, 1]);
+        out.extend_from_slice(nal);
+        data = if prefix == 0 { &[] } else { rest };
+    }
+    Some(out)
+}
+
 /// The units between the start codes. None of them is empty.
 fn nals(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     let mut rest = after_start_code(data);
@@ -147,6 +166,18 @@ mod tests {
         assert_eq!(nals(&[]).count(), 0);
         assert_eq!(nals(&[0, 0, 1]).count(), 0);
         assert_eq!(nals(&[1, 2, 3, 4]).count(), 0);
+    }
+
+    #[test]
+    fn lengths_become_start_codes() {
+        let data = [&[0, 0, 0, 2][..], PPS_NAL, &[0, 0, 0, 4], IDR_NAL].concat();
+        let units = stream(&[PPS_NAL, IDR_NAL]);
+        assert_eq!(from_lengths(&data, 4), Some(units));
+        assert_eq!(from_lengths(&[2, 0x68, 0xee], 1), Some(stream(&[PPS_NAL])));
+        assert_eq!(from_lengths(&[], 4), Some(Vec::new()));
+        for short in [&data[..3], &data[..5], &data[..data.len() - 1]] {
+            assert_eq!(from_lengths(short, 4), None);
+        }
     }
 
     #[test]

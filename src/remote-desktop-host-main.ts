@@ -2,9 +2,10 @@
 // this app is started with --remote-desktop-host (see src/entry.ts).
 //
 // The same program as the client, doing one job for the length of one session:
-// show the server one monitor of this machine (macOS and Linux on X11; Windows
-// has a native program for it). It is a process of its own so that everything a
-// session takes, Chromium's helpers included, is gone when the session is.
+// show the server one monitor of this machine (Linux on X11, and macOS when the
+// native program that does it there and on Windows is missing). It is a process of
+// its own so that everything a session takes, Chromium's helpers included, is gone
+// when the session is.
 //
 // It is told what to do on standard input and says how it went on standard
 // output (src/Modules/RemoteDesktop/wire.ts). When its input closes it ends,

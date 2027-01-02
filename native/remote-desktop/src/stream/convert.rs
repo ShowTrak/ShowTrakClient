@@ -270,6 +270,52 @@ impl Converter {
     }
 }
 
+/// Makes a whole picture smaller and leaves the colours as they are.
+#[cfg(any(windows, target_os = "linux", test))]
+pub struct Shrinker(Converter);
+
+#[cfg(any(windows, target_os = "linux", test))]
+impl Shrinker {
+    pub fn new(source: (u32, u32), target: (u32, u32)) -> Shrinker {
+        Shrinker(Converter::new(source, target))
+    }
+
+    pub fn target(&self) -> (u32, u32) {
+        self.0.target
+    }
+
+    /// `picture` is BGRA with `stride` bytes per line, and so is `out`, without gaps.
+    pub fn shrink(&mut self, picture: &[u8], stride: usize, out: &mut Vec<u8>) {
+        #[cfg(target_arch = "x86_64")]
+        if is_x86_feature_detected!("avx2") {
+            return unsafe { self.shrink_wide(picture, stride, out) };
+        }
+        self.shrink_lines(picture, stride, out);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fn shrink_wide(&mut self, picture: &[u8], stride: usize, out: &mut Vec<u8>) {
+        self.shrink_lines(picture, stride, out);
+    }
+
+    #[inline(always)]
+    fn shrink_lines(&mut self, picture: &[u8], stride: usize, out: &mut Vec<u8>) {
+        let width = self.0.target.0 as usize;
+        let mut line = Vec::new();
+        out.clear();
+        for y in 0..self.0.target.1 {
+            if self.0.rows.is_empty() {
+                let start = y as usize * stride;
+                out.extend_from_slice(&picture[start..start + width * 4]);
+            } else {
+                self.0.scale_line(picture, stride, y, (0, width), &mut line);
+                out.extend_from_slice(&line);
+            }
+        }
+    }
+}
+
 const LOW_BYTES: u64 = 0x00ff_00ff_00ff_00ff;
 
 /// The upper halves of a pixel's four sums, each with 16 bits to itself: a pixel then
@@ -387,6 +433,30 @@ mod tests {
                 for pair in out.data[luma..].as_chunks::<2>().0.iter() {
                     assert!(close(pair[0], u) && close(pair[1], v), "{bgra:?} {pair:?}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_smaller_picture_keeps_its_colours_and_its_places() {
+        // Four fields, with more bytes in a line than are used.
+        let (from, stride) = ((1918u32, 1078u32), 1920 * 4);
+        let color = |x: u32, y: u32| [u8::from(x >= 959) * 200, u8::from(y >= 539) * 100, 50, 255];
+        let mut picture = vec![9; stride * from.1 as usize];
+        for y in 0..from.1 {
+            for x in 0..from.0 {
+                let at = y as usize * stride + x as usize * 4;
+                picture[at..at + 4].copy_from_slice(&color(x, y));
+            }
+        }
+        for to in [(1918, 1078), (832, 468), (320, 180), (101, 57)] {
+            let mut out = vec![1, 2, 3];
+            Shrinker::new(from, to).shrink(&picture, stride, &mut out);
+            assert_eq!(out.len(), (to.0 * to.1 * 4) as usize);
+            for (x, y) in [(0, 0), (to.0 - 1, 0), (0, to.1 - 1), (to.0 - 1, to.1 - 1)] {
+                let at = ((y * to.0 + x) * 4) as usize;
+                let wanted = color(x * from.0 / to.0, y * from.1 / to.1);
+                assert_eq!(out[at..at + 4], wanted, "{to:?} {x} {y}");
             }
         }
     }

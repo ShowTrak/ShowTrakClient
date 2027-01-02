@@ -6,7 +6,6 @@
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::os::windows::io::AsRawSocket;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -18,15 +17,12 @@ use tungstenite::client::ClientRequestBuilder;
 use tungstenite::handshake::HandshakeError;
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error as SocketError, Message, WebSocket};
-use windows::Win32::Networking::WinSock::{
-    FD_CLOSE, FD_READ, FD_WRITE, SOCKET, WSAEVENT, WSAEventSelect,
-};
 
-use super::system::{Event, wait_any};
+use super::pinned;
+use super::request::Start;
+use super::system::{Event, Watch};
+use super::traffic::Traffic;
 use crate::lines;
-use crate::stream::pinned;
-use crate::stream::request::Start;
-use crate::stream::traffic::Traffic;
 
 const CONNECT: Duration = Duration::from_secs(5);
 const HANDSHAKE: Duration = Duration::from_secs(10);
@@ -238,7 +234,7 @@ impl Outbox {
         Arc::new(Outbox {
             queue: Mutex::new(Queue::default()),
             frames: AtomicUsize::new(0),
-            wake: Event::new(false),
+            wake: Event::default(),
         })
     }
 
@@ -265,6 +261,16 @@ impl Outbox {
     pub fn command(&self, command: Command) {
         self.queue().commands.push_back(command);
         self.wake.set();
+    }
+
+    /// The words that are waiting to be sent.
+    #[cfg(test)]
+    pub fn said(&self) -> Vec<Value> {
+        let queue = self.queue();
+        let words = queue.messages.iter().filter(|message| message.is_text());
+        words
+            .map(|message| serde_json::from_str(message.to_text().unwrap()).unwrap())
+            .collect()
     }
 }
 
@@ -298,18 +304,15 @@ fn lost(error: &SocketError) -> End {
 impl Connection {
     /// Carry messages both ways until the session is over. Blocks.
     pub fn run(mut self, outbox: &Outbox, listener: &mut impl Listener) -> End {
-        let ready = Event::new(false);
-        let raw = SOCKET(self.0.get_ref().socket.as_raw_socket() as usize);
         // Also makes the socket non-blocking.
-        let events = (FD_READ | FD_WRITE | FD_CLOSE) as i32;
-        if unsafe { WSAEventSelect(raw, Some(WSAEVENT(ready.handle().0 as isize)), events) } != 0 {
+        let Some(watch) = Watch::new(&self.0.get_ref().socket) else {
             return End::failed("The connection to the server could not be watched.");
-        }
-        let end = match self.pump(outbox, listener, &ready) {
+        };
+        let end = match self.pump(outbox, listener, &watch) {
             Ok(end) => end,
             Err(error) => lost(&error),
         };
-        self.farewell(outbox, &end, &ready);
+        self.farewell(outbox, &end, &watch);
         if let Some(line) = self.0.get_mut().traffic.last() {
             lines::say(&line);
         }
@@ -320,7 +323,7 @@ impl Connection {
         &mut self,
         outbox: &Outbox,
         listener: &mut impl Listener,
-        ready: &Event,
+        watch: &Watch,
     ) -> Result<End, SocketError> {
         let mut heard = Instant::now();
         let mut pinged = heard;
@@ -368,10 +371,9 @@ impl Connection {
             if let Some(soon) = listener.unfinished() {
                 next = next.min(now + soon);
             }
-            wait_any(
-                &[ready.handle(), outbox.wake.handle()],
-                Some(next.saturating_duration_since(now)),
-            );
+            let full = self.0.get_ref().session.wants_write();
+            let longest = next.saturating_duration_since(now);
+            watch.wait(Some(&outbox.wake), full, longest);
         }
     }
 
@@ -399,8 +401,8 @@ impl Connection {
     }
 
     /// Say goodbye, as far as the connection still allows it.
-    fn farewell(&mut self, outbox: &Outbox, end: &End, ready: &Event) {
-        let last = crate::stream::message::bye(end.reason, end.error.as_deref());
+    fn farewell(&mut self, outbox: &Outbox, end: &End, watch: &Watch) {
+        let last = super::message::bye(end.reason, end.error.as_deref());
         // Frames that are still waiting are of no use any more; words are.
         let mut messages: Vec<Message> = {
             let mut queue = outbox.queue();
@@ -420,7 +422,7 @@ impl Connection {
         let until = Instant::now() + FAREWELL;
         while let Ok(false) = settled(self.0.flush()) {
             let left = until.saturating_duration_since(Instant::now());
-            if left.is_zero() || !ready.wait(left) {
+            if left.is_zero() || !watch.wait(None, true, left) {
                 return;
             }
         }

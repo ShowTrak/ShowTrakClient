@@ -11,7 +11,8 @@
 //   - the session. One at a time: opening another ends the first. Its pictures
 //     come from a process of its own (./source), which connects to the server by
 //     itself and is gone when the session is;
-//   - stills, the small pictures a wall of screens is made of (./still).
+//   - stills, the small pictures a wall of screens is made of (./still-program,
+//     and ./still where that cannot take them).
 //
 // Loaded when the client starts, so it is kept light: the preference is one small
 // file, and everything a session or a still needs is loaded when the first one is
@@ -58,6 +59,7 @@ import {
 import { InputBounds, ListDisplays, ReadMachine, WatchDisplays } from './machine';
 import { RemoveNote, TakeNote, WriteNote } from './setup-note';
 import type { Source, SourceEnd } from './source';
+import type { StillProgram } from './still-program';
 import type { StartMessage } from './wire';
 
 const Logger = CreateLogger('RemoteDesktop');
@@ -99,6 +101,8 @@ let lastSaid: string | null = null;
 let still:
   ((Work: () => Promise<RemoteDesktopStillResult>) => Promise<RemoteDesktopStillResult>) | null =
   null;
+// What takes them, while they are asked for.
+let stillProgram: StillProgram | null = null;
 
 function PreferencePath(): string {
   return path.join(AppDataManager.GetProfileDirectory(), 'RemoteDesktop.json');
@@ -183,6 +187,31 @@ function Launch(Start: StartMessage, OnEnded: (End: SourceEnd) => void): Source 
     OnTraffic: (Traffic) => NetworkUsage.Add(Traffic),
     Log: (Message) => Logger.log(Message),
   });
+}
+
+/** One small picture of this monitor, by the native program where that can take it. */
+async function TakePicture(
+  Asked: Unverified<RemoteDesktopStillRequest>,
+  Shown: ReturnType<typeof ListDisplays>[number]
+): Promise<RemoteDesktopStillResult> {
+  const { ReadSize, TakeStill } = require('./still') as typeof import('./still');
+  stillProgram ??= (
+    require('./still-program') as typeof import('./still-program')
+  ).CreateStillProgram({
+    FindProgram: (require('./program') as typeof import('./program')).FindProgram,
+    Spawn: (require('child_process') as typeof import('child_process')).spawn,
+    Log: (Message) => Logger.log(Message),
+  });
+  const Taken = await stillProgram.Take({
+    ...ReadSize(Asked),
+    Bounds: InputBounds(Shown),
+    Since: typeof Asked.Since === 'string' ? Asked.Since : null,
+  });
+  if (Taken) return { Ok: true, ...Taken };
+  // Switched off while it was being taken.
+  if (Manager.GetMode() === 'off') return { Ok: false, Error: RefusalFor('disabled') };
+  const { desktopCapturer } = require('electron') as typeof import('electron');
+  return TakeStill(Asked, SessionIDOf(Shown), (Options) => desktopCapturer.getSources(Options));
 }
 
 async function ChangeService(Step: () => Promise<void>): Promise<RemoteDesktopStatus> {
@@ -380,6 +409,8 @@ export const Manager = {
 
   /** End whatever is open: the connection dropped, or the feature was switched off. */
   CloseAll(Reason: string): void {
+    // Only the session makes way for another one: the wall goes on.
+    if (Reason !== 'replaced') stillProgram?.End();
     if (active) End(active, Reason);
   },
 
@@ -414,9 +445,7 @@ export const Manager = {
       ) as Unverified<RemoteDesktopStillRequest>;
       const Shown = FindDisplay(ListDisplays(), Asked.Display as object);
       if (!Shown) return { Ok: false, Error: 'That screen is not connected to this client' };
-      const { TakeStill } = require('./still') as typeof import('./still');
-      const { desktopCapturer } = require('electron') as typeof import('electron');
-      return TakeStill(Asked, SessionIDOf(Shown), (Options) => desktopCapturer.getSources(Options));
+      return TakePicture(Asked, Shown);
     };
     const Offer = Manager.Availability(Encrypted);
     if (!Offer.Available) return Take();
